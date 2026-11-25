@@ -6,6 +6,7 @@ const required = [
   'bin/dfwsc-stack.mjs',
   'templates/.opencode/commands/dfwsc.md',
   'templates/.opencode/agents/dfwsc-reviewer.md',
+  'templates/.opencode/plugins/dfwsc-safety/index.js',
   'templates/.opencode/skills/dfwsc/SKILL.md',
   'templates/.opencode/skills/dfwsc-context/SKILL.md',
   'templates/.opencode/skills/dfwsc-review/SKILL.md',

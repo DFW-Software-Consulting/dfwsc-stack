@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -22,6 +23,36 @@ const { version } = JSON.parse(readFileSync(resolve(sourceRoot, 'package.json'),
 
 const hash = (content) => createHash('sha256').update(content).digest('hex');
 const json = (value) => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
+
+function openCodeVersion() {
+  const result = spawnSync('opencode', ['--version'], {
+    encoding: 'utf8',
+    timeout: 10_000,
+    windowsHide: true,
+  });
+  if (result.error) return { ok: false, detail: result.error.code === 'ENOENT' ? 'OpenCode is not installed or is not on PATH.' : result.error.message };
+  if (result.status !== 0) return { ok: false, detail: (result.stderr || result.stdout).trim() || `Exited with status ${result.status}.` };
+
+  const output = result.stdout.trim();
+  const match = output.match(/\bv?(\d+)\.(\d+)\.(\d+)(?:[-+][^\s]+)?\b/);
+  if (!match) return { ok: false, detail: `Could not parse version from: ${output || '(empty output)'}` };
+  return { ok: Number(match[1]) === 2, detail: output };
+}
+
+function run(command, args, options = {}) {
+  return spawnSync(command, args, {
+    cwd: options.cwd,
+    encoding: 'utf8',
+    timeout: options.timeout ?? 10_000,
+    windowsHide: true,
+    shell: options.shell ?? false,
+    maxBuffer: 10 * 1024 * 1024,
+  });
+}
+
+function git(root, args) {
+  return run('git', args, { cwd: root });
+}
 
 function project(target) {
   const path = resolve(target);
@@ -173,6 +204,32 @@ export function installProject(target, { dryRun = false } = {}) {
       desired.set(configName, json({
         schemaVersion: 1,
         verification: { commands: detectChecks(root) },
+        safety: {
+          requireLinkedWorktree: false,
+          requireVerificationBeforePush: true,
+          publicText: { enabled: false, blockedTerms: [] },
+          sharedDatabase: {
+            enabled: false,
+            allowedTables: [],
+            deniedTables: [],
+            denySchemaChanges: true,
+            requireWhereForUpdateDelete: true,
+          },
+          subagents: {
+            requireDelegatedEdits: false,
+            requireModel: false,
+            requireAcceptanceCriteria: false,
+          },
+          readLimits: {
+            enabled: false,
+            maxLines: 300,
+            maxBytes: 30000,
+          },
+          responses: {
+            maxTokens: null,
+            requireHandbackChecklist: false,
+          },
+        },
         review: { highRiskPaths: ['**/auth/**', '**/billing/**', '**/payments/**', '**/migrations/**'] },
       }));
     }
@@ -229,7 +286,73 @@ export function installProject(target, { dryRun = false } = {}) {
   return result;
 }
 
-export function doctorProject(target) {
+export function verifyProject(target) {
+  let root = resolve(target);
+  const result = { ok: true, action: 'verify', projectRoot: root, checks: [] };
+
+  try {
+    root = project(target);
+    result.projectRoot = root;
+    const configContent = read(root, configName);
+    if (!configContent) throw new Error(`Missing ${configName}. Run init first.`);
+    const config = parseJson(configContent, configName);
+    const commands = config.verification?.commands;
+    if (!Array.isArray(commands) || commands.some((command) => typeof command !== 'string' || !command.trim())) {
+      throw new Error(`Invalid verification commands in ${configName}.`);
+    }
+
+    const headBefore = git(root, ['rev-parse', 'HEAD']);
+    if (headBefore.status !== 0) throw new Error('Verification requires a Git repository with at least one commit.');
+    const statusBefore = git(root, ['status', '--porcelain']);
+    if (statusBefore.status !== 0) throw new Error('Could not inspect the Git working tree.');
+    if (statusBefore.stdout.trim()) throw new Error('Verification requires a clean working tree.');
+
+    for (const command of commands) {
+      const check = run(command, [], { cwd: root, shell: true, timeout: 15 * 60_000 });
+      const entry = {
+        command,
+        ok: check.status === 0,
+        status: check.status,
+        output: (check.status === 0 ? check.stdout : check.stderr || check.stdout).trim().slice(-4_000),
+      };
+      result.checks.push(entry);
+      if (!entry.ok) {
+        result.ok = false;
+        return result;
+      }
+    }
+
+    const headAfter = git(root, ['rev-parse', 'HEAD']);
+    const statusAfter = git(root, ['status', '--porcelain']);
+    if (
+      headAfter.status !== 0
+      || statusAfter.status !== 0
+      || headAfter.stdout.trim() !== headBefore.stdout.trim()
+      || statusAfter.stdout.trim()
+    ) {
+      throw new Error('The commit or working tree changed during verification; no stamp was written.');
+    }
+
+    const stampPathResult = git(root, ['rev-parse', '--path-format=absolute', '--git-path', 'dfwsc-verification.json']);
+    if (stampPathResult.status !== 0) throw new Error('Could not resolve the Git verification-stamp path.');
+    const stampPath = stampPathResult.stdout.trim();
+    writeFileSync(stampPath, json({
+      schemaVersion: 1,
+      head: headAfter.stdout.trim(),
+      configHash: hash(configContent),
+      commands,
+      verifiedAt: new Date().toISOString(),
+    }));
+    result.stamp = stampPath;
+  } catch (error) {
+    result.ok = false;
+    result.error = error.message;
+  }
+
+  return result;
+}
+
+export function doctorProject(target, { inspectOpenCode = openCodeVersion } = {}) {
   let root = resolve(target);
   const result = { ok: true, action: 'doctor', projectRoot: root, checks: [] };
   const check = (name, ok, detail) => {
@@ -241,6 +364,8 @@ export function doctorProject(target) {
     root = project(target);
     result.projectRoot = root;
     check('node', Number(process.versions.node.split('.')[0]) >= 20, process.versions.node);
+    const openCode = inspectOpenCode();
+    check('opencode v2', openCode.ok, openCode.detail);
     const manifest = loadManifest(root);
     check('manifest', Boolean(manifest), manifestName);
     const config = read(root, configName);
