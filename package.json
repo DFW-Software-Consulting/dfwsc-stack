@@ -94,7 +94,7 @@
     "check:distribution": "node scripts/check-distribution.mjs",
     "pack:release": "node scripts/pack-release.mjs",
     "build:workflow": "node docs/assets/build-workflow-diagram.mjs",
-    "test": "node --test",
+    "test": "node tools/run-tests.mjs",
     "dfwsc": "node bin/dfwsc.mjs"
   },
   "engines": {
