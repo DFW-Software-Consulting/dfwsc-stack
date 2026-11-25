@@ -90,6 +90,8 @@ function manifest(root) {
   for (const [host, info] of Object.entries(value.hooks)) {
     if (!hostSpecs[host] || !object(info) || !object(info.entry) || !object(info.original)) throw new Error('Invalid host entry in manifest.');
   }
+  // Entries are checked one by one when they are used (purge), so a bad one is skipped, not fatal.
+  if (value.createdDirs !== undefined && !Array.isArray(value.createdDirs)) throw new Error('Invalid createdDirs in manifest.');
   return value;
 }
 
@@ -285,6 +287,15 @@ export function installProject(target, { hosts = ['codex', 'claude'], dryRun = f
       next.hooks[host] = { entry, original };
     }
     next.files = Object.fromEntries(Object.entries(next.files).sort(([a], [b]) => a.localeCompare(b)));
+    // Directories this install creates, worked out before anything is written (commit creates them
+    // next). Kept as a union with the previous record so a repeat init, or init for another host,
+    // never forgets one. Only `uninstall --purge` reads it.
+    const missing = new Set();
+    for (const name of [...operations.filter(op => op.content !== null).map(op => op.path), manifestPath]) {
+      for (let parent = name.slice(0, Math.max(name.lastIndexOf('/'), 0)); parent; parent = parent.slice(0, Math.max(parent.lastIndexOf('/'), 0))) if (!existsSync(join(root, parent))) missing.add(parent);
+    }
+    const createdDirs = [...new Set([...(old?.createdDirs ?? []).filter(entry => typeof entry === 'string'), ...missing])].sort();
+    if (createdDirs.length || old?.createdDirs) next.createdDirs = createdDirs;
     const oldBytes = read(root, manifestPath); const newBytes = json(next);
     if (!oldBytes || !oldBytes.equals(newBytes)) operations.push({ path: manifestPath, content: newBytes });
     out.changes = operations.map(op => ({ path: op.path, action: op.content === null ? 'remove' : read(root, op.path) ? 'update' : 'create' }));
@@ -296,11 +307,123 @@ export function installProject(target, { hosts = ['codex', 'claude'], dryRun = f
   return out;
 }
 
-export function uninstallProject(target, { dryRun = false } = {}) {
+const isLink = path => { try { return lstatSync(path).isSymbolicLink(); } catch { return false; } };
+// A records directory that is really a directory (not missing, not a symlink, not a file).
+function recordsDirectory(root, name) { try { return lstatSync(join(root, name)).isDirectory(); } catch { return false; } }
+const recordDirectories = ['.dfwsc/runtime', '.dfwsc/runs', '.dfwsc/queues'];
+const parentOf = name => name.slice(0, Math.max(name.lastIndexOf('/'), 0));
+
+// Work out, without touching anything, what `uninstall --purge` removes and keeps. `gone` holds the paths
+// the normal uninstall removes, so a directory it empties counts as empty. Dry run prints this plan and a real
+// run carries it out, re-checking each directory first.
+function planPurge(root, old, gone, report) {
+  const plan = { trees: [], files: [], dirs: [], removed: [] };
+  const keep = (path, reason) => report.kept.push({ path, reason });
+  const lstatOrNull = name => { try { return lstatSync(join(root, name)); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
+  gone.add(manifestPath);
+  for (const name of recordDirectories) {
+    const info = lstatOrNull(name); if (!info) continue;
+    if (info.isSymbolicLink()) keep(name, 'is a symlink; nothing was removed through it. Remove the link yourself if it is not wanted.');
+    else if (!info.isDirectory()) keep(name, 'is not a directory; left alone.');
+    else { plan.trees.push(name); gone.add(name); plan.removed.push(name); }
+  }
+  const ignore = lstatOrNull('.dfwsc/.gitignore');
+  if (ignore?.isFile() && old.files['.dfwsc/.gitignore']) { plan.files.push('.dfwsc/.gitignore'); gone.add('.dfwsc/.gitignore'); plan.removed.push('.dfwsc/.gitignore'); }
+  const config = lstatOrNull('.dfwsc/config.json');
+  if (config && !gone.has('.dfwsc/config.json')) keep('.dfwsc/config.json', 'user-owned config (it differs from the default). Delete it yourself to start from scratch; init refuses a config DFWSC does not own.');
+  // Directories init created must be ancestors of something this install manages; the manifest can be edited.
+  const managed = new Set();
+  for (const name of [...Object.keys(old.files), ...Object.values(hostSpecs).map(spec => spec.path).filter(Boolean), manifestPath]) for (let parent = parentOf(name); parent; parent = parentOf(parent)) managed.add(parent);
+  const candidates = new Set();
+  if (Array.isArray(old.createdDirs)) {
+    for (const entry of old.createdDirs) {
+      if (typeof entry !== 'string') { report.skipped.push({ path: String(entry), reason: 'not a path' }); continue; }
+      try { safePath(root, entry); } catch (error) { report.skipped.push({ path: entry, reason: `unsafe path in the manifest (${error.message})` }); continue; }
+      if (!managed.has(entry)) { report.skipped.push({ path: entry, reason: 'not a directory above any file this install manages; never removed' }); continue; }
+      if (entry !== '.dfwsc') candidates.add(entry);
+    }
+  } else {
+    // An older install did not record what it created: only empty directories under .dfwsc are removed.
+    const below = name => {
+      const info = lstatOrNull(name); if (!info?.isDirectory() || gone.has(name)) return;
+      candidates.add(name);
+      for (const item of readdirSync(join(root, name), { withFileTypes: true })) if (item.isDirectory()) below(`${name}/${item.name}`);
+    };
+    for (const item of readdirSync(join(root, '.dfwsc'), { withFileTypes: true })) if (item.isDirectory()) below(`.dfwsc/${item.name}`);
+  }
+  const emptyAfter = name => readdirSync(join(root, name)).every(entry => gone.has(`${name}/${entry}`));
+  const depth = name => name.split('/').length;
+  const consider = (name, onEmpty, onFull) => {
+    const info = lstatOrNull(name); if (!info) return;
+    if (info.isSymbolicLink() || !info.isDirectory()) return keep(name, 'is not a plain directory; left alone.');
+    if (emptyAfter(name)) onEmpty(); else onFull();
+  };
+  for (const name of [...candidates].sort((a, b) => depth(b) - depth(a) || a.localeCompare(b))) {
+    consider(name, () => { gone.add(name); plan.dirs.push(name); plan.removed.push(name); }, () => keep(name, 'not empty; left alone.'));
+  }
+  if (!Array.isArray(old.createdDirs)) {
+    for (const name of [...managed].filter(name => !name.startsWith('.dfwsc')).sort((a, b) => depth(b) - depth(a))) {
+      consider(name, () => { gone.add(name); keep(name, 'empty, but this install predates the createdDirs record, so DFWSC cannot tell whether it created it. Remove it yourself if it is not wanted.'); }, () => {});
+    }
+  }
+  const info = lstatOrNull('.dfwsc');
+  if (info) {
+    if (emptyAfter('.dfwsc')) { plan.dfwsc = true; plan.removed.push('.dfwsc'); }
+    else keep('.dfwsc', `not empty (${readdirSync(join(root, '.dfwsc')).filter(entry => !gone.has(`.dfwsc/${entry}`)).join(', ')}); left alone.`);
+  }
+  plan.removed.sort();
+  return plan;
+}
+
+// Delete a records directory without following links: a symlink entry is unlinked, never entered.
+function removeTree(directory) {
+  for (const item of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, item.name);
+    if (item.isDirectory() && !lstatSync(path).isSymbolicLink()) removeTree(path); else unlinkSync(path);
+  }
+  rmdirSync(directory);
+}
+
+// rmdir only (never recursive), after checking the directory is still a plain, empty directory.
+function removeEmptyDirectory(root, name, report, plan) {
+  const path = join(root, name);
+  try {
+    const info = lstatSync(path);
+    if (info.isSymbolicLink() || !info.isDirectory()) throw new Error('is no longer a plain directory');
+    if (readdirSync(path).length) throw new Error('is no longer empty');
+    rmdirSync(path);
+    report.removed.push(name);
+  } catch (error) {
+    if (error.code === 'ENOENT') return;
+    plan.removed = plan.removed.filter(entry => entry !== name);
+    report.kept.push({ path: name, reason: `left alone: ${error.message}` });
+  }
+}
+
+function executePurge(root, plan, report) {
+  for (const name of plan.trees) {
+    const info = lstatSync(join(root, name));
+    if (info.isSymbolicLink() || !info.isDirectory()) { report.kept.push({ path: name, reason: 'changed since the plan was made; left alone.' }); continue; }
+    removeTree(join(root, name)); report.removed.push(name);
+  }
+  for (const name of plan.files) {
+    const info = lstatSync(join(root, name));
+    if (!info.isFile()) { report.kept.push({ path: name, reason: 'changed since the plan was made; left alone.' }); continue; }
+    unlinkSync(join(root, name)); report.removed.push(name);
+  }
+  for (const name of plan.dirs) removeEmptyDirectory(root, name, report, plan);
+}
+
+export function uninstallProject(target, { dryRun = false, purge = false } = {}) {
   let root = resolve(target); const out = result('uninstall', root);
   try {
     root = project(target); out.projectRoot = root; const old = manifest(root);
-    if (!old) { out.warnings.push('No DFWSC installation manifest found; nothing removed.'); return out; }
+    if (!old) {
+      out.warnings.push('No DFWSC installation manifest found; nothing removed.');
+      if (purge) out.purge = { requested: true, performed: false, reason: 'No DFWSC installation manifest found: nothing to purge.', removed: [], kept: [], skipped: [] };
+      return out;
+    }
+    if (purge) out.purge = { requested: true, performed: false, removed: [], kept: [], skipped: [] };
     const operations = []; out.hosts = Object.keys(old.hooks);
     for (const [host, info] of Object.entries(old.hooks)) {
       if (!hookHosts(host)) continue;
@@ -325,11 +448,25 @@ export function uninstallProject(target, { dryRun = false } = {}) {
     }
     if (out.conflicts.length) {
       out.ok = false; out.dryRun = dryRun;
+      if (out.purge) out.purge.refused = 'The uninstall reported conflicts, so nothing was changed and nothing was purged.';
       return out;
     }
-    const retainedRecords = ['.dfwsc/runtime', '.dfwsc/runs'].some(name => existsSync(safePath(root, name)));
+    // Purge goes ahead only when the uninstall is clean: no owned file the user edited (a user-edited
+    // config is the one expected exception and is kept) and no run in progress.
+    let purging = false;
+    if (purge) {
+      const edited = Object.entries(old.files).filter(([name, hash]) => { if (name === '.dfwsc/config.json') return false; const bytes = read(root, name); return bytes && digest(bytes) !== hash; }).map(([name]) => name);
+      const running = recordsDirectory(root, '.dfwsc/runs') ? activeRuns(root) : [];
+      if (running.length) out.purge.refused = `Run ${running.join(', ')} is still running, so no records were purged. The normal uninstall still ran. Finish or stop the run, then run uninstall --purge again (try --dry-run --purge first).`;
+      else if (edited.length) out.purge.refused = `Edited DFWSC files were preserved (${edited.join(', ')}), so no records were purged. The normal uninstall still ran. Restore or remove them, then run uninstall --purge again.`;
+      else purging = true;
+      if (!purging) out.ok = false;
+    }
+    const retainedRecords = purge ? ['.dfwsc/runtime', '.dfwsc/runs'].some(name => existsSync(join(root, name)) || isLink(join(root, name))) : ['.dfwsc/runtime', '.dfwsc/runs'].some(name => existsSync(safePath(root, name)));
     for (const [name, hash] of Object.entries(old.files)) {
       const bytes = read(root, name); if (!bytes) continue;
+      // The purge step removes .gitignore itself, after the records it ignores.
+      if (name === '.dfwsc/.gitignore' && purging && digest(bytes) === hash) continue;
       if (name === '.dfwsc/.gitignore' && retainedRecords && digest(bytes) === hash) {
         out.warnings.push('Preserved .dfwsc/.gitignore alongside retained runtime/run records; its existing ignore rules remain in effect.');
         continue;
@@ -339,6 +476,21 @@ export function uninstallProject(target, { dryRun = false } = {}) {
     }
     operations.push({ path: manifestPath, content: null });
     out.changes = operations.map(op => ({ path: op.path, action: op.content === null ? 'remove' : 'update' })); out.dryRun = dryRun;
+    if (purging) {
+      const plan = planPurge(root, old, new Set(operations.filter(op => op.content === null).map(op => op.path)), out.purge);
+      out.purge.performed = true; out.purge.dryRun = dryRun;
+      if (dryRun) out.purge.removed = [...plan.removed];
+      else {
+        // The manifest goes last, so a purge that stops partway can be run again.
+        commit(root, operations.filter(op => op.path !== manifestPath));
+        executePurge(root, plan, out.purge);
+        commit(root, [{ path: manifestPath, content: null }]);
+        if (plan.dfwsc) removeEmptyDirectory(root, '.dfwsc', out.purge, plan);
+        out.purge.removed.sort();
+      }
+      out.warnings.push('Purged DFWSC run records and the empty directories init created. Reload the AI host to stop previously loaded hooks.');
+      return out;
+    }
     if (!dryRun) commit(root, operations);
     out.warnings.push('Runtime records and user-modified files are retained. Reload the AI host to stop previously loaded hooks.');
   } catch (error) { out.ok = false; out.error = error.message; }

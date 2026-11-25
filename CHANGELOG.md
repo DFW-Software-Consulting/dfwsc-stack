@@ -4,6 +4,7 @@ Release notes describe changes to DFWSC's methods, local tooling and host adapte
 
 ## 0.11.0 (2026-11-22)
 
+- Add `uninstall --purge`: after the normal uninstall it also removes `.dfwsc/runtime`, `runs`, `queues`, `.dfwsc/.gitignore` and the empty directories `init` created, and keeps an edited config, anything non-empty and anything outside the project. Default `uninstall` is unchanged. `--dry-run --purge` previews it.
 - Require Node.js 22 or newer (owner decision, 2026-11-25): two proof-plan checks fail on Node 20, in upstream as well.
 - Rebuild the frontend design method around what the site contains and lets a visitor do. A builder now writes an inventory (pages, records, one working journey, what is true now) before any visual decision, chooses a site model from eight measured reference sites by the visitor's job, and starts from a plain system: white or near-black, one type family, one brand color. The earlier color and type pages steered every subject toward a tinted canvas and a serif display pairing, which is the look a model produces unasked; they no longer do.
 - Add `scripts/first-screen.mjs` to the frontend method: a probe to evaluate in a rendered page and a judge with a floor taken from first screens measured on 2026-11-21 (12 things to act on at desktop width, 6 on a phone, 3 other pages linked, 3 screens of content). It catches a brochure page. It does not measure taste, and one visit per site is a small sample.

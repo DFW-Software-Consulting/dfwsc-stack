@@ -9,6 +9,8 @@ node bin/dfwsc.mjs init --project "/absolute/path/to/project" --hosts claude,cod
 node bin/dfwsc.mjs init --project "/absolute/path/to/project"
 node bin/dfwsc.mjs doctor --project "/absolute/path/to/project"
 node bin/dfwsc.mjs uninstall --project "/absolute/path/to/project" --dry-run
+# optional, irreversible: also remove run records and the directories init created
+node bin/dfwsc.mjs uninstall --project "/absolute/path/to/project" --dry-run --purge
 ~~~
 
 Reload the host and ask /dfwsc to configure checks; copying files does not activate DFWSC.
@@ -119,6 +121,8 @@ Reinstall the selected distribution; unchanged files stay untouched. Modified ow
 Preflight validates the full plan. Ordinary write failures restore prior bytes; abrupt termination/power loss may leave partial work. Inspect manifest/doctor before retrying; rollback is not a filesystem transaction.
 
 Uninstall removes matching owned files/exact hooks only. What stays: everything under `.dfwsc/runtime/` and `.dfwsc/runs/`, `.dfwsc/.gitignore` while those records exist, a `.dfwsc/config.json` you edited (an unmodified one is removed), any other modified owned file (named in the warnings), and empty directories. Retained/custom/duplicate hooks referencing engine/launcher cause an atomic conflict leaving everything unchanged; adapt deliberately. Other customizations/records remain, including .dfwsc/.gitignore with records. Tracked files/force-adds are outside that protection. Empty directories may remain; later installs treat unmanaged leftovers as collisions.
+
+`uninstall --purge` is an opt-in addition that also removes those leftovers, so the project returns to how it began apart from files you own. After the normal uninstall it removes `.dfwsc/runtime/`, `.dfwsc/runs/`, `.dfwsc/queues/` and `.dfwsc/.gitignore`, then the directories `init` created (recorded as `createdDirs` in the install manifest) that are empty, and `.dfwsc/` itself if empty. It never removes: a `.dfwsc/config.json` you edited (delete it yourself to start over, because `init` refuses a config DFWSC does not own), edited owned files, `docs/context/`, the safety add-on's files, a non-empty directory, or anything outside the project. It does not touch a symlinked records directory, and it refuses while a run is still running or when an owned file was edited (the normal uninstall still happens, the exit code is 1). A manifest from before `createdDirs` only has the empty directories under `.dfwsc/` removed; other empty ones are listed as kept. The JSON result has `purge.removed`, `purge.kept` (with reasons) and `purge.skipped` (rejected manifest entries). Purge is irreversible: run `uninstall --dry-run --purge` first. A host config file that existed before init is not restored to its original formatting; only DFWSC's entries are taken out.
 
 Corrupt config, unsafe manifests and destination symlinks/junctions reject before writes. Avoid concurrent integration-file installers/editors.
 

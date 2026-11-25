@@ -10,7 +10,7 @@ import { acceptFailure, activeRun, callerSession, inputPath, completeRun, contro
 const args = process.argv.slice(2);
 const positionals = [];
 const options = {};
-const flags = new Set(['dry-run', 'help', 'verbose', 'verify', 'reviewed', 'write', 'all', 'expanded', 'json', 'open', 'from-board']);
+const flags = new Set(['dry-run', 'help', 'verbose', 'verify', 'reviewed', 'write', 'all', 'expanded', 'json', 'open', 'from-board', 'purge']);
 try {
   for (let i = 0; i < args.length; i++) {
     if (!args[i].startsWith('--')) { positionals.push(args[i]); continue; }
@@ -36,6 +36,7 @@ try {
   if ((options.seat !== undefined || options.unit !== undefined || options.open) && command !== 'queue') throw new Error('--seat, --unit and --open are only supported by the queue command.');
   if (options.port !== undefined && command !== 'hub') throw new Error('--port is only supported by hub.');
   if (options['from-board'] && (command !== 'run' || action !== 'review-record')) throw new Error('--from-board is only supported by run review-record.');
+  if (options.purge && command !== 'uninstall') throw new Error('--purge is only supported by uninstall.');
   if (options.verify && command !== 'onboard') throw new Error('--verify is only supported by onboard. Use run verify for task verification.');
   if (options.verify && options['dry-run']) throw new Error('Do not combine --verify with --dry-run. Plain onboard performs read-only inspection.');
   if (!command || command === 'help' || options.help) {
@@ -47,7 +48,8 @@ Setup (project-local; no publication or global installation):
   dfwsc doctor --project PATH
   dfwsc onboard [--project PATH] [--verify] [--host auto|codex|claude|cursor|opencode] [--session ID] [--token TOKEN]
       (inspect setup and this request's hooks; --verify executes configured checks)
-  dfwsc uninstall --project PATH [--dry-run]
+  dfwsc uninstall --project PATH [--dry-run] [--purge]
+      (--purge also removes DFWSC's leftover run records and the empty directories init created; irreversible, so try --dry-run --purge first)
 
 Discover:
   dfwsc playbooks
@@ -191,7 +193,7 @@ Hook activation/trust must be checked in your host; doctor does not certify it.`
     const installer = await import('../scripts/install.mjs');
     if (command === 'activate') result = await installer.activateProject(root, { dryRun: !!options['dry-run'] });
     else if (command === 'doctor') result = await installer.doctorProject(root);
-    else if (command === 'uninstall') result = await installer.uninstallProject(root, { dryRun: !!options['dry-run'] });
+    else if (command === 'uninstall') result = await installer.uninstallProject(root, { dryRun: !!options['dry-run'], purge: !!options.purge });
     else result = await installer.installProject(root, { hosts: !options.hosts || options.hosts === 'auto' ? installer.detectHosts(root) : options.hosts.split(','), dryRun: !!options['dry-run'] });
   } else if (command === 'safety') {
     result = (await import('../addons/safety/install.mjs')).safetyCommand(root, action, { gates: options.gates, dryRun: !!options['dry-run'] });

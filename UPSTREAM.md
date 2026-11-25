@@ -53,6 +53,7 @@ hand; product changes go on the product branch.
 ## Product changes on top of the vendor commit
 
 - `addons/safety/` is an optional OpenCode safety add-on (`dfwsc-stack safety install|status|uninstall`), derived from the earlier handwritten OpenCode kit, which is deleted. It is off by default, outside `init` and the installed engine; see `addons/safety/README.md`.
+- `uninstall --purge` and the install manifest's `createdDirs` field (directories `init` created) are additions on top of upstream; default `uninstall` is unchanged.
 - `init` refuses a project another delivery gate governs (`scripts/foreign-gates.mjs`, tested by `test/coexistence.test.mjs`).
 - `package.json` `test` is `node tools/run-tests.mjs` instead of `node --test`.
 - `tools/rebrand/`, `NOTICE.md`, `UPSTREAM.md` and the two rebrand tests.

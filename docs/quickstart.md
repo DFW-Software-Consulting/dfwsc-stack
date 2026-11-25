@@ -123,6 +123,8 @@ node .dfwsc/engine/bin/dfwsc.mjs uninstall --dry-run
 node .dfwsc/engine/bin/dfwsc.mjs uninstall
 ```
 
+To also remove the leftover run records and the empty directories `init` created, use `uninstall --purge`. It is irreversible, so preview it first with `uninstall --dry-run --purge`. It keeps an edited `.dfwsc/config.json` and anything not empty; see [installation](installation.md#updating-conflicts-and-removal).
+
 Owned, unmodified files and hooks are removed. These stay: `.dfwsc/runtime/`, `.dfwsc/runs/`, `.dfwsc/.gitignore` while those exist, a `.dfwsc/config.json` you edited, and empty directories. Reload the host afterwards.
 
 More: [per-host install](installation.md#install-per-host), [onboarding and recovery](onboarding-recovery.md), the OpenCode safety add-on (`addons/safety/README.md` in the DFWSC Stack source checkout).
