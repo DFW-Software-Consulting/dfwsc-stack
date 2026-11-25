@@ -362,6 +362,13 @@ function doctorOpencode(root, installed, check) {
   check('opencode plugin load', true, loaded
     ? `Informational: loaded by OpenCode ${loaded.opencodeVersion ?? 'unknown version'} at ${loaded.loadedAt}; experimental.idle ${loaded.experimentalIdle ?? 'unknown'}.`
     : 'Informational: not yet loaded by a real OpenCode (no .dfwsc/runtime/opencode-plugin.json). Start OpenCode in this project to load it.');
+  // What the gate has actually done, from the marker's bounded idle trace: informational, never a failure.
+  const idles = Array.isArray(loaded?.idles) ? loaded.idles : [];
+  const lastIdle = idles.at(-1);
+  const queued = Boolean(loaded?.syntheticCalledAt), settled = Boolean(loaded?.syntheticSettledAt);
+  check('opencode gate activity', true, !loaded || (!lastIdle && !loaded.lastIdleAt)
+    ? 'Informational: no idle event received from OpenCode yet, so the gate has not judged a reply. This is expected before the first reply ends.'
+    : `Informational: idle event received (last at ${lastIdle?.at ?? loaded.lastIdleAt}); last outcome: ${lastIdle?.outcome ?? 'unknown'}; ${queued ? `correction queued at ${loaded.syntheticCalledAt} and ${settled ? 'settled' : 'not settled yet'}${loaded.syntheticError ? ` (error: ${loaded.syntheticError})` : ''}` : 'no correction queued yet'}. Recent outcomes: ${idles.map(entry => entry.outcome).join(', ') || 'none recorded'}.`);
   // The plugin has no documented way to show the user a notice without generating a turn, so a halt or an
   // engine fault is visible only here.
   if (loaded?.lastHalt) check('opencode last halt', true, `Informational: the gate last halted at ${loaded.lastHaltAt ?? 'an unknown time'}: ${loaded.lastHalt}`);

@@ -19,6 +19,8 @@ const timeoutMs = 60000;
 // Backstop on the re-prompt loop, whatever OpenCode does with the queued text: corrections in a row
 // since the last prompt this plugin did not send itself.
 const maxCorrections = 3;
+// Most recent idle events kept in the load marker.
+const maxIdleTrace = 5;
 
 // Same lookup as the other hosts' bootstrap: the nearest ancestor holding the installed engine.
 function projectRoot(start) {
@@ -134,32 +136,51 @@ export default {
       try {
         await register('experimental.idle', async event => {
           const sessionID = event?.sessionID;
-          if (!sessionID || event.background || busy.has(sessionID)) return;
+          // OpenCode sends the running background jobs (shell, subagent, ...) as an array, [] when there are
+          // none. Only a non-empty list means the turn has not truly ended; OpenCode triggers idle again when
+          // it does. Anything else (undefined, null, a non-array) means judge now.
+          const background = event?.background;
+          const running = Array.isArray(background) && background.length > 0;
+          // One trace entry per idle event, written at every exit: no path is silent. Lengths and kinds only,
+          // never reply or prompt text.
+          const trace = (outcome, patch = {}) => {
+            const entry = { at: new Date().toISOString(), backgroundType: background === null ? 'null' : Array.isArray(background) ? 'array' : typeof background, backgroundLength: Array.isArray(background) ? background.length : null, outcome };
+            writeMarker({ ...patch, lastIdleAt: entry.at, idles: [...(marker.idles ?? []), entry].slice(-maxIdleTrace) });
+          };
+          if (!sessionID) return trace('skipped:no-session');
+          if (running) return trace('skipped:background-jobs');
+          if (busy.has(sessionID)) return trace('skipped:busy');
           busy.add(sessionID);
-          let correction = null;
+          let correction = null, outcome = 'error';
           try {
-            writeMarker({ lastIdleAt: new Date().toISOString() });
             const reply = lastAssistantReply(await ctx.session.context({ sessionID }));
-            if (!reply?.text) return;
+            if (!reply?.text) { outcome = 'skipped:no-reply'; return; }
             const root = findRoot();
-            if (!root) return;
+            if (!root) { outcome = 'skipped:no-engine'; return; }
             // One reply is judged once, even if OpenCode reports the same idle twice.
-            if (reply.id && judged.get(sessionID) === reply.id) return;
+            if (reply.id && judged.get(sessionID) === reply.id) { outcome = 'skipped:already-judged'; return; }
             if (reply.id) judged.set(sessionID, reply.id);
             const { output, error } = await callEngine(root, { hook_event_name: 'Stop', session_id: sessionID, cwd: root, last_assistant_message: reply.text });
             if (error) return fault(error);
+            const decided = decision => writeMarker({ lastStopDecision: decision, lastStopDecisionAt: new Date().toISOString() });
             if (output?.decision === 'block' && typeof output.reason === 'string' && output.reason) {
-              if ((corrections.get(sessionID) ?? 0) >= maxCorrections) return writeMarker({ lastHalt: `stopped after ${maxCorrections} corrections in a row without a new user prompt`, lastHaltAt: new Date().toISOString() });
+              if ((corrections.get(sessionID) ?? 0) >= maxCorrections) { outcome = 'cap'; decided('cap'); return writeMarker({ lastHalt: `stopped after ${maxCorrections} corrections in a row without a new user prompt`, lastHaltAt: new Date().toISOString() }); }
               corrections.set(sessionID, (corrections.get(sessionID) ?? 0) + 1);
               if (!ownTexts.has(sessionID)) ownTexts.set(sessionID, new Set());
               ownTexts.get(sessionID).add(output.reason);
               correction = output.reason;
-            } else if (output?.continue === false) writeMarker({ lastHalt: output.stopReason ?? 'halted', lastHaltAt: new Date().toISOString() });
+              outcome = 'block'; decided('block');
+            } else if (output?.continue === false) { outcome = 'halt'; decided('halt'); writeMarker({ lastHalt: output.stopReason ?? 'halted', lastHaltAt: new Date().toISOString() }); }
+            else { outcome = 'allow'; decided('allow'); }
           } catch (error) { fault(error.message); }
-          finally { busy.delete(sessionID); }
+          finally { busy.delete(sessionID); trace(outcome); }
           // Queued after the guard is released: synthetic() may not settle until the follow-up turn is over,
           // and that turn's own idle must still be judged.
-          if (correction) { try { await ctx.session.synthetic({ sessionID, text: correction }); } catch (error) { fault(error.message); } }
+          if (correction) {
+            writeMarker({ syntheticCalledAt: new Date().toISOString(), syntheticSettledAt: null, syntheticError: null });
+            try { await ctx.session.synthetic({ sessionID, text: correction }); writeMarker({ syntheticSettledAt: new Date().toISOString() }); }
+            catch (error) { fault(error.message); writeMarker({ syntheticSettledAt: new Date().toISOString(), syntheticError: String(error?.message ?? error).slice(0, 200) }); }
+          }
         });
         writeMarker({ experimentalIdle: 'registered' });
       } catch (error) { writeMarker({ experimentalIdle: `failed: ${error.message}` }); }

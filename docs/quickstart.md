@@ -112,6 +112,7 @@ node .dfwsc/engine/bin/dfwsc.mjs doctor
 | `opencode plugin` | `Plugin file matches this engine`; missing, edited or stale plugins are reported here |
 | `opencode gate limitation` | Informational. OpenCode has no blocking stop hook, so the gate re-prompts after a reply and cannot veto it. It relies on the undocumented `experimental.idle` hook of OpenCode 2.4.1, which has not been exercised with a live model |
 | `opencode plugin load` | Informational. `not yet loaded by a real OpenCode (no .dfwsc/runtime/opencode-plugin.json)` until OpenCode starts in the project and the plugin writes that file |
+| `opencode gate activity` | Informational. `no idle event received from OpenCode yet` until a reply ends in OpenCode; afterwards the last idle outcome and whether a correction was queued and settled. It reports what the plugin observed, not a live-model confirmation |
 
 `"activation"` is `"unverified"` for every host after install. It does not change by running `doctor`; confirm a real prompt and stop in your host: one session where the prompt arrives with DFWSC context, one rejected-then-corrected reply.
 
