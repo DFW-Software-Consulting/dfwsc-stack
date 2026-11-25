@@ -15,7 +15,12 @@ const hostSpecs = {
   // Cursor reads .agents/skills; its hooks need the response event to see the final text.
   cursor: { path: '.cursor/hooks.json', events: ['beforeSubmitPrompt', 'afterAgentResponse', 'stop'], skills: '.agents/skills', files: { '.cursor/rules/dfwsc-delivery.mdc': 'rules/dfwsc-delivery.mdc' } }
 };
-const hostPaths = Object.fromEntries(Object.entries(hostSpecs).map(([host, spec]) => [host, spec.path]));
+// OpenCode has no hook file to merge: its host is one owned plugin (and a command, since a skill is not
+// a slash command there) that bridges to the engine. Hosts without a hook file have path null.
+hostSpecs.opencode = { path: null, events: [], skills: '.agents/skills', files: { '.opencode/plugins/dfwsc-delivery/index.js': 'scripts/opencode-plugin.mjs', '.opencode/commands/dfwsc.md': 'rules/dfwsc-opencode-command.md' } };
+const hostPaths = Object.fromEntries(Object.entries(hostSpecs).filter(([, spec]) => spec.path).map(([host, spec]) => [host, spec.path]));
+const hookHosts = host => Boolean(hostSpecs[host]?.path);
+const opencodePlugin = '.opencode/plugins/dfwsc-delivery/index.js';
 const digest = value => createHash('sha256').update(value).digest('hex');
 // A project's linter can reach DFWSC's files: ESLint flat config lints dot-folders such as
 // .dfwsc/engine, and the Claude launcher sits in the project's scripts/. DFWSC's style is not the
@@ -78,11 +83,11 @@ function manifest(root) {
   const value = parse(bytes, manifestPath);
   if (value.schemaVersion !== 1 || value.owner !== 'dfwscstack' || !object(value.files) || !object(value.hooks)) throw new Error('Invalid DFWSC installation manifest.');
   for (const [name, hash] of Object.entries(value.files)) {
-    if (!(name.startsWith('.dfwsc/engine/') || /^\.(?:agents|claude)\/skills\/dfwsc(?:-[a-z0-9-]+)?\//.test(name) || ['.dfwsc/config.json', '.dfwsc/.gitignore', '.cursor/rules/dfwsc-delivery.mdc', 'scripts/claude-hooks/dfwsc.mjs'].includes(name)) || !/^[a-f0-9]{64}$/.test(hash)) throw new Error('Invalid managed file in manifest.');
+    if (!(name.startsWith('.dfwsc/engine/') || /^\.(?:agents|claude)\/skills\/dfwsc(?:-[a-z0-9-]+)?\//.test(name) || ['.dfwsc/config.json', '.dfwsc/.gitignore', '.cursor/rules/dfwsc-delivery.mdc', 'scripts/claude-hooks/dfwsc.mjs', opencodePlugin, '.opencode/commands/dfwsc.md'].includes(name)) || !/^[a-f0-9]{64}$/.test(hash)) throw new Error('Invalid managed file in manifest.');
     safePath(root, name);
   }
   for (const [host, info] of Object.entries(value.hooks)) {
-    if (!hostPaths[host] || !object(info) || !object(info.entry) || !object(info.original)) throw new Error('Invalid host entry in manifest.');
+    if (!hostSpecs[host] || !object(info) || !object(info.entry) || !object(info.original)) throw new Error('Invalid host entry in manifest.');
   }
   return value;
 }
@@ -178,7 +183,7 @@ export function installProject(target, { hosts = ['codex', 'claude'], dryRun = f
   const out = result('install', root);
   try {
     root = project(target); out.projectRoot = root;
-    if (!Array.isArray(hosts) || !hosts.length || hosts.some(h => !hostPaths[h])) throw new Error('hosts must contain codex, claude, and/or cursor.');
+    if (!Array.isArray(hosts) || !hosts.length || hosts.some(h => !hostSpecs[h])) throw new Error('hosts must contain codex, claude, cursor, and/or opencode.');
     const old = manifest(root);
     const selected = [...new Set([...Object.keys(old?.hooks ?? {}), ...hosts])]; out.hosts = selected;
     const desired = new Map();
@@ -243,6 +248,7 @@ export function installProject(target, { hosts = ['codex', 'claude'], dryRun = f
       }
     }
     for (const host of selected) {
+      if (!hookHosts(host)) { next.hooks[host] = old?.hooks[host] ?? { entry: { plugin: opencodePlugin }, original: { existed: false } }; continue; }
       const name = hostPaths[host]; const bytes = read(root, name); const value = bytes ? parse(bytes, name) : {};
       const events = hostSpecs[host].events; validateHooks(value, name, events);
       const prior = old?.hooks[host]; const entry = hookEntry(root, host);
@@ -277,6 +283,7 @@ export function uninstallProject(target, { dryRun = false } = {}) {
     if (!old) { out.warnings.push('No DFWSC installation manifest found; nothing removed.'); return out; }
     const operations = []; out.hosts = Object.keys(old.hooks);
     for (const [host, info] of Object.entries(old.hooks)) {
+      if (!hookHosts(host)) continue;
       const name = hostPaths[host]; const bytes = read(root, name); if (!bytes) continue;
       const value = parse(bytes, name); const events = hostSpecs[host].events; validateHooks(value, name, events);
       for (const event of events) if (Array.isArray(value.hooks?.[event])) {
@@ -318,9 +325,28 @@ export function uninstallProject(target, { dryRun = false } = {}) {
   return out;
 }
 
+// OpenCode: the plugin file is the whole integration. Report whether it is missing, edited or stale, say
+// plainly what the gate cannot do, and say whether a real OpenCode has loaded it. The last two are
+// information, never failures: nothing here can be repaired by reinstalling.
+function doctorOpencode(root, installed, check) {
+  const bytes = read(root, opencodePlugin); const recorded = installed.files[opencodePlugin];
+  const current = lintExempt(opencodePlugin, readFileSync(resolve(sourceRoot, hostSpecs.opencode.files[opencodePlugin])));
+  const detail = !bytes ? `missing (${opencodePlugin}): rerun init`
+    : digest(bytes) !== recorded ? `modified by hand (${opencodePlugin}): rerun init to restore it, or keep your edit and expect this notice`
+    : !bytes.equals(current) ? 'out of date: the engine\'s plugin changed since this install; rerun init'
+    : 'Plugin file matches this engine; whether OpenCode loads it is shown below.';
+  check('opencode plugin', Boolean(bytes) && digest(bytes) === recorded && bytes.equals(current), detail);
+  check('opencode gate limitation', true, 'Informational: OpenCode has no blocking stop hook, so the DFWSC gate re-prompts after a reply (a queued follow-up turn) and cannot veto it. It relies on the undocumented experimental.idle hook of OpenCode 2.4.1, which has not been exercised with a live model.');
+  let loaded = null;
+  try { const file = read(root, '.dfwsc/runtime/opencode-plugin.json'); loaded = file ? parse(file, 'opencode-plugin.json') : null; } catch { /* unreadable marker counts as absent */ }
+  check('opencode plugin load', true, loaded
+    ? `Informational: loaded by OpenCode ${loaded.opencodeVersion ?? 'unknown version'} at ${loaded.loadedAt}; experimental.idle ${loaded.experimentalIdle ?? 'unknown'}.${loaded.lastError ? ` Last engine error: ${loaded.lastError}` : ''}`
+    : 'Informational: not yet loaded by a real OpenCode (no .dfwsc/runtime/opencode-plugin.json). Start OpenCode in this project to load it.');
+}
+
 export function doctorProject(target) {
   let root = resolve(target);
-  const out = { ok: true, projectRoot: root, checks: [], activation: { codex: 'unverified', claude: 'unverified', cursor: 'unverified' } };
+  const out = { ok: true, projectRoot: root, checks: [], activation: { codex: 'unverified', claude: 'unverified', cursor: 'unverified', opencode: 'unverified' } };
   const check = (name, ok, detail) => { out.checks.push({ name, ok, detail }); if (!ok) out.ok = false; };
   try {
     root = project(target); out.projectRoot = root;
@@ -334,6 +360,7 @@ export function doctorProject(target) {
     if (installed) {
       out.version = installed.version ?? 'unknown (legacy manifest)';
       for (const [host, info] of Object.entries(installed.hooks)) {
+        if (!hookHosts(host)) { doctorOpencode(root, installed, check); continue; }
         const bytes = read(root, hostPaths[host]); const value = bytes ? parse(bytes, hostPaths[host]) : {}; validateHooks(value, hostPaths[host], hostSpecs[host].events);
         // Three different repairs, so name which one: an entry absent from an event (reinstall), an
         // entry edited by hand (reinstall or keep the edit), or an installed entry the engine has since
@@ -383,5 +410,7 @@ export function detectHosts(target) {
   if (has('.claude') || has('CLAUDE.md')) hosts.push('claude');
   if (has('.codex') || has('.agents') || has('AGENTS.md')) hosts.push('codex');
   if (has('.cursor') || has('.cursorrules')) hosts.push('cursor');
-  return hosts.length ? hosts : Object.keys(hostSpecs);
+  if (has('.opencode') || has('opencode.json') || has('opencode.jsonc')) hosts.push('opencode');
+  // With no signal at all the original three are installed; OpenCode only when the project shows it.
+  return hosts.length ? hosts : ['codex', 'claude', 'cursor'];
 }

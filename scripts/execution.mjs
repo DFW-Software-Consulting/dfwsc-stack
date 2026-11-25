@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { relative, resolve, isAbsolute, sep } from 'node:path';
 import { digest } from './response-gate.mjs';
 
-export const executionModes = ['native-codex', 'native-claude', 'cursor', 'standalone'];
+export const executionModes = ['native-codex', 'native-claude', 'native-opencode', 'cursor', 'standalone'];
 export const conversationIdentity = (env = process.env) => [env.DFWSC_SESSION, env.CLAUDE_CODE_SESSION_ID, env.CODEX_THREAD_ID].find(v => /^[A-Za-z0-9_-]{4,80}$/.test(v ?? ''));
 function setup(message) {
   const error = new Error(message);
@@ -15,7 +15,7 @@ export function resolveExecution(root, { executionMode, conversationId, session 
   for (const value of [conversationId, session]) if (value !== undefined && !/^[A-Za-z0-9_-]{4,80}$/.test(value)) setup('Session must be 4-80 letters, digits, underscores or dashes; conversationId uses the same safe identity shape.');
   const native = id => {
     if (!id) return null;
-    for (const host of ['codex', 'claude', 'cursor']) {
+    for (const host of ['codex', 'claude', 'opencode', 'cursor']) {
       const key = /^[a-f0-9]{32}$/.test(id) ? id : digest(`${host}:${id}`).slice(0, 32);
       const path = resolve(root, '.dfwsc/runtime', `${key}.state.json`);
       if (existsSync(path)) {

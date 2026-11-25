@@ -97,6 +97,8 @@ Restart the desktop app, open its plugin browser, select the **DFWSC Stack** mar
 
 The repository catalog is `.agents/plugins/marketplace.json`. Root `plugin.json` is the portable manifest; `.codex-plugin/plugin.json` remains the compatibility fallback. The same npm archive contains both. DFWSC's lifecycle-hook plugin cannot currently be listed unchanged in OpenAI's public directory. Installing a skills-only listing on the web would not deploy local hooks. [OpenAI distribution limits](https://developers.openai.com/plugins/build/plugins#bundled-mcp-servers-and-lifecycle-hooks).
 
+For **OpenCode**, run `init --hosts opencode`: it installs an owned plugin in `.opencode/plugins/dfwsc-delivery/`. OpenCode has no plugin-marketplace manifest here, and its gate re-prompts after a reply instead of vetoing it (see docs/installation.md).
+
 For **Cursor**, use its native plugin flow with `.cursor-plugin/plugin.json`; the full bundle includes rules and Cursor-specific hooks. Local import can be restricted by team policy. Official marketplace listing is a separate review step. [Cursor plugin installation](https://cursor.com/docs/plugins).
 
 The discovered invocation can be namespaced, such as a plugin's `dfwsc` command. You can always ask the host to use the discovered DFWSC skill by name. Do not install both routes just to obtain the same methods. If both exist, verify which integration owns the hooks; plugin hooks defer to a project installation for that host.

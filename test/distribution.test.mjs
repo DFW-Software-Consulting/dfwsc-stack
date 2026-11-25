@@ -19,8 +19,8 @@ function fixture(t) {
   });
   for (const path of ['package.json','LICENSE','INSTALL.md','CHANGELOG.md','.claude-plugin','.codex-plugin','.cursor-plugin','.agents/plugins','hooks']) cpSync(join(source, path), join(root, path), { recursive: true });
   for (const path of ['plugin.json', 'package-lock.json']) if (existsSync(join(source, path))) cpSync(join(source, path), join(root, path));
-  for (const path of ['bin','skills/dfwsc','methods','catalog','scripts','docs']) mkdirSync(join(root, path), { recursive: true });
-  for (const path of ['scripts/install.mjs','docs/installation.md']) writeFileSync(join(root, path), 'fixture');
+  for (const path of ['bin','skills/dfwsc','methods','catalog','scripts','docs','rules']) mkdirSync(join(root, path), { recursive: true });
+  for (const path of ['scripts/install.mjs','scripts/opencode-plugin.mjs','docs/installation.md']) writeFileSync(join(root, path), 'fixture');
   return root;
 }
 function edit(root, path, mutation) {

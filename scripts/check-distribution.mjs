@@ -38,7 +38,7 @@ export function checkDistribution(root, { tag } = {}) {
   require(pkg.license === 'MIT' && existsSync(resolve(root, 'LICENSE')), 'Release must carry its declared MIT license.');
   require(pkg.bin?.['dfwsc-stack'] === 'bin/dfwsc.mjs' && pkg.bin?.dfwsc === 'bin/dfwsc.mjs', 'Both public CLI names must point to bin/dfwsc.mjs.');
   for (const hook of ['preinstall', 'install', 'postinstall']) require(!pkg.scripts?.[hook], `Remove ${hook}: downloading the package must not install project integration.`);
-  for (const path of ['INSTALL.md', 'plugin.json', 'bin', 'scripts/install.mjs', 'skills', 'methods', 'catalog', 'docs/installation.md', '.claude-plugin', '.codex-plugin', '.cursor-plugin', '.agents']) {
+  for (const path of ['INSTALL.md', 'plugin.json', 'bin', 'scripts/install.mjs', 'skills', 'methods', 'catalog', 'docs/installation.md', 'scripts/opencode-plugin.mjs', 'rules', '.claude-plugin', '.codex-plugin', '.cursor-plugin', '.agents']) {
     require(Array.isArray(pkg.files) && pkg.files.includes(path), `Release file selection must include ${path}.`);
     require(existsSync(resolve(root, path)), `Missing release resource: ${path}.`);
   }

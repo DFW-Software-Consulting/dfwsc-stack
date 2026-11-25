@@ -11,13 +11,13 @@ npx dfwsc-stack@latest init
 Reload and ask /dfwsc to configure checks; download alone does not activate DFWSC. From a reviewed checkout:
 
 ~~~text
-node bin/dfwsc.mjs init --project "/absolute/path/to/project" --hosts claude,codex,cursor --dry-run
+node bin/dfwsc.mjs init --project "/absolute/path/to/project" --hosts claude,codex,cursor,opencode --dry-run
 node bin/dfwsc.mjs init --project "/absolute/path/to/project"
 node bin/dfwsc.mjs doctor --project "/absolute/path/to/project"
 node bin/dfwsc.mjs uninstall --project "/absolute/path/to/project" --dry-run
 ~~~
 
-CLI detection uses CLAUDE.md/.claude, AGENTS.md/.agents/.codex and .cursor/.cursorrules; no signals selects all three. --hosts overrides selection. Installed CLI: .dfwsc/engine/bin/dfwsc.mjs.
+CLI detection uses CLAUDE.md/.claude, AGENTS.md/.agents/.codex and .cursor/.cursorrules; .opencode/opencode.json(c) selects OpenCode. No signals selects claude, codex and cursor. --hosts overrides selection. Installed CLI: .dfwsc/engine/bin/dfwsc.mjs.
 
 A complete dfwscstack plugin supplies engine/skills/hooks. dfwsc activate or /dfwsc set up this project writes only .dfwsc/config.json/.dfwsc/.gitignore. Hooks ignore unactivated projects and defer to project installs.
 
@@ -54,13 +54,21 @@ An isolated skill lacks its methods/CLI; use the installer or complete qualified
 | .dfwsc/config.json | Checks/limits |
 | .dfwsc/install-manifest.json | Version, ownership hashes/exact hooks |
 | .dfwsc/.gitignore | Excludes runtime/ and runs/ |
-| .agents/skills/dfwsc/ | Codex/Cursor entry |
+| .agents/skills/dfwsc/ | Codex/Cursor/OpenCode entry |
 | .claude/skills/dfwsc/ | Claude entry |
 | .codex/hooks.json | UserPromptSubmit/Stop |
 | .claude/settings.json | UserPromptSubmit/Stop |
 | scripts/claude-hooks/dfwsc.mjs | Claude launcher |
 | .cursor/hooks.json | beforeSubmitPrompt/afterAgentResponse/stop |
 | .cursor/rules/dfwsc-delivery.mdc | Cursor protocol |
+| .opencode/plugins/dfwsc-delivery/index.js | OpenCode bridge plugin (owned; hash-manifested) |
+| .opencode/commands/dfwsc.md | OpenCode `/dfwsc` command that loads the skill |
+
+### OpenCode
+
+OpenCode 2.4.1 has no hook file, so `init --hosts opencode` installs the owned plugin above and leaves `opencode.json` alone. A skill is not a slash command there, so the owned `/dfwsc` command loads the skill. The plugin runs the engine's `response-hook.mjs opencode` with the Claude payload: the `prompt` hook becomes `UserPromptSubmit` and its `additionalContext` joins the request through `context`; the undocumented `experimental.idle` hook becomes `Stop`, and a block queues a follow-up turn with `session.synthetic`.
+
+Limits: there is no blocking stop hook, so the gate re-prompts and cannot veto a reply, and `experimental.idle` has not been exercised with a live model. The plugin writes `.dfwsc/runtime/opencode-plugin.json` when loaded; `doctor` reports it, the limitation and any missing, edited or stale plugin. Runs use `native-opencode`.
 
 package.json selects npm/copied payload; skill links target the engine. Tests/evaluations/reports and bitmap/HTML generators/exports stay source-only. Verification uses project commands.
 

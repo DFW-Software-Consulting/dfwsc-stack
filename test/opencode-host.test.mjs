@@ -1,0 +1,285 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from 'node:fs';
+import { join, resolve, dirname, relative } from 'node:path';
+import { tmpdir, homedir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { digest } from '../scripts/response-gate.mjs';
+
+const source = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const cli = join(source, 'bin/dfwsc.mjs');
+const pluginSource = join(source, 'scripts/opencode-plugin.mjs');
+const pluginPath = '.opencode/plugins/dfwsc-delivery/index.js';
+const reply = 'The requested change is verified.\n\n| Check | Result |\n| --- | --- |\n| Tests | Passed |\n\nSay expand for details.';
+
+// A disposable git project, as a user's repository would be.
+function project(t) {
+  const root = mkdtempSync(join(tmpdir(), 'dfwsc-opencode-'));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
+  return root;
+}
+function dfwsc(root, ...args) {
+  const result = spawnSync(process.execPath, [cli, ...args, '--project', root], { encoding: 'utf8' });
+  let data = null; try { data = JSON.parse(result.stdout); } catch { /* not JSON */ }
+  return { status: result.status, data, stdout: result.stdout, stderr: result.stderr };
+}
+function installed(t) {
+  const root = project(t);
+  const init = dfwsc(root, 'init', '--hosts', 'opencode');
+  assert.equal(init.status, 0, init.stdout + init.stderr);
+  return root;
+}
+// Every file outside .git, as a sorted listing: directories left empty do not count.
+function files(root, directory = root) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap(item => {
+    if (item.name === '.git') return [];
+    const path = join(directory, item.name);
+    return item.isDirectory() ? files(root, path) : [relative(root, path)];
+  }).sort();
+}
+
+test('init --hosts opencode installs an owned plugin, command, skill and engine; doctor is ok; uninstall restores the tree', t => {
+  const root = project(t);
+  const before = files(root);
+  const init = dfwsc(root, 'init', '--hosts', 'opencode');
+  assert.equal(init.status, 0, init.stdout + init.stderr);
+  assert.deepEqual(init.data.hosts, ['opencode']);
+  for (const path of [pluginPath, '.opencode/commands/dfwsc.md', '.agents/skills/dfwsc/SKILL.md', '.dfwsc/engine/scripts/response-hook.mjs', '.dfwsc/install-manifest.json']) assert.ok(existsSync(join(root, path)), path);
+  assert.equal(existsSync(join(root, 'opencode.json')), false, 'the user\'s OpenCode config is never written');
+  const manifest = JSON.parse(readFileSync(join(root, '.dfwsc/install-manifest.json'), 'utf8'));
+  assert.match(manifest.files[pluginPath], /^[a-f0-9]{64}$/);
+  assert.equal(manifest.files[pluginPath], digest(readFileSync(join(root, pluginPath))));
+  assert.match(readFileSync(join(root, '.opencode/commands/dfwsc.md'), 'utf8'), /\$ARGUMENTS/);
+
+  const doctor = dfwsc(root, 'doctor');
+  assert.equal(doctor.status, 0, doctor.stdout);
+  assert.equal(doctor.data.ok, true, JSON.stringify(doctor.data.checks));
+  assert.ok(doctor.data.checks.every(check => check.ok), JSON.stringify(doctor.data.checks));
+  const limitation = doctor.data.checks.find(check => check.name === 'opencode gate limitation');
+  assert.match(limitation.detail, /re-prompt/i);
+  assert.match(limitation.detail, /cannot (?:veto|block)/i);
+  assert.match(limitation.detail, /experimental\.idle/);
+  assert.match(doctor.data.checks.find(check => check.name === 'opencode plugin load').detail, /not (?:yet )?loaded/i);
+
+  const removed = dfwsc(root, 'uninstall');
+  assert.equal(removed.status, 0, removed.stdout + removed.stderr);
+  assert.deepEqual(files(root), before);
+});
+
+test('doctor reports an edited plugin and uninstall refuses to delete it', t => {
+  const root = installed(t);
+  const path = join(root, pluginPath);
+  writeFileSync(path, `${readFileSync(path, 'utf8')}\n// local edit\n`);
+  const doctor = dfwsc(root, 'doctor');
+  assert.equal(doctor.status, 1);
+  assert.equal(doctor.data.ok, false);
+  const plugin = doctor.data.checks.find(check => check.name === 'opencode plugin');
+  assert.equal(plugin.ok, false);
+  assert.match(plugin.detail, /modified/);
+  const removed = dfwsc(root, 'uninstall');
+  assert.match(JSON.stringify(removed.data.warnings), /Preserved modified file: \.opencode\/plugins\/dfwsc-delivery\/index\.js/);
+  assert.ok(existsSync(path), 'an edited plugin is the user\'s file now');
+  assert.match(readFileSync(path, 'utf8'), /local edit/);
+});
+
+test('doctor reports a missing and a stale plugin', t => {
+  const root = installed(t);
+  const path = join(root, pluginPath);
+  const original = readFileSync(path);
+  rmSync(path);
+  const missing = dfwsc(root, 'doctor').data.checks.find(check => check.name === 'opencode plugin');
+  assert.equal(missing.ok, false); assert.match(missing.detail, /missing/);
+  // A plugin that matches the manifest but not this engine's copy is stale: rerun init.
+  writeFileSync(path, original);
+  const manifestPath = join(root, '.dfwsc/install-manifest.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const old = Buffer.from(`${original}\n// older engine\n`);
+  writeFileSync(path, old); manifest.files[pluginPath] = digest(old);
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+  const stale = dfwsc(root, 'doctor').data.checks.find(check => check.name === 'opencode plugin');
+  assert.equal(stale.ok, false); assert.match(stale.detail, /out of date/);
+});
+
+test('hosts auto detects OpenCode from .opencode or opencode.json', async t => {
+  const { detectHosts } = await import('../scripts/install.mjs');
+  const a = project(t); mkdirSync(join(a, '.opencode')); assert.deepEqual(detectHosts(a), ['opencode']);
+  const b = project(t); writeFileSync(join(b, 'opencode.json'), '{}'); assert.deepEqual(detectHosts(b), ['opencode']);
+});
+
+function hook(root, key, event, extra = {}) {
+  const result = spawnSync(process.execPath, [join(root, '.dfwsc/engine/scripts/response-hook.mjs'), 'opencode', '--project', root], {
+    input: JSON.stringify({ hook_event_name: event, session_id: key, cwd: root, ...extra }), encoding: 'utf8'
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+const keyFor = session => digest(`opencode:${session}`).slice(0, 32);
+
+test('hook contract: prompt context, Stop blocks for missing evidence, then allows after packet --reviewed', t => {
+  const root = installed(t);
+  const session = 'ses_contract', key = keyFor(session);
+  const prompt = hook(root, session, 'UserPromptSubmit', { prompt: 'Fix add()' });
+  assert.match(prompt.hookSpecificOutput.additionalContext, /DFWSC delivery gate/);
+  assert.match(prompt.hookSpecificOutput.additionalContext, new RegExp(`session ID: ${key}`));
+  const blocked = hook(root, session, 'Stop', { last_assistant_message: reply });
+  assert.equal(blocked.decision, 'block');
+  assert.match(blocked.reason, /Correction 1\/3/);
+  const packet = dfwsc(root, 'packet', '--session', key, '--passed', 'add() returns the sum :: node --test passed', '--reviewed');
+  assert.equal(packet.status, 0, packet.stdout + packet.stderr);
+  assert.deepEqual(hook(root, session, 'Stop', { last_assistant_message: reply }), {});
+  assert.equal(JSON.parse(readFileSync(join(root, `.dfwsc/runtime/${key}.state.json`), 'utf8')).lastDecision, 'ready');
+});
+
+test('a Cursor environment does not silence the OpenCode adapter', t => {
+  const root = installed(t);
+  const result = spawnSync(process.execPath, [join(root, '.dfwsc/engine/scripts/response-hook.mjs'), 'opencode', '--project', root], {
+    input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'ses_env', cwd: root, prompt: 'hi' }), encoding: 'utf8', env: { ...process.env, CURSOR_PROJECT_DIR: root }
+  });
+  assert.match(JSON.parse(result.stdout).hookSpecificOutput.additionalContext, /DFWSC delivery gate/);
+});
+
+// ---- the plugin, driven through a fake OpenCode context ----
+async function load(root, { failIdle = false, version = '2.4.1' } = {}) {
+  const { default: plugin } = await import(`${pathToFileURL(pluginSource).href}?${Math.random()}`);
+  const hooks = {}, synthetic = [];
+  let messages = [];
+  const ctx = {
+    app: { version },
+    location: { directory: root },
+    session: {
+      hook: async (name, callback) => {
+        if (failIdle && name === 'experimental.idle') throw new Error('unknown hook experimental.idle');
+        hooks[name] = callback; return { dispose: async () => { delete hooks[name]; } };
+      },
+      context: async () => messages,
+      synthetic: async input => { synthetic.push(input); return {}; }
+    }
+  };
+  await plugin.setup(ctx);
+  return { plugin, hooks, synthetic, say: (text, id = `msg_${Math.random()}`) => { messages = [{ type: 'user', id: 'u1', content: [{ type: 'text', text: 'go' }] }, { type: 'assistant', id, content: [{ type: 'reasoning', text: 'hmm' }, { type: 'text', text }] }]; } };
+}
+const marker = root => JSON.parse(readFileSync(join(root, '.dfwsc/runtime/opencode-plugin.json'), 'utf8'));
+
+test('plugin identity and setup marker', async t => {
+  const root = installed(t);
+  const { plugin } = await load(root);
+  assert.equal(plugin.id, 'dfwsc.delivery');
+  assert.equal(typeof plugin.setup, 'function');
+  const written = marker(root);
+  assert.equal(written.opencodeVersion, '2.4.1');
+  assert.equal(written.experimentalIdle, 'registered');
+  assert.ok(Number.isFinite(Date.parse(written.loadedAt)));
+  // The installed copy is the same plugin, behind the lint-exempt header every installed script gets.
+  assert.equal(readFileSync(join(root, pluginPath), 'utf8'), `/* eslint-disable */\n${readFileSync(pluginSource, 'utf8')}`);
+});
+
+test('plugin: prompt submit injects the gate context into the model request', async t => {
+  const root = installed(t);
+  const { hooks } = await load(root);
+  const draft = { sessionID: 'ses_ctx', prompt: { text: 'Build the thing' } };
+  await hooks.prompt(draft);
+  assert.equal(draft.prompt.text, 'Build the thing', 'the user\'s words are never rewritten');
+  const request = { sessionID: 'ses_ctx', system: [{ type: 'text', text: 'base' }] };
+  await hooks.context(request);
+  assert.equal(request.system.length, 2);
+  assert.match(request.system[1].text, /DFWSC delivery gate/);
+  const other = { sessionID: 'ses_other', system: [] };
+  await hooks.context(other);
+  assert.deepEqual(other.system, [], 'another session gets nothing');
+});
+
+test('plugin: idle after an unevidenced reply queues the correction; an evidenced reply does not', async t => {
+  const root = installed(t);
+  const { hooks, synthetic, say } = await load(root);
+  const sessionID = 'ses_idle', key = keyFor(sessionID);
+  await hooks.prompt({ sessionID, prompt: { text: 'Fix add()' } });
+  say(reply, 'msg_1');
+  await hooks['experimental.idle']({ sessionID, background: false });
+  assert.equal(synthetic.length, 1);
+  assert.equal(synthetic[0].sessionID, sessionID);
+  assert.match(synthetic[0].text, /Correction 1\/3/);
+  assert.equal(marker(root).experimentalIdle, 'registered');
+
+  const packet = dfwsc(root, 'packet', '--session', key, '--passed', 'add() returns the sum :: node --test passed', '--reviewed');
+  assert.equal(packet.status, 0, packet.stdout + packet.stderr);
+  say(reply, 'msg_2');
+  await hooks['experimental.idle']({ sessionID, background: false });
+  assert.equal(synthetic.length, 1, 'an evidenced reply is left alone');
+  assert.equal(JSON.parse(readFileSync(join(root, `.dfwsc/runtime/${key}.state.json`), 'utf8')).lastDecision, 'ready');
+});
+
+test('plugin: background idles, empty replies and a repeated idle for the same message do nothing more', async t => {
+  const root = installed(t);
+  const { hooks, synthetic, say } = await load(root);
+  const sessionID = 'ses_quiet';
+  await hooks.prompt({ sessionID, prompt: { text: 'Fix add()' } });
+  say(reply, 'msg_1');
+  await hooks['experimental.idle']({ sessionID, background: true });
+  assert.equal(synthetic.length, 0);
+  say('', 'msg_empty');
+  await hooks['experimental.idle']({ sessionID, background: false });
+  assert.equal(synthetic.length, 0);
+  say(reply, 'msg_3');
+  await hooks['experimental.idle']({ sessionID, background: false });
+  await hooks['experimental.idle']({ sessionID, background: false });
+  assert.equal(synthetic.length, 1, 'one reply is judged once');
+});
+
+test('plugin: the gate halts after three corrections and then stops re-prompting', async t => {
+  const root = installed(t);
+  const { hooks, synthetic, say } = await load(root);
+  const sessionID = 'ses_halt';
+  await hooks.prompt({ sessionID, prompt: { text: 'Fix add()' } });
+  for (let n = 1; n <= 5; n++) { say(reply, `msg_${n}`); await hooks['experimental.idle']({ sessionID, background: false }); }
+  assert.equal(synthetic.length, 3, 'three corrections, then NOT READY is final');
+});
+
+test('plugin: an engine failure never breaks the session', async t => {
+  const root = installed(t);
+  const { hooks, synthetic, say } = await load(root);
+  writeFileSync(join(root, '.dfwsc/engine/scripts/response-hook.mjs'), 'process.exit(3);\n');
+  const draft = { sessionID: 'ses_fail', prompt: { text: 'Fix add()' } };
+  await hooks.prompt(draft);
+  const request = { sessionID: 'ses_fail', system: [] };
+  await hooks.context(request);
+  assert.match(request.system[0].text, /could not prepare this request/);
+  say(reply, 'msg_1');
+  await hooks['experimental.idle']({ sessionID: 'ses_fail', background: false });
+  assert.equal(synthetic.length, 0);
+  assert.match(marker(root).lastError, /response-hook/);
+  // No engine at all: the project was uninstalled while OpenCode kept running.
+  const bare = project(t);
+  const loose = await load(bare);
+  const bareDraft = { sessionID: 'ses_bare', prompt: { text: 'x' } };
+  await loose.hooks.prompt(bareDraft);
+  loose.say(reply, 'm');
+  await loose.hooks['experimental.idle']({ sessionID: 'ses_bare', background: false });
+  assert.equal(loose.synthetic.length, 0);
+  assert.equal(existsSync(join(bare, '.dfwsc')), false, 'nothing is written into a project without DFWSC');
+});
+
+test('plugin: a missing experimental.idle hook is recorded, not fatal', async t => {
+  const root = installed(t);
+  const { hooks } = await load(root, { failIdle: true });
+  assert.equal(typeof hooks.prompt, 'function');
+  assert.match(marker(root).experimentalIdle, /^failed: .*experimental\.idle/);
+});
+
+// ---- a real OpenCode process (never sends a prompt: `debug agents` only loads the project) ----
+const binary = process.env.OPENCODE_BIN ?? join(homedir(), '.opencode/bin/opencode');
+test('a real OpenCode process loads the installed plugin', { skip: existsSync(binary) ? false : `OpenCode binary not found at ${binary}; set OPENCODE_BIN to run this check` }, t => {
+  const root = installed(t);
+  const home = mkdtempSync(join(tmpdir(), 'dfwsc-opencode-xdg-'));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  const env = { ...process.env, HOME: home, XDG_DATA_HOME: join(home, 'data'), XDG_STATE_HOME: join(home, 'state'), XDG_CACHE_HOME: join(home, 'cache'), XDG_CONFIG_HOME: join(home, 'config') };
+  const result = spawnSync(binary, ['debug', 'agents', '--standalone'], { cwd: root, env, encoding: 'utf8', timeout: 90000 });
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  const written = marker(root);
+  assert.equal(written.opencodeVersion, '2.4.1');
+  assert.equal(written.experimentalIdle, 'registered');
+  const doctor = dfwsc(root, 'doctor');
+  assert.equal(doctor.data.ok, true);
+  assert.match(doctor.data.checks.find(check => check.name === 'opencode plugin load').detail, /loaded by OpenCode 2\.4\.1/);
+});

@@ -21,6 +21,7 @@ Release notes describe changes to DFWSC's methods, local tooling and host adapte
 - Raise the packed-archive and installed-engine size budgets from 1.1 MiB to 1.2 MiB (owner decision, 2026-11-20): the work queue and its board left 373 bytes.
 - Add the hub: `dfwsc hub` serves a read-only page on this machine where a person watches a queue being worked: the line and each unit's state, every board message as it is posted, what waits on them, and what the runs did. It writes nothing and makes no request to any other machine.
 - A focused proof command that names only test files the change adds now reaches a red proof. Its control finds no file on the run-start code; when that control prints no test results and every failing test is in a test file the change added, its exit is read as nothing to run instead of an earlier failure. A mistyped or never-created file, output without test names, or a deleted or moved test file still ends inconclusive.
+- Add OpenCode as a fourth host: `init --hosts opencode` installs an owned plugin and `/dfwsc` command, `doctor` checks the plugin and reports whether a real OpenCode loaded it, and the gate runs as `native-opencode`. OpenCode has no blocking stop hook, so the gate re-prompts after a reply and relies on the undocumented `experimental.idle` hook of OpenCode 2.4.1; it has not been exercised with a live model.
 
 ## 0.10.0 (2026-11-20)
 

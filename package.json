@@ -30,6 +30,7 @@
     "scripts/host-activation.mjs",
     "scripts/install.mjs",
     "scripts/onboarding.mjs",
+    "scripts/opencode-plugin.mjs",
     "scripts/packet.mjs",
     "scripts/execution.mjs",
     "scripts/browser-audit.mjs",

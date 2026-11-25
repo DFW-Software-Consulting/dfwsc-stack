@@ -10,7 +10,7 @@ evidenceVersion:1 requires original requirements/criteria; reviewPolicy is self-
 
 <a id="execution-capabilities-and-progress"></a>
 
-executionMode is native-codex/native-claude/cursor or authorized standalone. Conversation, workflow session and run IDs differ. Native modes need actual hook context; no downgrade or label-shape inference. Legacy limits remain; standalone delivery is local and does not establish activation.
+executionMode is native-codex/native-claude/native-opencode/cursor or authorized standalone. Conversation, workflow session and run IDs differ. Native modes need actual hook context; no downgrade or label-shape inference. Legacy limits remain; standalone delivery is local and does not establish activation.
 
 Literal project paths, config/protection and scope freeze at start. Wildcard expansion and escaped paths reject; literal existing names/bracketed routes remain valid. Scope is not OS isolation. Prefer forward slashes; unknown/mixed inputs reject.
 

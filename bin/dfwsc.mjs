@@ -42,10 +42,10 @@ try {
     console.log(`DFWSC Stack — portable skill chaining and evidence-based delivery
 
 Setup (project-local; no publication or global installation):
-  dfwsc init [--project PATH] [--hosts auto|claude,codex,cursor] [--dry-run]   (default: auto-detect)
+  dfwsc init [--project PATH] [--hosts auto|claude,codex,cursor,opencode] [--dry-run]   (default: auto-detect)
   dfwsc activate [--project PATH] [--dry-run]   (plugin installs: opt this project in)
   dfwsc doctor --project PATH
-  dfwsc onboard [--project PATH] [--verify] [--host auto|codex|claude|cursor] [--session ID] [--token TOKEN]
+  dfwsc onboard [--project PATH] [--verify] [--host auto|codex|claude|cursor|opencode] [--session ID] [--token TOKEN]
       (inspect setup and this request's hooks; --verify executes configured checks)
   dfwsc uninstall --project PATH [--dry-run]
 
@@ -89,7 +89,7 @@ Execute through your existing AI host:
   dfwsc run finish --file FINISH.json   (summary, assessment, criterionEvidence; optional runId and artifacts)
       (versioned input uses canonical scenarioEvidence; needs-proof-review returns its bound continuation file)
   dfwsc run wait --run ID --operation ID --wait-ms 30000   (bounded progress; finish/verify/prove-red also accept --wait-ms)
-  Start JSON: executionMode native-codex|native-claude|cursor|standalone, real conversationId, separate session label; optional frozen proofCommands.
+  Start JSON: executionMode native-codex|native-claude|native-opencode|cursor|standalone, real conversationId, separate session label; optional frozen proofCommands.
   dfwsc run retry --run ID --stage build --reason "What changed in the approach"
   dfwsc run accept-failure --run ID --check CHECK_ID --reason "Why this pre-existing failure is unrelated"
   dfwsc run complete --run ID
@@ -338,7 +338,7 @@ function formatInstall(result) {
   const lines = [title, ''];
   if (result.projectRoot) lines.push(`Project: ${text(result.projectRoot)}`);
   if (result.hosts?.length) {
-    const names = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor' };
+    const names = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', opencode: 'OpenCode' };
     lines.push(`Hosts: ${result.hosts.map(host => names[host] ?? text(host)).join(', ')}`);
   }
   if (result.ok) {

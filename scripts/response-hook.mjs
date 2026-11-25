@@ -53,7 +53,9 @@ const adapters = {
     halt: message => ({ followup_message: `${message} Tell the user this response was not certified by the DFWSC gate.` })
   }
 };
+// Codex and OpenCode speak the Claude payload shape: OpenCode's plugin bridge builds it from the session.
 adapters.codex = adapters.claude;
+adapters.opencode = adapters.claude;
 const adapter = adapters[host];
 
 let event;
@@ -68,7 +70,7 @@ try {
   const [{ checkResponse, digest, normalize }, { allowsLongResponse, lengthCommand }, { changeFingerprint, checkRuns }, { activationBinding }] = await Promise.all(
     ['./response-gate.mjs', './response-mode.mjs', './run-gate.mjs', './host-activation.mjs'].map(module => import(module)));
   // Cursor also runs Claude Code hooks from .claude/settings.json. Let the Cursor adapter own Cursor sessions.
-  if (host !== 'cursor' && (process.env.CURSOR_PROJECT_DIR || input.cursor_version || input.conversation_id)) { emit({}); process.exit(0); }
+  if ((host === 'claude' || host === 'codex') && (process.env.CURSOR_PROJECT_DIR || input.cursor_version || input.conversation_id)) { emit({}); process.exit(0); }
   const session = adapter.session(input);
   if (typeof session !== 'string' || !session) throw new Error('Missing session identifier.');
   const projectIndex = process.argv.indexOf('--project');

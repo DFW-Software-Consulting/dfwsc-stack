@@ -1,0 +1,153 @@
+// DFWSC delivery bridge for OpenCode (V2 plugin API). Installed by `dfwsc init --hosts opencode` as
+// .opencode/plugins/dfwsc-delivery/index.js. It holds no gate logic: each event is turned into the
+// Claude-shaped payload the installed engine's response-hook.mjs reads, and its answer is applied.
+//
+// What OpenCode allows, and so what this gate is:
+//  - the documented `prompt` and `context` hooks carry the gate's instructions into the model request;
+//  - OpenCode has no blocking stop hook. The undocumented `experimental.idle` hook fires when a reply
+//    ends, so a failed check queues a follow-up turn (ctx.session.synthetic) instead of vetoing the
+//    reply. The hook has not been exercised with a live model; the setup marker records whether it
+//    registered.
+//  - a halt, an allow or an engine fault queues nothing: a fault must never trap the session in a loop.
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+
+const engineHook = '.dfwsc/engine/scripts/response-hook.mjs';
+const markerPath = '.dfwsc/runtime/opencode-plugin.json';
+const timeoutMs = 60000;
+
+// Same lookup as the other hosts' bootstrap: the nearest ancestor holding the installed engine.
+function projectRoot(start) {
+  let directory = resolve(start ?? process.cwd());
+  while (!existsSync(join(directory, engineHook))) {
+    const parent = dirname(directory);
+    if (parent === directory) return null;
+    directory = parent;
+  }
+  return directory;
+}
+
+// OpenCode runs plugins inside its own binary, where process.execPath is not node.
+const nodeBinary = () => process.env.DFWSC_NODE || (/(?:^|[\\/])node(?:\.exe)?$/i.test(process.execPath) ? process.execPath : 'node');
+
+// One engine call. Never throws: a fault comes back as { error }.
+function callEngine(root, payload) {
+  return new Promise(done => {
+    let out = '', err = '', settled = false;
+    const finish = value => { if (!settled) { settled = true; clearTimeout(timer); done(value); } };
+    let child;
+    try { child = spawn(nodeBinary(), [join(root, engineHook), 'opencode', '--project', root], { cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); }
+    catch (error) { return done({ error: `response-hook: ${error.message}` }); }
+    const timer = setTimeout(() => { child.kill(); finish({ error: `response-hook: timed out after ${timeoutMs / 1000}s` }); }, timeoutMs);
+    child.stdout.on('data', chunk => { out += chunk; });
+    child.stderr.on('data', chunk => { err += chunk; });
+    child.on('error', error => finish({ error: `response-hook: ${error.message}` }));
+    child.on('close', code => {
+      if (code !== 0) return finish({ error: `response-hook exited ${code}${err.trim() ? `: ${err.trim().slice(0, 300)}` : ''}` });
+      try { finish({ output: JSON.parse(out.trim() || '{}') }); }
+      catch { finish({ error: `response-hook: unreadable output: ${out.slice(0, 200)}` }); }
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(JSON.stringify(payload));
+  });
+}
+
+// The text of the newest assistant reply: its text parts, without reasoning or tool calls.
+export function lastAssistantReply(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  for (let index = list.length - 1; index >= 0; index--) {
+    const message = list[index];
+    if (message?.type !== 'assistant' && message?.role !== 'assistant') continue;
+    const parts = Array.isArray(message.content) ? message.content : typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : [];
+    const text = parts.filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\n').trim();
+    return { id: message.id, text };
+  }
+  return null;
+}
+
+export default {
+  id: 'dfwsc.delivery',
+  async setup(ctx) {
+    const directory = ctx?.location?.directory;
+    // Looked up per call: the engine can be removed (uninstall) or added (init) while OpenCode runs.
+    const findRoot = () => projectRoot(directory);
+    const registrations = [];
+    const gateContext = new Map();   // sessionID -> text for the model request
+    const judged = new Map();        // sessionID -> id of the last reply sent to the gate
+    const busy = new Set();
+    const marker = {};
+
+    // Load marker for `dfwsc doctor`: written only inside a project that has DFWSC installed.
+    const writeMarker = patch => {
+      Object.assign(marker, patch);
+      const root = findRoot();
+      if (!root) return;
+      try {
+        const path = join(root, markerPath);
+        mkdirSync(dirname(path), { recursive: true });
+        const temporary = `${path}.${process.pid}.tmp`;
+        writeFileSync(temporary, `${JSON.stringify(marker, null, 2)}\n`);
+        renameSync(temporary, path);
+      } catch { /* a marker that cannot be written is not worth breaking OpenCode for */ }
+    };
+    const register = async (name, callback) => {
+      const registration = await ctx.session.hook(name, callback);
+      if (registration) registrations.push(registration);
+    };
+    const fault = message => writeMarker({ lastError: message, lastErrorAt: new Date().toISOString() });
+
+    try {
+      writeMarker({ schemaVersion: 1, loadedAt: new Date().toISOString(), opencodeVersion: ctx?.app?.version ?? null, directory: directory ?? null, engine: Boolean(findRoot()), experimentalIdle: 'not registered' });
+
+      await register('prompt', async event => {
+        const sessionID = event?.sessionID;
+        if (!sessionID || typeof event?.prompt?.text !== 'string') return;
+        try {
+          const root = findRoot();
+          if (!root) { gateContext.delete(sessionID); return; }
+          const { output, error } = await callEngine(root, { hook_event_name: 'UserPromptSubmit', session_id: sessionID, cwd: root, prompt: event.prompt.text });
+          if (error) throw new Error(error);
+          const text = output?.hookSpecificOutput?.additionalContext;
+          if (typeof text === 'string' && text) gateContext.set(sessionID, text); else gateContext.delete(sessionID);
+          writeMarker({ lastPromptAt: new Date().toISOString() });
+        } catch (error) {
+          // Same as the other hosts: the request goes ahead, and the model is told the gate needs repair.
+          fault(error.message);
+          gateContext.set(sessionID, `DFWSC delivery gate could not prepare this request (${error.message}). Tell the user the DFWSC OpenCode plugin needs repair; this response cannot be certified until it is fixed.`);
+        }
+      });
+
+      await register('context', event => {
+        const text = gateContext.get(event?.sessionID);
+        if (text && Array.isArray(event.system)) event.system.push({ type: 'text', text });
+      });
+
+      try {
+        await register('experimental.idle', async event => {
+          const sessionID = event?.sessionID;
+          if (!sessionID || event.background || busy.has(sessionID)) return;
+          busy.add(sessionID);
+          try {
+            writeMarker({ lastIdleAt: new Date().toISOString() });
+            const reply = lastAssistantReply(await ctx.session.context({ sessionID }));
+            if (!reply?.text) return;
+            const root = findRoot();
+            if (!root) return;
+            // One reply is judged once, even if OpenCode reports the same idle twice.
+            if (reply.id && judged.get(sessionID) === reply.id) return;
+            if (reply.id) judged.set(sessionID, reply.id);
+            const { output, error } = await callEngine(root, { hook_event_name: 'Stop', session_id: sessionID, cwd: root, last_assistant_message: reply.text });
+            if (error) return fault(error);
+            if (output?.decision === 'block' && typeof output.reason === 'string' && output.reason) await ctx.session.synthetic({ sessionID, text: output.reason });
+            else if (output?.continue === false) writeMarker({ lastHalt: output.stopReason ?? 'halted', lastHaltAt: new Date().toISOString() });
+          } catch (error) { fault(error.message); }
+          finally { busy.delete(sessionID); }
+        });
+        writeMarker({ experimentalIdle: 'registered' });
+      } catch (error) { writeMarker({ experimentalIdle: `failed: ${error.message}` }); }
+    } catch (error) { fault(error.message); }
+
+    return async () => { for (const registration of registrations.splice(0)) { try { await registration.dispose?.(); } catch { /* shutting down */ } } };
+  }
+};

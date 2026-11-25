@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {checkPacket,checkResponse,digest,normalize} from './response-gate.mjs';
 
 const engine=dirname(fileURLToPath(import.meta.url));
-const declarations={codex:'.codex/hooks.json',claude:'.claude/settings.json',cursor:'.cursor/hooks.json'};
+const declarations={codex:'.codex/hooks.json',claude:'.claude/settings.json',cursor:'.cursor/hooks.json',opencode:'.opencode/plugins/dfwsc-delivery/index.js'};
 function local(root,name){let path=root;for(const part of name.split('/')){path=resolve(path,part);try{if(lstatSync(path).isSymbolicLink())throw Error('Linked hook evidence is not supported.');}catch(error){if(error.code!=='ENOENT')throw error;}}return path;}
 const fileHash=path=>existsSync(path)?digest(readFileSync(path)):null;
 
@@ -21,19 +21,19 @@ export function inspectHostActivation(target,{host='auto',session,token,env=proc
   detail:'No host identity is available; local checks do not establish hook activation.',action:'Run onboard in the target host with --host and its native --session, using the request token supplied by the DFWSC gate.'};
  try{
   if(host==='auto')host=env.CODEX_THREAD_ID||env.CODEX_SESSION_ID?'codex':env.CLAUDE_SESSION_ID?'claude':null;
-  if(host!==null&&!Object.hasOwn(declarations,host))throw Error('Host must be auto, codex, claude, or cursor.');
+  if(host!==null&&!Object.hasOwn(declarations,host))throw Error('Host must be auto, codex, claude, cursor, or opencode.');
   result.host=host;if(!host)return result;
   // Cursor uses a constant token and a separate response/tag correlation. Do not
   // mistake that token for the rotating request identity used by these hosts.
   if(host==='cursor')return {...result,reason:'cursor-correlation-required',detail:'Cursor activation needs its current conversation/tag and actual response/Stop observations; its constant token cannot establish this request.',action:'Use the Cursor rule and inspect the current conversation hook log; do not substitute a Codex session or invented tag.'};
-  session??=host==='codex'?env.CODEX_THREAD_ID??env.CODEX_SESSION_ID:env.CLAUDE_SESSION_ID;
+  session??=host==='codex'?env.CODEX_THREAD_ID??env.CODEX_SESSION_ID:host==='opencode'?undefined:env.CLAUDE_SESSION_ID;
   if(typeof session!=='string'||!/^[A-Za-z0-9_-]{4,200}$/.test(session))return {...result,reason:'session-required',detail:'The current host session could not be identified.',action:'Use --session from the DFWSC gate context or the native host session ID. Do not choose a previous session file.'};
   const key=/^[a-f0-9]{32}$/.test(session)?session:digest(`${host}:${session}`).slice(0,32);
   const root=realpathSync(target),path=local(root,`.dfwsc/runtime/${key}.state.json`);
   result.session=key;result.evidencePath=`.dfwsc/runtime/${key}.state.json`;
   const declaration=local(root,declarations[host]);
   result.projectDeclaration=existsSync(declaration)?'present':'not-found';
-  if(existsSync(declaration)){
+  if(existsSync(declaration)&&host!=='opencode'){
    const document=JSON.parse(readFileSync(declaration,'utf8'));
    const events=['UserPromptSubmit','Stop'];
    const declared=events.filter(event=>Array.isArray(document.hooks?.[event])&&document.hooks[event].some(group=>Array.isArray(group.hooks)&&group.hooks.some(handler=>typeof handler.command==='string'&&/(?:response-hook\.mjs|claude-hooks[\\/]dfwsc\.mjs)/.test(handler.command))));
