@@ -17,12 +17,13 @@ const cli = join(root, 'tools/rebrand/rebrand.mjs');
 const git = (args, options = {}) => spawnSync('git', ['-C', root, ...args], { encoding: options.input === undefined && !options.binary ? 'utf8' : undefined, maxBuffer: 1 << 28, ...options });
 const inRepo = git(['rev-parse', '--git-dir']).status === 0 && existsSync(join(root, 'tools/rebrand'));
 
+const fetchScript = 'node tools/rebrand/fetch-refs.mjs';
 const fetchPin = `git fetch --no-tags ${UPSTREAM.repo} refs/tags/${UPSTREAM.tag}:refs/tags/${UPSTREAM.tag}-upstream && git tag ${UPSTREAM.pinTag} ${UPSTREAM.pinSha}`;
 const fetchVendor = `git fetch origin ${UPSTREAM.vendorBranch}:${UPSTREAM.vendorBranch}`;
 
 function revision(name, command) {
   const result = git(['rev-parse', '--verify', '--quiet', `${name}^{commit}`]);
-  assert.equal(result.status, 0, `${name} is missing in this git checkout. Run: ${command}`);
+  assert.equal(result.status, 0, `${name} is missing in this git checkout. Run: ${fetchScript} (or: ${command})`);
   return result.stdout.trim();
 }
 
@@ -82,7 +83,7 @@ test('vendor branch is byte-for-byte the rebrand of the upstream pin, and rebran
   assert.equal(pin, UPSTREAM.pinSha, `${UPSTREAM.pinTag} must point at ${UPSTREAM.pinSha}`);
   // A fresh clone has only origin/<vendor branch>; use it when the local branch is absent.
   const found = resolveBranch(root, UPSTREAM.vendorBranch);
-  assert.ok(found, `${UPSTREAM.vendorBranch} is missing in this git checkout (neither the local branch nor origin/${UPSTREAM.vendorBranch}). Run: ${fetchVendor}`);
+  assert.ok(found, `${UPSTREAM.vendorBranch} is missing in this git checkout (neither the local branch nor origin/${UPSTREAM.vendorBranch}). Run: ${fetchScript} (or: ${fetchVendor})`);
   const vendor = found.commit;
   const base = mkdtempSync(join(tmpdir(), 'dfwsc-regen-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -134,4 +135,37 @@ test('resolveBranch returns null when neither ref exists', t => {
   const clone = join(base, 'clone');
   run(base, 'clone', '-q', origin, clone);
   assert.equal(resolveBranch(clone, UPSTREAM.vendorBranch), null);
+});
+
+// ---- fetch-refs.mjs: a CI-style shallow clone without the pin tag and vendor branch ----
+test('fetch-refs adds the pin tag and vendor branch to a shallow, tagless clone, and a second run changes nothing', t => {
+  const { base, origin, run } = sandbox(t);
+  const pinSha = run(origin, 'rev-parse', 'HEAD');
+  run(origin, 'tag', UPSTREAM.pinTag);
+  const clone = join(base, 'clone');
+  run(base, 'init', '-q', clone);
+  run(clone, 'remote', 'add', 'origin', origin);
+  run(clone, 'fetch', '-q', '--no-tags', '--depth=1', 'origin', 'main');
+  assert.equal(spawnSync('git', ['-C', clone, 'rev-parse', '--verify', '--quiet', `refs/tags/${UPSTREAM.pinTag}`]).status, 1, 'the clone starts without the tag');
+  assert.equal(resolveBranch(clone, UPSTREAM.vendorBranch), null, 'the clone starts without the branch');
+  const script = join(root, 'tools/rebrand/fetch-refs.mjs');
+  const first = spawnSync(process.execPath, [script, clone], { encoding: 'utf8' });
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(run(clone, 'rev-parse', `refs/tags/${UPSTREAM.pinTag}^{commit}`), pinSha);
+  const found = resolveBranch(clone, UPSTREAM.vendorBranch);
+  assert.equal(found.ref, `origin/${UPSTREAM.vendorBranch}`);
+  assert.equal(found.commit, run(origin, 'rev-parse', UPSTREAM.vendorBranch));
+  const second = spawnSync(process.execPath, [script, clone], { encoding: 'utf8' });
+  assert.equal(second.status, 0, second.stderr);
+  assert.match(second.stdout, /already present/);
+});
+
+test('fetch-refs exits non-zero with a clear message when origin lacks a ref', t => {
+  const { base, origin, run } = sandbox(t);
+  const clone = join(base, 'clone');
+  run(base, 'init', '-q', clone);
+  run(clone, 'remote', 'add', 'origin', origin);
+  const result = spawnSync(process.execPath, [join(root, 'tools/rebrand/fetch-refs.mjs'), clone], { encoding: 'utf8' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, new RegExp(`could not fetch tag ${UPSTREAM.pinTag}`));
 });

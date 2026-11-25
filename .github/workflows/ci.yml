@@ -17,6 +17,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      # The regeneration test needs the upstream pin tag and the vendor branch, which a shallow checkout lacks.
+      - run: node tools/rebrand/fetch-refs.mjs
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
