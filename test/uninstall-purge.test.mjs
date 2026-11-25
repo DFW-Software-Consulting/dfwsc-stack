@@ -5,6 +5,7 @@ import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { uninstallProject } from '../scripts/install.mjs';
 
 const source = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const cli = join(source, 'bin/dfwsc.mjs');
@@ -129,31 +130,21 @@ test('a directory the user filled after init survives with a reason', t => {
   assert.ok(!existsSync(join(root, '.dfwsc')));
 });
 
-test('a tampered createdDirs removes nothing outside what init made, and each entry is reported as skipped', t => {
-  const { root, base } = fixture(t);
-  mkdirSync(join(root, 'src')); mkdirSync(join(base, 'outside'));
-  init(root, 'claude');
-  const manifest = manifestOf(root);
-  const entries = ['src', '.git/hooks', '../outside', resolve(base, 'outside')];
-  manifest.createdDirs = [...manifest.createdDirs, ...entries];
-  writeFileSync(join(root, '.dfwsc/install-manifest.json'), JSON.stringify(manifest, null, 2));
-  const r = uninstall(root, '--purge');
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  for (const entry of entries) assert.ok(r.data.purge.skipped.some(item => item.path === entry), `${entry} reported as skipped: ${JSON.stringify(r.data.purge.skipped)}`);
-  assert.ok(existsSync(join(root, 'src')) && existsSync(join(root, '.git/hooks')) && existsSync(join(base, 'outside')));
-});
-
-test('a symlinked .dfwsc/runtime is not followed: the target survives and the case is reported', t => {
+test('a symlinked .dfwsc/runtime is refused with an error, nothing changes, and the target is untouched', t => {
   const { root, base } = fixture(t);
   init(root, 'claude');
   const target = join(base, 'elsewhere'); mkdirSync(target); writeFileSync(join(target, 'precious.txt'), 'keep');
   rmSync(join(root, '.dfwsc/runtime'), { recursive: true, force: true });
   symlinkSync(target, join(root, '.dfwsc/runtime'));
+  const before = listing(root);
   const r = uninstall(root, '--purge');
+  assert.notEqual(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.data.ok, false);
+  assert.match(r.data.error ?? '', /runtime/); assert.match(r.data.error ?? '', /symlink/i);
+  assert.deepEqual(listing(root), before);
+  assert.ok(existsSync(join(root, '.dfwsc/install-manifest.json')) && existsSync(join(root, '.dfwsc/engine/scripts/response-hook.mjs')));
   assert.ok(existsSync(join(target, 'precious.txt')));
   assert.ok(lstatSync(join(root, '.dfwsc/runtime')).isSymbolicLink());
-  assert.ok(r.data.purge.kept.some(entry => entry.path === '.dfwsc/runtime' && /symlink/.test(entry.reason)), JSON.stringify(r.data));
-  assert.equal(r.status, 0, r.stdout + r.stderr);
 });
 
 test('a symlink inside the records is unlinked, never traversed', t => {
@@ -168,43 +159,123 @@ test('a symlink inside the records is unlinked, never traversed', t => {
   assert.ok(!existsSync(join(root, '.dfwsc')));
 });
 
-test('an active run refuses the purge part, and the normal uninstall still happens', t => {
+// Rewritten for the corrected rule: a refused purge changes NOTHING (it used to fall through to the normal
+// uninstall, which removed the engine and manifest and orphaned the records).
+test('an active run refuses the purge and changes nothing; once it is ended the purge completes', t => {
   const { root } = fixture(t);
+  const before = listing(root);
   init(root, 'claude');
   mkdirSync(join(root, '.dfwsc/runs/run-1'), { recursive: true });
   writeFileSync(join(root, '.dfwsc/runs/run-1/state.json'), JSON.stringify({ status: 'running' }));
   drive(root, 'claude');
+  const installed = listing(root);
+  const manifest = readFileSync(join(root, '.dfwsc/install-manifest.json'));
   const r = uninstall(root, '--purge');
   assert.notEqual(r.status, 0);
-  assert.match(r.data.purge.refused, /run-1/); assert.match(r.data.purge.refused, /--dry-run/);
-  assert.ok(existsSync(join(root, '.dfwsc/runs/run-1/state.json')));
-  assert.ok(existsSync(join(root, '.dfwsc/runtime')));
-  assert.ok(!existsSync(join(root, '.dfwsc/engine/scripts/response-hook.mjs')) && !existsSync(join(root, '.dfwsc/install-manifest.json')));
+  assert.match(r.data.purge.refused, /run-1/); assert.match(r.data.purge.refused, /run stop --run run-1/); assert.match(r.data.purge.refused, /plain uninstall|uninstall without --purge/i);
+  assert.deepEqual(listing(root), installed);
+  assert.ok(manifest.equals(readFileSync(join(root, '.dfwsc/install-manifest.json'))));
+  assert.ok(existsSync(join(root, '.dfwsc/engine/scripts/response-hook.mjs')));
+  writeFileSync(join(root, '.dfwsc/runs/run-1/state.json'), JSON.stringify({ status: 'stopped' }));
+  const done = uninstall(root, '--purge');
+  assert.equal(done.status, 0, done.stdout + done.stderr);
+  assert.deepEqual(listing(root), before);
 });
 
-test('an edited owned file means no purge deletions, with the normal uninstall as today', t => {
+test('an edited owned file does not block the purge: it is kept with a reason and everything else is purged', t => {
   const { root } = fixture(t);
   init(root, 'claude'); drive(root, 'claude');
   writeFileSync(join(root, '.claude/skills/dfwsc/SKILL.md'), 'edited by hand');
   const r = uninstall(root, '--purge');
-  assert.notEqual(r.status, 0);
-  assert.match(r.data.purge.refused, /SKILL\.md/);
-  assert.ok(existsSync(join(root, '.dfwsc/runtime')) && existsSync(join(root, '.dfwsc/.gitignore')));
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.data.purge.refused, undefined);
   assert.equal(readFileSync(join(root, '.claude/skills/dfwsc/SKILL.md'), 'utf8'), 'edited by hand');
-  assert.ok(!existsSync(join(root, '.dfwsc/engine/scripts/response-hook.mjs')));
+  assert.ok(r.data.purge.kept.some(entry => entry.path === '.claude/skills/dfwsc/SKILL.md' && /edited/.test(entry.reason)), JSON.stringify(r.data.purge.kept));
+  assert.ok(r.data.purge.kept.some(entry => entry.path === '.claude/skills/dfwsc' && /not empty/.test(entry.reason)));
+  assert.deepEqual(listing(root).filter(name => !name.startsWith('.git')), ['.claude/', '.claude/skills/', '.claude/skills/dfwsc/', '.claude/skills/dfwsc/SKILL.md', 'README.md']);
+  assert.ok(!existsSync(join(root, '.dfwsc')) && !existsSync(join(root, 'scripts')));
 });
 
-test('a hook conflict means nothing at all changes, purge or not', t => {
+test('a hard conflict refuses the purge exactly as plain uninstall does: nothing changes', t => {
   const { root } = fixture(t);
-  init(root, 'claude');
+  init(root, 'claude'); drive(root, 'claude');
   const path = join(root, '.claude/settings.json'); const settings = JSON.parse(readFileSync(path, 'utf8'));
   settings.hooks.PreToolUse = [{ hooks: [{ type: 'command', command: 'node .dfwsc/engine/scripts/other.mjs' }] }];
   writeFileSync(path, JSON.stringify(settings, null, 2));
+  const before = listing(root); const bytes = readFileSync(path);
+  assert.notEqual(uninstall(root, '--purge').status, 0);
+  assert.deepEqual(listing(root), before); assert.ok(bytes.equals(readFileSync(path)));
+});
+
+test('no manifest but files in .dfwsc/engine is an unknown state: refused, nothing changes', t => {
+  const { root } = fixture(t);
+  init(root, 'claude'); drive(root, 'claude');
+  rmSync(join(root, '.dfwsc/install-manifest.json'));
   const before = listing(root);
   const r = uninstall(root, '--purge');
-  assert.notEqual(r.status, 0);
+  assert.notEqual(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.data.purge.refused, /engine/);
   assert.deepEqual(listing(root), before);
-  assert.match(r.data.purge.refused ?? '', /conflict/i);
+});
+
+test('plain uninstall, then --purge: records, the ignore file and tool-named empty directories go; generic parents are reported', t => {
+  const { root } = fixture(t);
+  init(root, 'claude,opencode'); drive(root, 'claude');
+  mkdirSync(join(root, '.dfwsc/queues/main'), { recursive: true });
+  assert.equal(uninstall(root).status, 0);
+  assert.ok(existsSync(join(root, '.dfwsc/runtime')) && !existsSync(join(root, '.dfwsc/install-manifest.json')));
+  const r = uninstall(root, '--purge');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(!existsSync(join(root, '.dfwsc')));
+  for (const gone of ['scripts/claude-hooks', '.claude/skills/dfwsc', '.agents/skills/dfwsc', '.opencode/plugins/dfwsc-delivery']) assert.ok(!existsSync(join(root, gone)), gone);
+  // Generic parents cannot be attributed without a manifest: left alone and named.
+  assert.ok(r.data.purge.kept.some(entry => entry.path === '.claude/skills' && /manifest/.test(entry.reason)), JSON.stringify(r.data.purge.kept));
+  assert.ok(existsSync(join(root, '.claude/skills')));
+});
+
+test('an old-style install (no createdDirs) re-initialised with another host is fully purged', t => {
+  const { root } = fixture(t);
+  init(root, 'claude'); drive(root, 'claude');
+  const manifest = manifestOf(root); delete manifest.createdDirs;
+  writeFileSync(join(root, '.dfwsc/install-manifest.json'), JSON.stringify(manifest, null, 2));
+  init(root, 'claude,codex');
+  const partial = manifestOf(root).createdDirs;
+  assert.ok(Array.isArray(partial) && !partial.includes('.claude/skills'), JSON.stringify(partial));
+  const r = uninstall(root, '--purge');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(!existsSync(join(root, '.dfwsc')), listing(root).join(' '));
+  for (const gone of ['scripts/claude-hooks', '.claude/skills/dfwsc', '.agents/skills/dfwsc']) assert.ok(!existsSync(join(root, gone)), gone);
+});
+
+test('tampered createdDirs entries (".", "", ".git", ".git/hooks", "src/", "../x", absolute) are skipped and never removed', t => {
+  const { root, base } = fixture(t);
+  mkdirSync(join(root, 'src')); mkdirSync(join(base, 'x'));
+  init(root, 'claude');
+  const entries = ['.', '', '.git', '.git/hooks', 'src/', '../x', resolve(base, 'x')];
+  const manifest = manifestOf(root); manifest.createdDirs = [...manifest.createdDirs, ...entries];
+  writeFileSync(join(root, '.dfwsc/install-manifest.json'), JSON.stringify(manifest, null, 2));
+  const r = uninstall(root, '--purge');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  for (const entry of entries) assert.ok(r.data.purge.skipped.some(item => item.path === entry), `${JSON.stringify(entry)} reported as skipped: ${JSON.stringify(r.data.purge.skipped)}`);
+  assert.ok(existsSync(join(root, 'src')) && existsSync(join(root, '.git/hooks')) && existsSync(join(root, '.git')) && existsSync(join(base, 'x')));
+});
+
+test('a record tree or file that vanishes between planning and execution is already gone, not a crash', t => {
+  const { root } = fixture(t);
+  const before = listing(root);
+  init(root, 'claude'); drive(root, 'claude');
+  mkdirSync(join(root, '.dfwsc/queues/main'), { recursive: true });
+  let called = 0;
+  const r = uninstallProject(root, { purge: true, beforeExecute: () => {
+    called++;
+    rmSync(join(root, '.dfwsc/runtime'), { recursive: true, force: true });
+    rmSync(join(root, '.dfwsc/queues'), { recursive: true, force: true });
+    rmSync(join(root, '.dfwsc/.gitignore'));
+    rmSync(join(root, '.claude/skills/dfwsc'), { recursive: true, force: true });
+  } });
+  assert.equal(called, 1);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(listing(root), before);
 });
 
 test('queue content is removed', t => {

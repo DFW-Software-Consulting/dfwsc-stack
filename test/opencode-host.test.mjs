@@ -565,7 +565,7 @@ function stopProcessesWithHome(home) {
   }
 }
 const binary = process.env.OPENCODE_BIN ?? join(homedir(), '.opencode/bin/opencode');
-test('a real OpenCode process loads the installed plugin', { skip: existsSync(binary) ? false : `OpenCode binary not found at ${binary}; set OPENCODE_BIN to run this check` }, t => {
+test('a real OpenCode process loads the installed plugin', { skip: process.env.DFWSC_TEST_OPENCODE !== '1' ? 'set DFWSC_TEST_OPENCODE=1 to run this check (it starts any MCP servers in your global OpenCode config)' : existsSync(binary) ? false : `OpenCode binary not found at ${binary}; set OPENCODE_BIN to run this check` }, t => {
   const root = installed(t);
   const home = mkdtempSync(join(tmpdir(), 'dfwsc-opencode-xdg-'));
   t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
