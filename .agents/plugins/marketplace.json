@@ -1,0 +1,12 @@
+{
+  "name": "dfwsc-stack",
+  "interface": { "displayName": "DFWSC Stack" },
+  "plugins": [
+    {
+      "name": "dfwsc-stack",
+      "source": { "source": "local", "path": "./" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "dfwsc-stack",
+  "owner": {
+    "name": "DFWSC Stack contributors"
+  },
+  "description": "DFWSC Stack: verified, loop-engineered AI workflows for software teams.",
+  "plugins": [
+    {
+      "name": "dfwsc-stack",
+      "source": "./",
+      "description": "Portable AI engineering workflows with shared project context and verifiable changes."
+    }
+  ]
+}
