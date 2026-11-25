@@ -3,7 +3,7 @@
 > Source-only reference preserved before the automatic swarm update. The [maintained installed guide](../installation.md) owns current operational instructions; this snapshot retains the full worked explanation and historical evidence boundaries. Original guide SHA-256: 4a61976dead3ecf68b9d06988ecda6feefa0e27ea1180e6d6fd5ca4b24839af8.
 
 
-DFWSC's project installer adds skill copies and response-hook configuration to an existing project. It does not change global settings, install a marketplace, rewrite project instructions, edit the application's package.json, or execute the application's scripts. Node.js 20 or later is required on the machine running the AI tool; the target project can use any language.
+DFWSC's project installer adds skill copies and response-hook configuration to an existing project. It does not change global settings, install a marketplace, rewrite project instructions, edit the application's package.json, or execute the application's scripts. Node.js 22 or later is required on the machine running the AI tool; the target project can use any language.
 
 DFWSC is [published on npm](https://www.npmjs.com/package/dfwsc-stack). The package and source checkout carry a top-level [INSTALL.md](../../INSTALL.md) guide covering installation, AI-chat setup and a first task. A reviewed checkout or archive also works. Downloading the npm package does not activate a project: `init` performs that explicit step, while a complete native plugin uses project activation through its Setup method.
 

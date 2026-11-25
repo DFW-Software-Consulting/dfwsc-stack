@@ -1,6 +1,6 @@
 # Install DFWSC Stack
 
-DFWSC Stack is not published to npm. It lives in the private GitHub repository `DFW-Software-Consulting/dfwsc-stack`, so every route below needs access to that repository. Needs Node.js 20+; the project you install into can use any language. Claude project hooks run through Bash (Git Bash on Windows).
+DFWSC Stack is not published to npm. It lives in the private GitHub repository `DFW-Software-Consulting/dfwsc-stack`, so every route below needs access to that repository. Needs Node.js 22+; the project you install into can use any language. Claude project hooks run through Bash (Git Bash on Windows).
 
 For a new teammate, [docs/quickstart.md](docs/quickstart.md) walks through one install and one first task with real output.
 

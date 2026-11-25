@@ -1,6 +1,6 @@
 # Quickstart
 
-One install, one first task, and how to read `doctor`. Needs Node.js 20+ and a clone of the private repository (see [INSTALL.md](../INSTALL.md)). Output below is trimmed from real runs in a disposable git project; your paths and run ids differ.
+One install, one first task, and how to read `doctor`. Needs Node.js 22+ and a clone of the private repository (see [INSTALL.md](../INSTALL.md)). Output below is trimmed from real runs in a disposable git project; your paths and run ids differ.
 
 ## What it does
 

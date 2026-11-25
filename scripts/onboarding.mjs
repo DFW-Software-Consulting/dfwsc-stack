@@ -81,7 +81,7 @@ export function onboardProject(target, { verify = false, host = 'auto', session,
       add('installation', 'missing', 'This project has no DFWSC configuration.', 'Use /dfwsc Set up DFWSC for this project. Preview init for a project install, or activate when the host already supplies the plugin.');
     }
     phase = 'configuration';
-    if (Number(process.versions.node.split('.')[0]) < 20) throw new Error('DFWSC requires Node.js 20 or later.');
+    if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('DFWSC requires Node.js 22 or later.');
     const config = configuration(root);
     report.commands = config.commands;
     add('configuration', config.commands.length ? 'passed' : 'missing', config.commands.length ? 'Verification commands are configured; their relevance needs project review.' : 'No project verification commands are configured.',

@@ -102,7 +102,7 @@
     "dfwsc": "node bin/dfwsc.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "devDependencies": {
     "sharp": "0.35.4"

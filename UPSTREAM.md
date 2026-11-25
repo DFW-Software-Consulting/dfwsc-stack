@@ -47,6 +47,7 @@ hand; product changes go on the product branch.
 - `LICENSE` is copied byte for byte (it names Danny Thompson, which is correct).
 - Size budget constants are raised from `1.3 * 1024 * 1024` (1.3 MiB) to `1.4 * 1024 * 1024` (1.4 MiB) on 2026-11-25 by owner decision, for the OpenCode host and the optional safety add-on. This is a product change on top of the vendored tree.
 - Env var names change (`CYC_SESSION` -> `DFWSC_SESSION` and 17 more), as does the config value `delivery.presentation: 'dfwsc'`. The baseline identity is keyed on the process environment, so these are visible to users.
+- The minimum Node.js version is 22 where upstream declares 20 (`package.json` engines, the `doctor` and onboarding checks, the docs, and the CI matrix without Node 20), by owner decision on 2026-11-25. Two `test/proof-plan.test.mjs` tests fail on Node 20.20.2 and pass on Node 22 and 24, on the unmodified upstream pin too, and upstream CI is red on its Node 20 job.
 - Both bins (`dfwsc-stack`, `dfwsc`) point at `bin/dfwsc.mjs`; the plugin id is `dfwscstack`.
 
 ## Product changes on top of the vendor commit

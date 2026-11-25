@@ -381,7 +381,7 @@ export function doctorProject(target) {
   const check = (name, ok, detail) => { out.checks.push({ name, ok, detail }); if (!ok) out.ok = false; };
   try {
     root = project(target); out.projectRoot = root;
-    check('node', Number(process.versions.node.split('.')[0]) >= 20, process.versions.node);
+    check('node', Number(process.versions.node.split('.')[0]) >= 22, `${process.versions.node} (needs 22 or newer)`);
     safePath(root, '.dfwsc/runtime/probe');
     check('runtime location', true, 'Project-local runtime path contains no symlink or junction.');
     const config = read(root, '.dfwsc/config.json'); check('config', Boolean(config && validConfig(parse(config, '.dfwsc/config.json'))), '.dfwsc/config.json');

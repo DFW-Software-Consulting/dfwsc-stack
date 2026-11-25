@@ -45,7 +45,7 @@ node ~/src/dfwsc-stack/bin/dfwsc.mjs init --project /path/to/project --hosts aut
 node ~/src/dfwsc-stack/bin/dfwsc.mjs doctor --project /path/to/project
 ```
 
-Needs Node.js 20+. The project can use any language. Claude project hooks run through Bash. `--hosts` takes `auto` (default) or a list such as `claude,opencode`. After `init`, reload the AI host and approve its hook-trust prompt; installed files do not prove the hooks are active. Then follow the [quickstart](docs/quickstart.md).
+Needs Node.js 22+. The project can use any language. Claude project hooks run through Bash. `--hosts` takes `auto` (default) or a list such as `claude,opencode`. After `init`, reload the AI host and approve its hook-trust prompt; installed files do not prove the hooks are active. Then follow the [quickstart](docs/quickstart.md).
 
 `init` refuses a project that another delivery gate already governs, and writes nothing. Uninstall the other gate first.
 

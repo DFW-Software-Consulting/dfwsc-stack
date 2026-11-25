@@ -1,6 +1,6 @@
 # Installing DFWSC in an existing project
 
-DFWSC installs project-local skills/engine/hooks, preserving application instructions/package.json/dependencies and unrelated hooks. No global changes or application-script execution. The AI host needs Node.js 20+; applications may use any language.
+DFWSC installs project-local skills/engine/hooks, preserving application instructions/package.json/dependencies and unrelated hooks. No global changes or application-script execution. The AI host needs Node.js 22+; applications may use any language.
 
 DFWSC Stack is not published to npm; install from a clone of the private repository `DFW-Software-Consulting/dfwsc-stack`. [INSTALL.md](../INSTALL.md) has the route and setup request. [Quickstart](quickstart.md) shows one install with real output. From a clone:
 
