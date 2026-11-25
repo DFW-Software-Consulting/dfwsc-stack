@@ -547,6 +547,23 @@ test('run start --session maps the native OpenCode session id to its gate key', 
 });
 
 // ---- a real OpenCode process (never sends a prompt: `debug agents` only loads the project) ----
+// Kill every process whose environment says HOME=<home> (they escape the host's process group, so /proc is the only
+// reliable handle). Linux only; elsewhere there is nothing to scan.
+function stopProcessesWithHome(home) {
+  if (!existsSync('/proc/self/environ')) return;
+  const needle = `\0HOME=${home}\0`;
+  for (let pass = 0; pass < 20; pass++) {
+    let found = 0;
+    for (const pid of readdirSync('/proc').filter(name => /^\d+$/.test(name))) {
+      let environ;
+      try { environ = readFileSync(`/proc/${pid}/environ`, 'latin1'); } catch { continue; }
+      if (!environ.includes(needle)) continue;
+      found++;
+      try { process.kill(Number(pid), 'SIGKILL'); } catch { /* already exited */ }
+    }
+    if (!found) return;
+  }
+}
 const binary = process.env.OPENCODE_BIN ?? join(homedir(), '.opencode/bin/opencode');
 test('a real OpenCode process loads the installed plugin', { skip: existsSync(binary) ? false : `OpenCode binary not found at ${binary}; set OPENCODE_BIN to run this check` }, t => {
   const root = installed(t);
@@ -554,6 +571,11 @@ test('a real OpenCode process loads the installed plugin', { skip: existsSync(bi
   t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const env = { ...process.env, HOME: home, XDG_DATA_HOME: join(home, 'data'), XDG_STATE_HOME: join(home, 'state'), XDG_CACHE_HOME: join(home, 'cache'), XDG_CONFIG_HOME: join(home, 'config') };
   const result = spawnSync(binary, ['debug', 'agents', '--standalone'], { cwd: root, env, encoding: 'utf8', timeout: 90000 });
+  // OpenCode starts the MCP servers of whatever global config it finds (npx/uvx, which install into the temp HOME) and
+  // does not wait for them on exit. Left running they keep writing into `home` while the cleanup above removes it
+  // (ENOTEMPTY), so stop everything still running with this HOME before the test returns.
+  stopProcessesWithHome(home);
+  assert.notEqual(result.error?.code, 'ETIMEDOUT', 'OpenCode did not finish loading the project within 90s');
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   const written = marker(root);
   assert.equal(written.opencodeVersion, '2.4.1');
