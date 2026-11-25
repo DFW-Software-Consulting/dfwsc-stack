@@ -31,8 +31,9 @@ test('packed archive installs offline through npm without GitFetcher, including 
   }
   // The owner raised this budget from 1 MiB to 1.1 MiB on 2026-11-11 for change records, to
   // 1.2 MiB on 2026-11-20 for the work queue and its board, and to 1.3 MiB on 2026-11-21 for the
-  // frontend method's access checks.
-  assert.ok(packed.unpackedSize < 1.3 * 1024 * 1024, 'release archive must stay below 1.3 MiB unpacked');
+  // frontend method's access checks, and to 1.4 MiB on 2026-11-25 for the OpenCode host and the
+  // optional safety add-on.
+  assert.ok(packed.unpackedSize < 1.4 * 1024 * 1024, 'release archive must stay below 1.4 MiB unpacked');
   for (const file of packed.files) {
     assert.equal(/^(?:evals\/|test\/|docs\/context\/)|^scripts\/bump-version\.mjs$|^docs\/assets\/(?:.*\.png|.*\.html|build-workflow-diagram\.mjs)$/.test(file.path), false, `development-only file packed: ${file.path}`);
   }

@@ -45,7 +45,7 @@ hand; product changes go on the product branch.
 - One targeted edit removes the "Save PNG" link to the dropped PNG from `docs/assets/dfwsc-workflow.html`.
 - Recorded hashes refreshed: 95 `path@sha256:` / `"path": "<hash>"` records in `docs/context/` and `docs/context/orchestration.evidence.json` that were true at the pin are recomputed for the rebranded file. Records already stale at the pin stay as they were.
 - `LICENSE` is copied byte for byte (it names Danny Thompson, which is correct).
-- Size budget constants (`1.3 * 1024 * 1024`) are unchanged: the rebranded tree stays inside them (tests pass).
+- Size budget constants are raised from `1.3 * 1024 * 1024` (1.3 MiB) to `1.4 * 1024 * 1024` (1.4 MiB) on 2026-11-25 by owner decision, for the OpenCode host and the optional safety add-on. This is a product change on top of the vendored tree.
 - Env var names change (`CYC_SESSION` -> `DFWSC_SESSION` and 17 more), as does the config value `delivery.presentation: 'dfwsc'`. The baseline identity is keyed on the process environment, so these are visible to users.
 - Both bins (`dfwsc-stack`, `dfwsc`) point at `bin/dfwsc.mjs`; the plugin id is `dfwscstack`.
 

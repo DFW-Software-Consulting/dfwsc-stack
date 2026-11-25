@@ -26,8 +26,9 @@ try {
   }
   // Raised by the owner from 1 MiB to 1.1 MiB on 2026-11-11 for change records, to 1.2 MiB on
   // 2026-11-20 for the work queue and its board, and to 1.3 MiB on 2026-11-21 for the frontend
-  // method's access checks.
-  if (packed.unpackedSize >= 1.3 * 1024 * 1024) throw new Error('Archive exceeds the 1.3 MiB unpacked release budget.');
+  // method's access checks, and to 1.4 MiB on 2026-11-25 for the OpenCode host and the optional
+  // safety add-on.
+  if (packed.unpackedSize >= 1.4 * 1024 * 1024) throw new Error('Archive exceeds the 1.4 MiB unpacked release budget.');
   for (const path of files) {
     if (/^(?:test(?:-support)?\/|evals\/|docs\/(?:context|maintainers)\/|\.dfwsc\/|node_modules\/|release-assets\/)/.test(path)) throw new Error(`Development-only file in archive: ${path}.`);
   }
