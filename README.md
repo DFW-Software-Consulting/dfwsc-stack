@@ -2,7 +2,7 @@
 
 OpenCode-native engineering workflows for DFW Software Consulting projects.
 
-`dfwsc-stack` gives a project one entry command, focused skills, a read-only reviewer, and a project-owned verification configuration. It is inspired by the workflow shape of CYC Stack, but is intentionally smaller and built around OpenCode V2 conventions.
+`dfwsc-stack` gives a project one entry command, focused skills, a read-only reviewer, and a project-owned verification configuration built around OpenCode V2 conventions.
 
 ## What it installs
 
