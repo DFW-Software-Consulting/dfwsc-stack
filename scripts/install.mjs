@@ -365,6 +365,8 @@ const ignoreContent = 'runtime/\nruns/\n';
 const uuidPart = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const sessionPart = '[A-Za-z0-9_-]{4,80}';
 // A file name, alone or as one of the write-then-rename temporaries (<name>.<uuid>.tmp, <name>.<pid>.tmp).
+// The temporary the receipt writers leave (atomicJSON in scripts/runtime.mjs): <name>.<uuid>.tmp.
+const receipt = body => new RegExp(`^${body}(?:\\.${uuidPart}\\.tmp)?$`);
 const named = (...names) => new RegExp(`^(?:${names.join('|')})(?:\\.(?:${uuidPart}|\\d+)\\.tmp)?$`);
 const checkOutput = { files: [/^(?:stdout|stderr|runner\.cjs|spec\.json|result\.json)$/], dirs: [] };
 const stagingNode = { files: [new RegExp(`^${uuidPart}\\.context$`)], dirs: [] };
@@ -377,11 +379,11 @@ const recordShapes = {
     files: [named('state\\.json(?:\\.lock(?:\\.reclaim)?)?', 'progress\\.json', 'baseline\\.json', 'baseline-worker\\.json', 'error-history\\.md', 'review\\.md', 'context\\.md', 'finish-template\\.json', 'finish-context\\.json',
       `finish-proof-${uuidPart}\\.json`, '(?:handoff-[a-z]+-\\d+\\.json)', 'swarm-input\\.json', 'delivery\\.json')],
     dirs: [
-      [/^checks$/, { files: [new RegExp(`^(?:proof-|proof-cancelled-)?${uuidPart}\\.json$`)], dirs: [] }],
+      [/^checks$/, { files: [receipt(`(?:proof-|proof-cancelled-)?${uuidPart}\\.json`)], dirs: [] }],
       [/^check-logs$/, { files: [], dirs: [[/^check-[A-Za-z0-9]{6}$/, checkOutput]] }],
-      [/^operations$/, { files: [new RegExp(`^${uuidPart}(?:\\.cancel)?\\.json$`)], dirs: [] }],
-      [/^reviews$/, { files: [new RegExp(`^${uuidPart}(?:-followup|-record)?\\.json$`)], dirs: [] }],
-      [/^host$/, { files: [/^[A-Za-z0-9_-]{1,80}\.json$/], dirs: [] }],
+      [/^operations$/, { files: [receipt(`${uuidPart}(?:\\.cancel)?\\.json`)], dirs: [] }],
+      [/^reviews$/, { files: [receipt(`${uuidPart}(?:-followup|-record)?\\.json`)], dirs: [] }],
+      [/^host$/, { files: [receipt('[A-Za-z0-9_-]{1,80}\\.json')], dirs: [] }],
       [/^original-source$/, { files: [/^[0-9a-f]{64}$/], dirs: [] }],
       [/^context-staging$/, stagingNode]] }]] },
   '.dfwsc/queues': { files: [/^\.gitignore$/], dirs: [[new RegExp(`^${uuidPart}$`), { files: [named('queue\\.json', 'board\\.json', 'board\\.lock', 'start-[a-z0-9][a-z0-9-]{0,39}-\\d+\\.json')], dirs: [] }]] }
@@ -403,17 +405,18 @@ function firstUnrecognised(root, name, node = recordShapes[name], path = name) {
 // only leftovers remain. Dry run prints this plan and a real run carries it out, re-checking each directory first.
 function planPurge(root, old, gone, report) {
   const plan = { trees: [], files: [], dirs: [], removed: [] };
+  const keptTrees = new Set();
   const keep = (path, reason) => report.kept.push({ path, reason });
   const lstatOrNull = name => { try { return lstatSync(join(root, name)); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
   gone.add(manifestPath);
   for (const name of recordDirectories) {
     const info = lstatOrNull(name); if (!info) continue;
-    if (info.isSymbolicLink()) keep(name, 'is a symlink; nothing was removed through it. Remove the link yourself if it is not wanted.');
-    else if (!info.isDirectory()) keep(name, 'is not a directory; left alone.');
+    if (info.isSymbolicLink()) keptTrees.add(name), keep(name, 'is a symlink; nothing was removed through it. Remove the link yourself if it is not wanted.');
+    else if (!info.isDirectory()) keptTrees.add(name), keep(name, 'is not a directory; left alone.');
     else {
       // With a manifest, it is the evidence. Without one, every entry must be a shape this tool writes.
       const foreign = old ? null : firstUnrecognised(root, name);
-      if (foreign) keep(name, `contains ${foreign}, which DFWSC does not write and there is no installation manifest to show it owns this folder; the whole folder is left alone. Delete it yourself if it is not wanted.`);
+      if (foreign) keptTrees.add(name), keep(name, `contains ${foreign}, which DFWSC does not write and there is no installation manifest to show it owns this folder; the whole folder is left alone. Delete it yourself if it is not wanted.`);
       else { plan.trees.push(name); gone.add(name); plan.removed.push(name); }
     }
   }
@@ -442,7 +445,7 @@ function planPurge(root, old, gone, report) {
   // Tool-named directories are eligible whenever they are empty: everything under .dfwsc, the Claude hook
   // directory, the dfwsc* skill directories and the OpenCode plugin directory.
   const below = name => {
-    const info = lstatOrNull(name); if (!info?.isDirectory() || gone.has(name)) return;
+    const info = lstatOrNull(name); if (!info?.isDirectory() || gone.has(name) || keptTrees.has(name)) return;
     candidates.add(name);
     for (const item of readdirSync(join(root, name), { withFileTypes: true })) if (item.isDirectory()) below(`${name}/${item.name}`);
   };
@@ -503,7 +506,8 @@ function removeEmptyDirectory(root, name, report, plan) {
     if (error.code === 'ENOENT') return;
     plan.removed = plan.removed.filter(entry => entry !== name);
     // Only the two checks above are a normal "kept"; a failed rmdir (permissions, I/O) is an error.
-    if (error.code) (report.errors ??= []).push({ path: name, error: `${error.code}: ${error.message}` });
+    if (error.code === 'ENOTEMPTY') report.kept.push({ path: name, reason: 'left alone: is no longer empty' });
+    else if (error.code) (report.errors ??= []).push({ path: name, error: `${error.code}: ${error.message}` });
     else report.kept.push({ path: name, reason: `left alone: ${error.message}` });
   }
 }
@@ -612,7 +616,7 @@ export function uninstallProject(target, { dryRun = false, purge = false, before
       if (digest(bytes) === hash) operations.push({ path: name, content: null });
       else {
         out.warnings.push(`Preserved modified file: ${name}`);
-        if (purge && name !== '.dfwsc/config.json') out.purge.kept.push({ path: name, reason: 'edited since install; kept, as a normal uninstall keeps it. Its parent directories stay because they are not empty.' });
+        if (purge && name !== '.dfwsc/config.json' && name !== '.dfwsc/.gitignore') out.purge.kept.push({ path: name, reason: 'edited since install; kept, as a normal uninstall keeps it. Its parent directories stay because they are not empty.' });
       }
     }
     operations.push({ path: manifestPath, content: null });
@@ -626,8 +630,11 @@ export function uninstallProject(target, { dryRun = false, purge = false, before
         commit(root, operations.filter(op => op.path !== manifestPath));
         beforeExecute?.();
         executePurge(root, plan, out.purge);
-        commit(root, [{ path: manifestPath, content: null }]);
-        if (plan.dfwsc) removeEmptyDirectory(root, '.dfwsc', out.purge, plan);
+        // After any failure the manifest and .dfwsc stay, so a retry still knows what init created.
+        if (!out.purge.errors?.length) {
+          commit(root, [{ path: manifestPath, content: null }]);
+          if (plan.dfwsc) removeEmptyDirectory(root, '.dfwsc', out.purge, plan);
+        }
         out.purge.removed.sort();
         failOnErrors(out);
       }

@@ -221,7 +221,7 @@ test('no manifest but files in .dfwsc/engine is an unknown state: refused, nothi
 test('plain uninstall, then --purge: records, the ignore file and tool-named empty directories go; generic parents are reported', t => {
   const { root } = fixture(t);
   init(root, 'claude,opencode'); drive(root, 'claude');
-  mkdirSync(join(root, '.dfwsc/queues/main'), { recursive: true });
+  mkdirSync(join(root, '.dfwsc/queues/0b9f5d2e-6a1c-4c3e-9d57-1f2a3b4c5d6e'), { recursive: true });
   assert.equal(uninstall(root).status, 0);
   assert.ok(existsSync(join(root, '.dfwsc/runtime')) && !existsSync(join(root, '.dfwsc/install-manifest.json')));
   const r = uninstall(root, '--purge');
@@ -492,4 +492,80 @@ test('F7: --dry-run --purge reports performed false with dryRun true and changes
   assert.equal(uninstall(root).status, 0);
   const leftovers = uninstall(root, '--dry-run', '--purge');
   assert.equal(leftovers.data.purge.dryRun, true); assert.notEqual(leftovers.data.purge.performed, true);
+});
+
+const runId = '0b9f5d2e-6a1c-4c3e-9d57-1f2a3b4c5d6e';
+const otherId = '7c1e9a40-3b2d-4f68-8a15-9e0d4c2b7a31';
+
+test('G1: after a failed directory removal the manifest survives and a retry restores the original listing', t => {
+  if (process.platform === 'win32') return t.skip('POSIX permissions only');
+  if (process.getuid?.() === 0) return t.skip('running as root: permission errors cannot be produced');
+  const { root } = fixture(t);
+  const before = listing(root);
+  init(root, 'claude');
+  const parent = join(root, '.claude/skills');
+  chmodSync(parent, 0o555);
+  let r; try { r = uninstall(root, '--purge'); } finally { chmodSync(parent, 0o755); }
+  assert.notEqual(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.data.ok, false);
+  assert.match(r.data.error, /Fix the permissions and run uninstall --purge again/);
+  assert.ok(existsSync(join(root, '.dfwsc/install-manifest.json')), 'manifest kept for the retry');
+  assert.ok(existsSync(join(root, '.dfwsc')), '.dfwsc kept');
+  const retry = uninstall(root, '--purge');
+  assert.equal(retry.status, 0, retry.stdout + retry.stderr);
+  assert.equal(retry.data.ok, true);
+  assert.deepEqual(listing(root), before);
+});
+
+test('G2: an ENOTEMPTY from rmdir would be a kept entry, not an error (not reachable through beforeExecute)', t => {
+  // The emptiness check runs immediately before rmdir, so beforeExecute (which runs before every removal)
+  // cannot add an entry in between: a directory that gains an entry there is already reported as kept.
+  const { root } = fixture(t);
+  init(root, 'claude');
+  const r = uninstallProject(root, { purge: true, beforeExecute: () => writeFileSync(join(root, '.claude/skills/dfwsc/late.txt'), 'x') });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(!r.purge.errors?.length);
+  assert.ok(r.purge.kept.some(entry => entry.path === '.claude/skills/dfwsc'));
+});
+
+test('G3: write-then-rename temporaries inside receipt folders keep the tree purgeable; a lookalike keeps it', t => {
+  const { root } = fixture(t);
+  init(root, 'claude'); assert.equal(uninstall(root).status, 0);
+  for (const [folder, file] of [['checks', `${otherId}.json`], ['checks', `proof-${otherId}.json`], ['operations', `${otherId}.cancel.json`], ['reviews', `${otherId}-record.json`], ['host', 'codex-1.json']]) {
+    put(root, `.dfwsc/runs/${runId}/${folder}/${file}.${otherId}.tmp`, '{}');
+  }
+  const r = uninstall(root, '--purge');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(!existsSync(join(root, '.dfwsc')), JSON.stringify(r.data.purge));
+  for (const bad of ['checks/x.json.tmp', `checks/${otherId}.json.abc.tmp`, `operations/${otherId}.json.tmp`, 'host/a.json.tmp']) {
+    const { root: again } = fixture(t);
+    init(again, 'claude'); assert.equal(uninstall(again).status, 0);
+    put(again, `.dfwsc/runs/${runId}/${bad}`, '{}');
+    const kept = uninstall(again, '--purge');
+    assert.ok(existsSync(join(again, `.dfwsc/runs/${runId}/${bad}`)), `${bad} kept the tree: ${JSON.stringify(kept.data.purge)}`);
+  }
+});
+
+test('G4: an edited .dfwsc/.gitignore is listed once in purge.kept', t => {
+  const { root } = fixture(t);
+  init(root, 'claude');
+  writeFileSync(join(root, '.dfwsc/.gitignore'), 'runtime/\nruns/\nmine/\n');
+  const r = uninstall(root, '--purge');
+  assert.equal(r.data.purge.kept.filter(entry => entry.path === '.dfwsc/.gitignore').length, 1, JSON.stringify(r.data.purge.kept));
+});
+
+test('G5: a kept record tree is untouched, including its empty tool directories (real run and dry run)', t => {
+  const { root } = fixture(t);
+  init(root, 'claude'); assert.equal(uninstall(root).status, 0);
+  put(root, `.dfwsc/runs/${runId}/review.md`, '# review\n');
+  mkdirSync(join(root, `.dfwsc/runs/${runId}/context-staging`), { recursive: true });
+  put(root, '.dfwsc/runs/notes.txt', 'mine\n');
+  const before = listing(root, '.dfwsc/runs/');
+  const dry = uninstall(root, '--dry-run', '--purge');
+  assert.ok(!dry.data.purge.removed.some(path => path.startsWith('.dfwsc/runs')), JSON.stringify(dry.data.purge));
+  const r = uninstall(root, '--purge');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(listing(root, '.dfwsc/runs/'), before);
+  assert.equal(readFileSync(join(root, '.dfwsc/runs/notes.txt'), 'utf8'), 'mine\n');
+  assert.ok(!r.data.purge.removed.some(path => path.startsWith('.dfwsc/runs')), JSON.stringify(r.data.purge));
 });
