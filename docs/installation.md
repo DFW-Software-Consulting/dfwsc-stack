@@ -2,13 +2,7 @@
 
 DFWSC installs project-local skills/engine/hooks, preserving application instructions/package.json/dependencies and unrelated hooks. No global changes or application-script execution. The AI host needs Node.js 20+; applications may use any language.
 
-Follow [INSTALL.md](../INSTALL.md) for the [published npm package](https://www.npmjs.com/package/dfwsc-stack), route selection and setup request. From the target root:
-
-~~~text
-npx dfwsc-stack@latest init
-~~~
-
-Reload and ask /dfwsc to configure checks; download alone does not activate DFWSC. From a reviewed checkout:
+DFWSC Stack is not published to npm; install from a clone of the private repository `DFW-Software-Consulting/dfwsc-stack`. [INSTALL.md](../INSTALL.md) has the route and setup request. [Quickstart](quickstart.md) shows one install with real output. From a clone:
 
 ~~~text
 node bin/dfwsc.mjs init --project "/absolute/path/to/project" --hosts claude,codex,cursor,opencode --dry-run
@@ -16,6 +10,8 @@ node bin/dfwsc.mjs init --project "/absolute/path/to/project"
 node bin/dfwsc.mjs doctor --project "/absolute/path/to/project"
 node bin/dfwsc.mjs uninstall --project "/absolute/path/to/project" --dry-run
 ~~~
+
+Reload the host and ask /dfwsc to configure checks; copying files does not activate DFWSC.
 
 CLI detection uses CLAUDE.md/.claude, AGENTS.md/.agents/.codex and .cursor/.cursorrules; .opencode/opencode.json(c) selects OpenCode. No signals selects claude, codex and cursor. --hosts overrides selection. Installed CLI: .dfwsc/engine/bin/dfwsc.mjs.
 
@@ -25,19 +21,17 @@ A complete dfwscstack plugin supplies engine/skills/hooks. dfwsc activate or /df
 
 scripts/install.mjs exports installProject(target,{hosts,dryRun}), doctorProject(target), uninstallProject(target,{dryRun}). API hosts default to codex/claude and retain existing hosts. Inspect JSON ok/changes/conflicts/warnings/error. dryRun validates without writes. Source reference: docs/maintainers/installation-reference.md.
 
-## Optional npm controls
+## Install controls
 
-Interactive init/install shows outcome, project, hosts, changes, warnings/conflicts and next action. Previews/failed plans qualify unapplied migrations; unchanged installs report up to date. --json/--verbose exposes details; piped output stays JSON. Other commands/API stay unchanged.
+Interactive init shows outcome, project, hosts, changes, warnings/conflicts and next action. Previews/failed plans qualify unapplied migrations; unchanged installs report up to date. --json/--verbose exposes details; piped output stays JSON. Other commands/API stay unchanged.
 
-| Need | Command |
+| Need | Command (from the clone) |
 | --- | --- |
-| Preview | npx dfwsc-stack@latest init --dry-run |
-| One host | npx dfwsc-stack@latest init --hosts codex |
-| Exact nested root | npx dfwsc-stack@latest init --project . |
-| Approved version/channel | npx dfwsc-stack@0.6.0 init or npx dfwsc-stack@next init |
-| Dependency | npm install --save-dev dfwsc-stack; npx dfwsc-stack init |
+| Preview | node bin/dfwsc.mjs init --project PATH --dry-run |
+| One host | node bin/dfwsc.mjs init --project PATH --hosts codex |
+| Approved version | check out the approved tag or full commit in the clone first |
 
-@latest selects a tag, not qualification. Unversioned commands may use project packages; --save-exact pins. npm --yes precedes the package name. Reload/trust/check setup still apply.
+The bin names `dfwsc-stack` and `dfwsc` exist only if the package is linked into a PATH; without that, run `node bin/dfwsc.mjs` or the installed `.dfwsc/engine/bin/dfwsc.mjs`. Reload/trust/check setup still apply.
 
 ## Agent-guided installation
 
@@ -47,6 +41,42 @@ Interactive init/install shows outcome, project, hosts, changes, warnings/confli
 4. Distinguish installed files, configured/executed checks and activation. Use supported trust controls; missing prompt/Stop observations stay unverified. Never simulate callbacks or edit trust/state to claim activation.
 
 An isolated skill lacks its methods/CLI; use the installer or complete qualified plugin.
+
+## Install per host
+
+Each block uses `CLI` for `node /path/to/clone/bin/dfwsc.mjs` and `PATH` for the project root. Every install also writes `.dfwsc/engine/`, `.dfwsc/config.json`, `.dfwsc/install-manifest.json` and `.dfwsc/.gitignore`. After any install, reload the host, approve hook trust, run `CLI doctor --project PATH`, and observe a real session: `doctor` reports `unverified` for activation on every host until you have.
+
+### Claude Code
+
+~~~text
+CLI init --project PATH --hosts claude
+~~~
+
+Writes `.claude/settings.json` (UserPromptSubmit and Stop hooks), `scripts/claude-hooks/dfwsc.mjs` and `.claude/skills/dfwsc/`. The Stop hook returns a block decision, so the agent must correct a rejected reply. `doctor` shows `claude hooks : Configuration only; host trust and real-session activation are unverified.` Uninstall: `CLI uninstall --project PATH`.
+
+### Codex
+
+~~~text
+CLI init --project PATH --hosts codex
+~~~
+
+Writes `.codex/hooks.json` (UserPromptSubmit and Stop) and `.agents/skills/dfwsc/`. Same blocking behavior as Claude Code. `doctor` shows `codex hooks`, with the same unverified-activation wording. For a live check of the current request use `onboard --host codex --session ID --token TOKEN`. Uninstall: `CLI uninstall --project PATH`.
+
+### Cursor
+
+~~~text
+CLI init --project PATH --hosts cursor
+~~~
+
+Writes `.cursor/hooks.json` (beforeSubmitPrompt, afterAgentResponse, stop), `.cursor/rules/dfwsc-delivery.mdc` and `.agents/skills/dfwsc/`. Cursor's prompt hook cannot inject context and its stop event omits the reply text, so the rule file carries the protocol and afterAgentResponse captures the reply. The stop hook answers with a follow-up message, so Cursor is re-prompted to correct a reply rather than blocked. `doctor` shows `cursor hooks`. Uninstall: `CLI uninstall --project PATH`.
+
+### OpenCode
+
+~~~text
+CLI init --project PATH --hosts opencode
+~~~
+
+Writes `.opencode/plugins/dfwsc-delivery/index.js`, `.opencode/commands/dfwsc.md` and `.agents/skills/dfwsc/`, and leaves `opencode.json` alone. `doctor` adds three lines: `opencode plugin` (the file matches this engine), `opencode gate limitation` and `opencode plugin load` (informational until a real OpenCode has loaded the plugin and written `.dfwsc/runtime/opencode-plugin.json`). Optional [safety gates](../addons/safety/README.md): `dfwsc-stack safety install --gates ...`. Uninstall: `CLI uninstall --project PATH`.
 
 ## What is installed
 
@@ -86,7 +116,7 @@ Reinstall the selected distribution; unchanged files stay untouched. Modified ow
 
 Preflight validates the full plan. Ordinary write failures restore prior bytes; abrupt termination/power loss may leave partial work. Inspect manifest/doctor before retrying; rollback is not a filesystem transaction.
 
-Uninstall removes matching owned files/exact hooks only. Retained/custom/duplicate hooks referencing engine/launcher cause an atomic conflict leaving everything unchanged; adapt deliberately. Other customizations/records remain, including .dfwsc/.gitignore with records. Tracked files/force-adds are outside that protection. Empty directories may remain; later installs treat unmanaged leftovers as collisions.
+Uninstall removes matching owned files/exact hooks only. What stays: everything under `.dfwsc/runtime/` and `.dfwsc/runs/`, `.dfwsc/.gitignore` while those records exist, a `.dfwsc/config.json` you edited (an unmodified one is removed), any other modified owned file (named in the warnings), and empty directories. Retained/custom/duplicate hooks referencing engine/launcher cause an atomic conflict leaving everything unchanged; adapt deliberately. Other customizations/records remain, including .dfwsc/.gitignore with records. Tracked files/force-adds are outside that protection. Empty directories may remain; later installs treat unmanaged leftovers as collisions.
 
 Corrupt config, unsafe manifests and destination symlinks/junctions reject before writes. Avoid concurrent integration-file installers/editors.
 

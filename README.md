@@ -1,22 +1,12 @@
 <a id="readme-top"></a>
 
-<div align="center">
-  <p><strong>DFWSC Stack</strong></p>
-  <h1>Give your AI the project knowledge behind the change.</h1>
-  <p>DFWSC helps your coding assistant find relevant project rules, check its changes and leave useful knowledge for the next chat. Inspect what changed, what was checked and what remains uncertain.</p>
-  <p>
-    <a href="https://github.com/DFW-Software-Consulting/dfwsc-stack/actions/workflows/ci.yml"><img src="https://github.com/DFW-Software-Consulting/dfwsc-stack/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
-    <a href="https://www.npmjs.com/package/dfwsc-stack"><img src="https://img.shields.io/npm/v/dfwsc-stack" alt="Latest dfwsc-stack version on npm"></a>
-    <a href="#get-started"><img src="https://img.shields.io/badge/Node.js-20%2B-397b60" alt="Node.js 20 or later"></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5268a8" alt="MIT license"></a>
-  </p>
-  <p>
-    <a href="#get-started"><strong>Try DFWSC in your project &rarr;</strong></a> &nbsp; &middot; &nbsp;
-    <a href="#why-dfwsc">Why DFWSC</a> &nbsp; &middot; &nbsp;
-    <a href="#how-it-works">How it works</a> &nbsp; &middot; &nbsp;
-    <a href="docs/README.md">Docs</a>
-  </p>
-</div>
+# DFWSC Stack
+
+A delivery gate for coding agents. `dfwsc init` installs skills and hooks into a project. A prompt-submit hook adds project context to each request, and a stop (delivery) gate checks the agent's finished reply for evidence (checks run, limits stated) before it is accepted. Run records stay in the project under `.dfwsc/`.
+
+It is for the developers on DFWSC client projects (currently JC and Diego). It is the DFWSC distribution of an upstream MIT project; see `NOTICE.md` and `UPSTREAM.md` ([NOTICE](https://github.com/DFW-Software-Consulting/dfwsc-stack/blob/main/NOTICE.md), [UPSTREAM](https://github.com/DFW-Software-Consulting/dfwsc-stack/blob/main/UPSTREAM.md)) for attribution and the pinned release.
+
+[Quickstart](docs/quickstart.md) &middot; [Install per host](docs/installation.md#install-per-host) &middot; [Safety add-on](addons/safety/README.md) &middot; [Docs](docs/README.md)
 
 <picture>
   <source media="(max-width: 600px)" srcset="docs/assets/dfwsc-readme-banner-mobile.svg">
@@ -31,86 +21,35 @@ DFWSC uses project knowledge to guide the task, checks the work, and carries use
 
 [Open the full-size diagram](docs/assets/dfwsc-workflow-diagram.svg) · [Step-by-step walkthrough](docs/dfwsc-workflow.md)
 
-## Why DFWSC?
+## Supported hosts
 
-Your request says what to change. Project rules and earlier decisions say what must keep working. DFWSC guides the assistant to find that knowledge, recheck it, verify the change and leave a useful handoff. The intended payoff is easier review and continuation; speed, token savings and universal reliability require separate evidence.
+| Host | What `init --hosts <host>` writes | How the gate acts |
+| --- | --- | --- |
+| `claude` | `.claude/settings.json` hooks, `scripts/claude-hooks/dfwsc.mjs`, `.claude/skills/dfwsc/` | Blocks: the Stop hook returns a block decision and the agent must correct the reply |
+| `codex` | `.codex/hooks.json`, `.agents/skills/dfwsc/` | Blocks, same payload as Claude |
+| `cursor` | `.cursor/hooks.json`, `.cursor/rules/dfwsc-delivery.mdc`, `.agents/skills/dfwsc/` | Re-prompts: the stop hook returns a follow-up message asking for a corrected reply; the prompt hook cannot inject context, so the rule file carries the protocol |
+| `opencode` | `.opencode/plugins/dfwsc-delivery/index.js`, `.opencode/commands/dfwsc.md`, `.agents/skills/dfwsc/` | Re-prompts: it cannot veto a reply (see below) |
 
-Start with a task you know, then observe a fresh chat extending it. Inspect actual decisions, checks, retained context and missed behavior. [How it works](#how-it-works) · [Validation](#validation-status)
+Every host also gets `.dfwsc/` (engine, `config.json`, install manifest). Details per host: [docs/installation.md](docs/installation.md#install-per-host).
 
-<a id="get-started"></a>
+**OpenCode limitation, stated plainly.** OpenCode has no blocking stop hook. The plugin uses an undocumented `experimental.idle` hook; when the gate objects, it queues a follow-up turn. That re-prompts the model after a reply and cannot stop the reply from being shown. The hook has been loaded by a real OpenCode 2.4.1 but never exercised with a live model. `doctor` prints this limitation.
 
-## Installation
+## Install
 
-**Put DFWSC to work in a project you already know.**
-
-You need **Node.js 20+, npm, and Claude Code, Codex or Cursor**. Your application can use any language. Claude project hooks also need Bash, including Git Bash on Windows.
-
-> [!NOTE]
-> DFWSC is available on [npm](https://www.npmjs.com/package/dfwsc-stack). DFWSC is a pilot; confirm hooks in your own AI host before a team rollout. [Validation status](#validation-status)
-
-### 1. Open your project
-
-Open a terminal in the root of the project where you want to use DFWSC. No source checkout or global installation is needed.
-
-<a id="preview-and-install"></a>
-<a id="2-install-dfwsc"></a>
-
-### 2. Install the skills and checks
+DFWSC Stack is not published to npm. Install from the private GitHub repo `DFW-Software-Consulting/dfwsc-stack` with a clone you have access to:
 
 ```sh
-npx dfwsc-stack@latest init
+gh repo clone DFW-Software-Consulting/dfwsc-stack ~/src/dfwsc-stack
+node ~/src/dfwsc-stack/bin/dfwsc.mjs init --project /path/to/project --hosts auto --dry-run
+node ~/src/dfwsc-stack/bin/dfwsc.mjs init --project /path/to/project --hosts auto
+node ~/src/dfwsc-stack/bin/dfwsc.mjs doctor --project /path/to/project
 ```
 
-Accept npm's package-download prompt if it appears. The command installs the latest published release into this project without adding a dependency to your application's `package.json`.
+Needs Node.js 20+. The project can use any language. Claude project hooks run through Bash. `--hosts` takes `auto` (default) or a list such as `claude,opencode`. After `init`, reload the AI host and approve its hook-trust prompt; installed files do not prove the hooks are active. Then follow the [quickstart](docs/quickstart.md).
 
-The installer adds DFWSC's engine, the `dfwsc` entry skill and host hooks. Existing project instructions and unrelated hooks are preserved. Hosts are detected automatically; [choose a host explicitly](docs/installation.md) when needed.
+`init` refuses a project that another delivery gate already governs, and writes nothing. Uninstall the other gate first.
 
-<details>
-<summary><strong>Preview the changes first</strong></summary>
-
-```sh
-npx dfwsc-stack@latest init --dry-run
-```
-
-Review the proposed changes, then run the install command above to apply them.
-
-</details>
-
-### 3. Connect your project's checks
-
-Reload your AI host and review any hook-trust prompts. Then paste this into your **AI chat**:
-
-```text
-/dfwsc Set up DFWSC for this project. Find the checks we already use in CI,
-help me configure verification, and preserve our hooks and conventions.
-```
-
-Setup records approved commands in `.dfwsc/config.json` and reports their results. Confirm real prompt/Stop hook behavior in a fresh session; installed files alone do not establish activation. [Setup and activation guide](docs/installation.md#activation-and-diagnosis)
-
-<a id="4-start-your-first-task"></a>
-
-### 4. Give it a real task
-
-Describe the outcome you want. For example:
-
-```text
-/dfwsc Add CSV export to the orders dashboard. Respect the current filters
-and access rules. Export all matching orders, not just the visible page.
-```
-
-Replace the example with your own task. Use `/dfwsc` in your AI host. If it is unavailable, select the discovered `dfwsc` skill or say **“Use the dfwsc skill to…”**
-
-Expect a short explanation before work: the outcome, existing behavior to preserve and the relevant project knowledge. During work, discoveries and failed checks should explain a decision. At delivery, inspect actual checks, limitations and the linked project notes. These explanations are guidance, not automatic proof of quality.
-
-For a first exercise, use a bounded task in a project you know. Illustrative example: add an Open tasks filter while preserving the All tasks view and stored records. A useful discovery might be that imported fields exist outside the screen model; the filter should preserve them. A fresh chat can later add an Open tasks count using the same revalidated rule. Observe whether it actually finds and uses the saved knowledge.
-
-Request → find relevant knowledge → check the change → retain what matters
-
-Say `expand` for more detail once, or `limit off` to allow longer replies in this chat. `limit on` restores short replies. Send commands as their own message; allowing longer answers keeps DFWSC's workflow and evidence requirements. The ambiguous phrase “turn this off” is not a supported control.
-
-<a id="other-installation-routes"></a>
-
-[Agent-guided, plugin, archive and pinned installation options](docs/installation.md) · [Full install guide](INSTALL.md). Downloading the package and activating it in the project are separate steps.
+Optional: `dfwsc-stack safety install|status|uninstall` adds opt-in safety gates for OpenCode. Every gate is off unless named with `--gates`. See [addons/safety/README.md](addons/safety/README.md).
 
 <a id="context-engineering-for-enterprise-teams"></a>
 
@@ -175,7 +114,7 @@ Run that in the project you want to improve. DFWSC uses the page, content and br
 
 ## Updating
 
-From the target project, preview with `npx dfwsc-stack@latest init --dry-run`, then update with `npx dfwsc-stack@latest init`. Reload the host and repeat setup validation. Project configuration and run records are preserved. Modified managed files cause a conflict with no writes; merge deliberately before retrying. [Updates, version pinning and conflicts](docs/installation.md#updating-conflicts-and-removal).
+Pull the clone, then run `init --dry-run` and `init` again against the project. Reload the host. Project configuration and run records are preserved. Modified managed files cause a conflict with no writes; merge deliberately before retrying. [Updates, conflicts and removal](docs/installation.md#updating-conflicts-and-removal).
 
 ## Validation status
 
@@ -189,18 +128,14 @@ Local hooks are workflow guardrails, not a security sandbox or tamper-proof atte
 
 ## Contribute
 
-**Bring a reproducible problem or a tested improvement.**
-
-[Open an issue](https://github.com/DFW-Software-Consulting/dfwsc-stack/issues) with the host, Node version, steps and observed result.
-
-For source changes, run:
+Open an issue on the repository with the host, Node version, steps and observed result. For source changes:
 
 ```sh
-node --test
+TMPDIR=/path/outside/any/git/repo npm test
 npm run check:distribution
 ```
 
-The local runtime has no third-party dependencies. For method changes, compare a representative task before rollout and retain evidence of improvements and regressions. [Skill-writing guidance](docs/skill-craft.md)
+Set `TMPDIR` to a directory with no git repository above it; some tests need a directory with no git above it and fail otherwise. The local runtime has no third-party dependencies. [Skill-writing guidance](docs/skill-craft.md)
 
 ## License
 
