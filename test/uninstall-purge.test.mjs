@@ -511,9 +511,14 @@ test('G1: after a failed directory removal the manifest survives and a retry res
   assert.match(r.data.error, /Fix the permissions and run uninstall --purge again/);
   assert.ok(existsSync(join(root, '.dfwsc/install-manifest.json')), 'manifest kept for the retry');
   assert.ok(existsSync(join(root, '.dfwsc')), '.dfwsc kept');
+  assert.ok(!r.data.changes.some(c => /install-manifest\.json$/.test(c.path)), 'manifest not claimed as removed: ' + JSON.stringify(r.data.changes));
+  assert.ok(!(r.data.warnings || []).some(w => /Purged/.test(w)), 'no success warning: ' + JSON.stringify(r.data.warnings));
+  assert.match(r.data.error, /uninstall part is done.*purge is incomplete.*installation manifest was kept.*uninstall --purge.*again.*doctor will report missing files/s);
   const retry = uninstall(root, '--purge');
   assert.equal(retry.status, 0, retry.stdout + retry.stderr);
   assert.equal(retry.data.ok, true);
+  assert.ok(retry.data.changes.some(c => /install-manifest\.json$/.test(c.path) && c.action === 'remove'), 'success lists the manifest as removed');
+  assert.ok(retry.data.warnings.some(w => /^Purged DFWSC run records/.test(w)), 'success line kept');
   assert.deepEqual(listing(root), before);
 });
 

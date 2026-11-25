@@ -532,6 +532,7 @@ function failOnErrors(out) {
   if (!out.purge.errors?.length) return;
   out.ok = false;
   out.error = `The purge could not remove ${out.purge.errors.map(entry => `${entry.path} (${entry.error})`).join('; ')}. Fix the permissions and run uninstall --purge again.`;
+  if (out.purge.manifestKept) out.error += ' The uninstall part is done (hooks, engine files and run records already removed), but the purge is incomplete: the installation manifest was kept so uninstall --purge can be run again after fixing the cause. Until then doctor will report missing files.';
 }
 
 // Purge with no manifest: the state after a plain uninstall. Only the tool's own record trees, ignore file
@@ -552,10 +553,11 @@ function purgeLeftovers(root, out, { dryRun, beforeExecute }) {
   else {
     beforeExecute?.();
     executePurge(root, plan, out.purge);
-    if (plan.dfwsc) removeEmptyDirectory(root, '.dfwsc', out.purge, plan);
+    if (!out.purge.errors?.length && plan.dfwsc) removeEmptyDirectory(root, '.dfwsc', out.purge, plan);
     out.purge.removed.sort();
     failOnErrors(out);
   }
+  if (out.purge.errors?.length) return out;
   out.warnings.push('No DFWSC installation manifest found; purged only the leftover run records and DFWSC-named empty directories.');
   return out;
 }
@@ -636,8 +638,13 @@ export function uninstallProject(target, { dryRun = false, purge = false, before
           if (plan.dfwsc) removeEmptyDirectory(root, '.dfwsc', out.purge, plan);
         }
         out.purge.removed.sort();
+        if (out.purge.errors?.length) {
+          out.purge.manifestKept = true;
+          out.changes = out.changes.filter(change => change.path !== manifestPath);
+        }
         failOnErrors(out);
       }
+      if (out.purge.errors?.length) return out;
       out.warnings.push('Purged DFWSC run records and the empty directories init created. Reload the AI host to stop previously loaded hooks.');
       return out;
     }
