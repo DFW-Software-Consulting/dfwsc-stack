@@ -76,7 +76,7 @@ Writes `.cursor/hooks.json` (beforeSubmitPrompt, afterAgentResponse, stop), `.cu
 CLI init --project PATH --hosts opencode
 ~~~
 
-Writes `.opencode/plugins/dfwsc-delivery/index.js`, `.opencode/commands/dfwsc.md` and `.agents/skills/dfwsc/`, and leaves `opencode.json` alone. `doctor` adds three lines: `opencode plugin` (the file matches this engine), `opencode gate limitation` and `opencode plugin load` (informational until a real OpenCode has loaded the plugin and written `.dfwsc/runtime/opencode-plugin.json`). Optional [safety gates](../addons/safety/README.md): `dfwsc-stack safety install --gates ...`. Uninstall: `CLI uninstall --project PATH`.
+Writes `.opencode/plugins/dfwsc-delivery/index.js`, `.opencode/commands/dfwsc.md` and `.agents/skills/dfwsc/`, and leaves `opencode.json` alone. `doctor` adds three lines: `opencode plugin` (the file matches this engine), `opencode gate limitation` and `opencode plugin load` (informational until a real OpenCode has loaded the plugin and written `.dfwsc/runtime/opencode-plugin.json`). Optional safety gates (documented in `addons/safety/README.md` in the DFWSC Stack source checkout): `dfwsc-stack safety install --gates ...`. Uninstall: `CLI uninstall --project PATH`.
 
 ## What is installed
 

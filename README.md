@@ -6,7 +6,7 @@ A delivery gate for coding agents. `dfwsc init` installs skills and hooks into a
 
 It is for the developers on DFWSC client projects (currently JC and Diego). It is the DFWSC distribution of an upstream MIT project; see `NOTICE.md` and `UPSTREAM.md` ([NOTICE](https://github.com/DFW-Software-Consulting/dfwsc-stack/blob/main/NOTICE.md), [UPSTREAM](https://github.com/DFW-Software-Consulting/dfwsc-stack/blob/main/UPSTREAM.md)) for attribution and the pinned release.
 
-[Quickstart](docs/quickstart.md) &middot; [Install per host](docs/installation.md#install-per-host) &middot; [Safety add-on](addons/safety/README.md) &middot; [Docs](docs/README.md)
+[Quickstart](docs/quickstart.md) &middot; [Install per host](docs/installation.md#install-per-host) &middot; [Docs](docs/README.md)
 
 <picture>
   <source media="(max-width: 600px)" srcset="docs/assets/dfwsc-readme-banner-mobile.svg">
@@ -49,7 +49,7 @@ Needs Node.js 20+. The project can use any language. Claude project hooks run th
 
 `init` refuses a project that another delivery gate already governs, and writes nothing. Uninstall the other gate first.
 
-Optional: `dfwsc-stack safety install|status|uninstall` adds opt-in safety gates for OpenCode. Every gate is off unless named with `--gates`. See [addons/safety/README.md](addons/safety/README.md).
+Optional: `dfwsc-stack safety install|status|uninstall` adds opt-in safety gates for OpenCode. Every gate is off unless named with `--gates`. Its documentation is `addons/safety/README.md` in the DFWSC Stack source checkout; `dfwsc-stack safety status` shows its state.
 
 <a id="context-engineering-for-enterprise-teams"></a>
 

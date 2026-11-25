@@ -124,4 +124,4 @@ node .dfwsc/engine/bin/dfwsc.mjs uninstall
 
 Owned, unmodified files and hooks are removed. These stay: `.dfwsc/runtime/`, `.dfwsc/runs/`, `.dfwsc/.gitignore` while those exist, a `.dfwsc/config.json` you edited, and empty directories. Reload the host afterwards.
 
-More: [per-host install](installation.md#install-per-host), [onboarding and recovery](onboarding-recovery.md), [OpenCode safety add-on](../addons/safety/README.md).
+More: [per-host install](installation.md#install-per-host), [onboarding and recovery](onboarding-recovery.md), the OpenCode safety add-on (`addons/safety/README.md` in the DFWSC Stack source checkout).
