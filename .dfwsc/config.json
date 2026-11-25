@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "verification": {
+    "commands": [
+      {
+        "id": "tests",
+        "command": "node",
+        "args": [
+          "--test",
+          "--test-concurrency=4"
+        ],
+        "timeoutMs": 1800000
+      }
+    ]
+  },
+  "limits": {
+    "maxAttempts": 3,
+    "maxNoProgress": 2
+  }
+}

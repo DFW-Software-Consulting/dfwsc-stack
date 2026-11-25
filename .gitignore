@@ -1,0 +1,13 @@
+.dfwsc/runtime/
+.dfwsc/runs/
+.dfwsc/engine/
+*.tgz
+release-assets/
+node_modules/
+
+# Machine-specific hooks for developing DFWSC itself (absolute paths to this checkout)
+.claude/settings.json
+.codex/hooks.json
+
+# Host attachment caches (not project source)
+.codex-remote-attachments/
