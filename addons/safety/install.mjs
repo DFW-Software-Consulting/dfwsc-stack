@@ -46,8 +46,11 @@ const stateOf = (root, name, record) => {
   return !bytes ? 'absent' : record && digest(bytes) === record[name] ? 'present' : 'edited';
 };
 const gateStates = root => {
-  let gates = {};
-  try { gates = JSON.parse(readIf(root, configFile)?.toString('utf8') ?? '{}').gates ?? {}; } catch { /* unreadable config: all off */ }
+  let config;
+  try { config = JSON.parse(readIf(root, configFile)?.toString('utf8') ?? '{}'); }
+  catch (error) { throw new Error(`${configFile} cannot be read (${error.message}). The gates' state is unknown; fix or delete the file, or rerun safety install.`); }
+  if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error(`${configFile} is not valid: it must be a JSON object. The gates' state is unknown; fix or delete the file, or rerun safety install.`);
+  const gates = config.gates ?? {};
   return Object.fromEntries(Object.keys(GATES).map(name => [name, gates?.[name]?.enabled === true ? 'on' : 'off']));
 };
 

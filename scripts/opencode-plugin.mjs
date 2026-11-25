@@ -16,6 +16,9 @@ import { dirname, join, resolve } from 'node:path';
 const engineHook = '.dfwsc/engine/scripts/response-hook.mjs';
 const markerPath = '.dfwsc/runtime/opencode-plugin.json';
 const timeoutMs = 60000;
+// Backstop on the re-prompt loop, whatever OpenCode does with the queued text: corrections in a row
+// since the last prompt this plugin did not send itself.
+const maxCorrections = 3;
 
 // Same lookup as the other hosts' bootstrap: the nearest ancestor holding the installed engine.
 function projectRoot(start) {
@@ -76,6 +79,8 @@ export default {
     const gateContext = new Map();   // sessionID -> text for the model request
     const judged = new Map();        // sessionID -> id of the last reply sent to the gate
     const busy = new Set();
+    const corrections = new Map();   // sessionID -> corrections queued since the last real user prompt
+    const ownTexts = new Map();      // sessionID -> the correction texts this plugin queued in that stretch
     const marker = {};
 
     // Load marker for `dfwsc doctor`: written only inside a project that has DFWSC installed.
@@ -103,6 +108,9 @@ export default {
       await register('prompt', async event => {
         const sessionID = event?.sessionID;
         if (!sessionID || typeof event?.prompt?.text !== 'string') return;
+        // Our own correction coming back through this hook is not a new user prompt: the engine still sees
+        // it (so its budget works), but the plugin's count carries on.
+        if (!ownTexts.get(sessionID)?.has(event.prompt.text)) { corrections.delete(sessionID); ownTexts.delete(sessionID); }
         try {
           const root = findRoot();
           if (!root) { gateContext.delete(sessionID); return; }
@@ -128,6 +136,7 @@ export default {
           const sessionID = event?.sessionID;
           if (!sessionID || event.background || busy.has(sessionID)) return;
           busy.add(sessionID);
+          let correction = null;
           try {
             writeMarker({ lastIdleAt: new Date().toISOString() });
             const reply = lastAssistantReply(await ctx.session.context({ sessionID }));
@@ -139,10 +148,18 @@ export default {
             if (reply.id) judged.set(sessionID, reply.id);
             const { output, error } = await callEngine(root, { hook_event_name: 'Stop', session_id: sessionID, cwd: root, last_assistant_message: reply.text });
             if (error) return fault(error);
-            if (output?.decision === 'block' && typeof output.reason === 'string' && output.reason) await ctx.session.synthetic({ sessionID, text: output.reason });
-            else if (output?.continue === false) writeMarker({ lastHalt: output.stopReason ?? 'halted', lastHaltAt: new Date().toISOString() });
+            if (output?.decision === 'block' && typeof output.reason === 'string' && output.reason) {
+              if ((corrections.get(sessionID) ?? 0) >= maxCorrections) return writeMarker({ lastHalt: `stopped after ${maxCorrections} corrections in a row without a new user prompt`, lastHaltAt: new Date().toISOString() });
+              corrections.set(sessionID, (corrections.get(sessionID) ?? 0) + 1);
+              if (!ownTexts.has(sessionID)) ownTexts.set(sessionID, new Set());
+              ownTexts.get(sessionID).add(output.reason);
+              correction = output.reason;
+            } else if (output?.continue === false) writeMarker({ lastHalt: output.stopReason ?? 'halted', lastHaltAt: new Date().toISOString() });
           } catch (error) { fault(error.message); }
           finally { busy.delete(sessionID); }
+          // Queued after the guard is released: synthetic() may not settle until the follow-up turn is over,
+          // and that turn's own idle must still be judged.
+          if (correction) { try { await ctx.session.synthetic({ sessionID, text: correction }); } catch (error) { fault(error.message); } }
         });
         writeMarker({ experimentalIdle: 'registered' });
       } catch (error) { writeMarker({ experimentalIdle: `failed: ${error.message}` }); }

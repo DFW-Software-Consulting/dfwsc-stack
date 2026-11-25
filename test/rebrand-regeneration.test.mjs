@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { UPSTREAM } from '../tools/rebrand/map.mjs';
 import { readTree } from '../tools/rebrand/rebrand.mjs';
+import { resolveBranch } from '../tools/rebrand/refs.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const cli = join(root, 'tools/rebrand/rebrand.mjs');
@@ -79,7 +80,10 @@ function sameTree(actual, expected, label) {
 test('vendor branch is byte-for-byte the rebrand of the upstream pin, and rebranding it again changes nothing', { skip: inRepo ? false : 'not a git checkout (packed tarball)' }, t => {
   const pin = revision(UPSTREAM.pinTag, fetchPin);
   assert.equal(pin, UPSTREAM.pinSha, `${UPSTREAM.pinTag} must point at ${UPSTREAM.pinSha}`);
-  const vendor = revision(UPSTREAM.vendorBranch, fetchVendor);
+  // A fresh clone has only origin/<vendor branch>; use it when the local branch is absent.
+  const found = resolveBranch(root, UPSTREAM.vendorBranch);
+  assert.ok(found, `${UPSTREAM.vendorBranch} is missing in this git checkout (neither the local branch nor origin/${UPSTREAM.vendorBranch}). Run: ${fetchVendor}`);
+  const vendor = found.commit;
   const base = mkdtempSync(join(tmpdir(), 'dfwsc-regen-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   extract(pin, join(base, 'src'));
@@ -92,4 +96,42 @@ test('vendor branch is byte-for-byte the rebrand of the upstream pin, and rebran
   assert.equal(git(['rev-list', '--parents', '-n', '1', vendor]).stdout.trim(), vendor, 'vendor commit must have no parent');
   assert.equal(statSync(join(base, 'out')).isDirectory(), true);
   assert.equal(readFileSync(join(base, 'out/LICENSE')).equals(readFileSync(join(base, 'src/LICENSE'))), true, 'LICENSE must stay byte-identical to the pin');
+});
+
+// ---- resolving the vendor branch in a fresh clone ----
+function sandbox(t) {
+  const base = mkdtempSync(join(tmpdir(), 'dfwsc-refs-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const run = (cwd, ...args) => { const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  const origin = join(base, 'origin');
+  mkdirSync(origin);
+  run(origin, 'init', '-q', '-b', 'main');
+  run(origin, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one');
+  run(origin, 'branch', UPSTREAM.vendorBranch);
+  return { base, origin, run };
+}
+
+test('resolveBranch finds the local branch', t => {
+  const { origin, run } = sandbox(t);
+  const found = resolveBranch(origin, UPSTREAM.vendorBranch);
+  assert.equal(found.ref, UPSTREAM.vendorBranch);
+  assert.equal(found.commit, run(origin, 'rev-parse', UPSTREAM.vendorBranch));
+});
+
+test('resolveBranch falls back to the remote-tracking ref, as after git clone', t => {
+  const { base, origin, run } = sandbox(t);
+  const clone = join(base, 'clone');
+  run(base, 'clone', '-q', origin, clone);
+  assert.equal(spawnSync('git', ['-C', clone, 'rev-parse', '--verify', '--quiet', UPSTREAM.vendorBranch]).status, 1, 'a clone has no local vendor branch');
+  const found = resolveBranch(clone, UPSTREAM.vendorBranch);
+  assert.equal(found.ref, `origin/${UPSTREAM.vendorBranch}`);
+  assert.equal(found.commit, run(origin, 'rev-parse', UPSTREAM.vendorBranch));
+});
+
+test('resolveBranch returns null when neither ref exists', t => {
+  const { base, origin, run } = sandbox(t);
+  run(origin, 'branch', '-D', UPSTREAM.vendorBranch);
+  const clone = join(base, 'clone');
+  run(base, 'clone', '-q', origin, clone);
+  assert.equal(resolveBranch(clone, UPSTREAM.vendorBranch), null);
 });

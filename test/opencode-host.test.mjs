@@ -141,7 +141,7 @@ test('a Cursor environment does not silence the OpenCode adapter', t => {
 });
 
 // ---- the plugin, driven through a fake OpenCode context ----
-async function load(root, { failIdle = false, version = '2.4.1' } = {}) {
+async function load(root, { failIdle = false, version = '2.4.1', onSynthetic = null } = {}) {
   const { default: plugin } = await import(`${pathToFileURL(pluginSource).href}?${Math.random()}`);
   const hooks = {}, synthetic = [];
   let messages = [];
@@ -154,7 +154,7 @@ async function load(root, { failIdle = false, version = '2.4.1' } = {}) {
         hooks[name] = callback; return { dispose: async () => { delete hooks[name]; } };
       },
       context: async () => messages,
-      synthetic: async input => { synthetic.push(input); return {}; }
+      synthetic: async input => { synthetic.push(input); if (onSynthetic) await onSynthetic(input, hooks); return {}; }
     }
   };
   await plugin.setup(ctx);
@@ -265,6 +265,119 @@ test('plugin: a missing experimental.idle hook is recorded, not fatal', async t 
   const { hooks } = await load(root, { failIdle: true });
   assert.equal(typeof hooks.prompt, 'function');
   assert.match(marker(root).experimentalIdle, /^failed: .*experimental\.idle/);
+});
+
+// An engine that blocks every reply with a distinct reason, and answers every prompt with nothing: only the
+// plugin's own backstop can end the loop.
+function alwaysBlockEngine(root) {
+  writeFileSync(join(root, '.dfwsc/engine/scripts/response-hook.mjs'), `
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+const input = JSON.parse(readFileSync(0, 'utf8'));
+const counter = ${JSON.stringify(join(root, 'stub-count'))};
+const log = ${JSON.stringify(join(root, 'stub-events.log'))};
+const n = (existsSync(counter) ? Number(readFileSync(counter, 'utf8')) : 0) + (input.hook_event_name === 'Stop' ? 1 : 0);
+writeFileSync(counter, String(n));
+writeFileSync(log, (existsSync(log) ? readFileSync(log, 'utf8') : '') + input.hook_event_name + ':' + (input.prompt ?? '') + '\\n');
+process.stdout.write(JSON.stringify(input.hook_event_name === 'Stop' ? { decision: 'block', reason: 'fix it ' + n } : {}));
+`);
+}
+
+test('plugin backstop: synthetic text that never comes back through prompt stops after three corrections', async t => {
+  const root = installed(t);
+  alwaysBlockEngine(root);
+  const { hooks, synthetic, say } = await load(root);
+  const sessionID = 'ses_cap_a';
+  await hooks.prompt({ sessionID, prompt: { text: 'Fix add()' } });
+  for (let n = 1; n <= 6; n++) { say(reply, `msg_${n}`); await hooks['experimental.idle']({ sessionID, background: false }); }
+  assert.equal(synthetic.length, 3, 'three corrections, then nothing more is queued');
+  const written = marker(root);
+  assert.match(written.lastHalt, /correction/i);
+  assert.ok(Number.isFinite(Date.parse(written.lastHaltAt)));
+});
+
+test('plugin backstop: synthetic text routed back through prompt is not a new user prompt and also stops', async t => {
+  const root = installed(t);
+  alwaysBlockEngine(root);
+  const { hooks, synthetic, say } = await load(root, { onSynthetic: (input, hooks) => hooks.prompt({ sessionID: input.sessionID, prompt: { text: input.text } }) });
+  const sessionID = 'ses_cap_b';
+  await hooks.prompt({ sessionID, prompt: { text: 'Fix add()' } });
+  for (let n = 1; n <= 6; n++) { say(reply, `msg_${n}`); await hooks['experimental.idle']({ sessionID, background: false }); }
+  assert.equal(synthetic.length, 3);
+  const events = readFileSync(join(root, 'stub-events.log'), 'utf8');
+  assert.equal((events.match(/UserPromptSubmit:fix it/g) ?? []).length, 3, 'the engine still sees every returned correction');
+});
+
+test('plugin backstop with the real engine: returned corrections keep the engine budget and it halts after three', async t => {
+  const root = installed(t);
+  const { hooks, synthetic, say } = await load(root, { onSynthetic: (input, hooks) => hooks.prompt({ sessionID: input.sessionID, prompt: { text: input.text } }) });
+  const sessionID = 'ses_cap_real';
+  await hooks.prompt({ sessionID, prompt: { text: 'Fix add()' } });
+  for (let n = 1; n <= 6; n++) { say(reply, `msg_${n}`); await hooks['experimental.idle']({ sessionID, background: false }); }
+  assert.equal(synthetic.length, 3);
+  assert.match(synthetic[2].text, /Correction 3\/3/);
+});
+
+test('plugin backstop: a genuinely new user prompt resets the correction count', async t => {
+  const root = installed(t);
+  alwaysBlockEngine(root);
+  const { hooks, synthetic, say } = await load(root);
+  const sessionID = 'ses_cap_reset';
+  await hooks.prompt({ sessionID, prompt: { text: 'Fix add()' } });
+  for (let n = 1; n <= 4; n++) { say(reply, `a_${n}`); await hooks['experimental.idle']({ sessionID, background: false }); }
+  assert.equal(synthetic.length, 3);
+  await hooks.prompt({ sessionID, prompt: { text: 'Now fix sub()' } });
+  for (let n = 1; n <= 4; n++) { say(reply, `b_${n}`); await hooks['experimental.idle']({ sessionID, background: false }); }
+  assert.equal(synthetic.length, 6, 'three more corrections after the new prompt');
+});
+
+test('plugin: the busy guard is released before the correction is queued, so the corrected reply is judged', async t => {
+  const root = installed(t);
+  alwaysBlockEngine(root);
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const { hooks, synthetic, say } = await load(root, { onSynthetic: () => gate });
+  const sessionID = 'ses_busy';
+  await hooks.prompt({ sessionID, prompt: { text: 'Fix add()' } });
+  say(reply, 'msg_1');
+  const first = hooks['experimental.idle']({ sessionID, background: false });
+  for (const end = Date.now() + 15000; synthetic.length < 1 && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 20));
+  // The follow-up turn ends while synthetic() is still pending.
+  say(reply, 'msg_2');
+  const second = hooks['experimental.idle']({ sessionID, background: false });
+  for (const end = Date.now() + 15000; synthetic.length < 2 && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(synthetic.length, 2, 'the next idle is judged although the first synthetic has not resolved');
+  release(); await Promise.all([first, second]);
+});
+
+test('plugin: a halt is recorded in the marker and doctor shows the last halt and the last error', async t => {
+  const root = installed(t);
+  const { hooks, say } = await load(root);
+  const sessionID = 'ses_doc';
+  await hooks.prompt({ sessionID, prompt: { text: 'Fix add()' } });
+  for (let n = 1; n <= 4; n++) { say(reply, `msg_${n}`); await hooks['experimental.idle']({ sessionID, background: false }); }
+  const halted = marker(root);
+  assert.ok(halted.lastHalt && halted.lastHaltAt);
+  writeFileSync(join(root, '.dfwsc/runtime/opencode-plugin.json'), `${JSON.stringify({ ...halted, lastError: 'response-hook exited 3', lastErrorAt: '2026-01-01T00:00:00.000Z' })}\n`);
+  const doctor = dfwsc(root, 'doctor');
+  assert.equal(doctor.data.ok, true, JSON.stringify(doctor.data.checks));
+  const halt = doctor.data.checks.find(check => check.name === 'opencode last halt');
+  const error = doctor.data.checks.find(check => check.name === 'opencode last error');
+  assert.ok(halt.ok && /Informational/.test(halt.detail) && halt.detail.includes(halted.lastHalt));
+  assert.ok(error.ok && /response-hook exited 3/.test(error.detail));
+  const clean = installed(t);
+  assert.equal(dfwsc(clean, 'doctor').data.checks.some(check => /^opencode last/.test(check.name)), false, 'nothing to report, nothing shown');
+});
+
+test('run start --session maps the native OpenCode session id to its gate key', t => {
+  const root = installed(t);
+  const session = 'ses_native', key = keyFor(session);
+  hook(root, session, 'UserPromptSubmit', { prompt: 'Look into add()' });
+  const started = dfwsc(root, 'run', 'start', '--goal', 'Look into add()', '--playbook', 'investigation', '--session', session);
+  assert.equal(started.status, 0, started.stdout + started.stderr);
+  const run = JSON.parse(readFileSync(join(root, `.dfwsc/runs/${started.data.runId}/state.json`), 'utf8'));
+  assert.equal(run.session, key, 'the run is stored under the gate key, so the gate sees it');
+  const next = dfwsc(root, 'run', 'next', '--session', session);
+  assert.equal(next.data.runId, started.data.runId);
 });
 
 // ---- a real OpenCode process (never sends a prompt: `debug agents` only loads the project) ----

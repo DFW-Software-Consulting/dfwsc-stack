@@ -1198,7 +1198,7 @@ function requireTestProof(root, state, exemption) {
 // (response-hook.mjs). Store that key when an agent passes the native ID, so its gate sees the run.
 function gateSession(root, session) {
   if (session === undefined || /^[a-f0-9]{32}$/.test(session)) return session;
-  for (const host of ['claude', 'codex']) {
+  for (const host of ['claude', 'codex', 'opencode']) {
     const key = digest(`${host}:${session}`).slice(0, 32);
     if (existsSync(projectFile(root, `.dfwsc/runtime/${key}.state.json`))) return key;
   }

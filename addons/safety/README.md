@@ -40,6 +40,27 @@ as kept.
 - The `execute.before` hook is documented for OpenCode 2.4.1. The plugin is tested here only against a fake
   context object, not inside a running OpenCode session. `status` repeats this.
 
+## Known limitations
+
+These gates are a seatbelt for honest mistakes, not a security boundary. Hardening them is not done yet.
+
+- **Git gate.** It misses combined short flags (`git commit -nm "msg"` skips the hook bypass check, `git push -fu origin x`
+  is not seen as a force push), refspec pushes to main (`git push origin x:main`), and a bare `git push` while on main.
+- **Public-text and attribution checks** see only the command string. `git commit -F message.txt` and
+  `gh pr create --body-file body.md` bypass them. They also give false positives: `localhost` in a message, or
+  `SKIP=` or `HUSKY=` anywhere in the command, is blocked.
+- **SQL gate.** Any `where` elsewhere in the statement satisfies the `UPDATE`/`DELETE` check
+  (`update t set a = (select b from u where u.id = 1)` passes). Schema-qualified names are not matched against
+  `deniedTables` or `allowedTables` (`public.users` is not `users`). `MERGE` and data-modifying CTEs
+  (`with d as (delete from t returning *) select * from d`) are not recognised as writes. `create` or `drop`
+  inside a string literal is blocked as a schema change.
+- **Worktree gate.** It blocks read-only commands such as `git branch --show-current`, and judges only the cwd the
+  tool reports; a command that changes directory itself (`cd ../other && git add .`) is judged by the starting cwd.
+- **Missing fields.** If the project directory is not given, every gate fails open. The delegation and read-limit
+  gates fail closed instead if OpenCode's field names differ from the assumed ones (a primary session is blocked
+  from editing, a read is refused), so a mismatch shows up as breakage rather than as silence.
+- **Long commands.** The git gate's regular expressions are unbounded, so a very long command can make them slow.
+
 ## Not carried over from the earlier OpenCode kit
 
 The verification-stamp-before-push gate (the engine has its own run gate), the response limits and handback

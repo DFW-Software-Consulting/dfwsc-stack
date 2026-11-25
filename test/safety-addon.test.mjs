@@ -212,6 +212,23 @@ test('safety install with no --gates leaves every gate off, and status says so a
   assert.match(JSON.stringify(status.data.unproven), /never observed on a live tool call/);
 });
 
+test('safety status reports an unreadable or unparseable config as an error, not as every gate off', t => {
+  const root = fixture(t);
+  mkdirSync(join(root, '.opencode'));
+  assert.equal(dfwsc(root, 'safety', 'install', '--gates', 'git').status, 0);
+  for (const broken of ['{ not json', '[]', 'null']) {
+    writeFileSync(join(root, configPath), broken);
+    const status = dfwsc(root, 'safety', 'status');
+    assert.notEqual(status.status, 0, `${broken}: ${status.stdout}`);
+    assert.equal(status.data.ok, false);
+    assert.match(status.data.error, /config\.json/);
+    assert.match(status.data.error, /cannot be read|not valid|unreadable/i);
+    assert.equal(status.data.gates, undefined, 'no gate states are claimed');
+  }
+  rmSync(join(root, configPath));
+  assert.equal(dfwsc(root, 'safety', 'status').status, 0, 'an absent config is still plain "all off"');
+});
+
 test('safety install --gates turns on only the named gates; an unknown gate is refused', t => {
   const root = fixture(t);
   mkdirSync(join(root, '.opencode'));

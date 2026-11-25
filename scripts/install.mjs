@@ -360,8 +360,12 @@ function doctorOpencode(root, installed, check) {
   let loaded = null;
   try { const file = read(root, '.dfwsc/runtime/opencode-plugin.json'); loaded = file ? parse(file, 'opencode-plugin.json') : null; } catch { /* unreadable marker counts as absent */ }
   check('opencode plugin load', true, loaded
-    ? `Informational: loaded by OpenCode ${loaded.opencodeVersion ?? 'unknown version'} at ${loaded.loadedAt}; experimental.idle ${loaded.experimentalIdle ?? 'unknown'}.${loaded.lastError ? ` Last engine error: ${loaded.lastError}` : ''}`
+    ? `Informational: loaded by OpenCode ${loaded.opencodeVersion ?? 'unknown version'} at ${loaded.loadedAt}; experimental.idle ${loaded.experimentalIdle ?? 'unknown'}.`
     : 'Informational: not yet loaded by a real OpenCode (no .dfwsc/runtime/opencode-plugin.json). Start OpenCode in this project to load it.');
+  // The plugin has no documented way to show the user a notice without generating a turn, so a halt or an
+  // engine fault is visible only here.
+  if (loaded?.lastHalt) check('opencode last halt', true, `Informational: the gate last halted at ${loaded.lastHaltAt ?? 'an unknown time'}: ${loaded.lastHalt}`);
+  if (loaded?.lastError) check('opencode last error', true, `Informational: the plugin last hit an engine error at ${loaded.lastErrorAt ?? 'an unknown time'}: ${loaded.lastError}`);
 }
 
 export function doctorProject(target) {

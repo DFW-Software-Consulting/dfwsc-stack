@@ -100,7 +100,7 @@ Writes `.opencode/plugins/dfwsc-delivery/index.js`, `.opencode/commands/dfwsc.md
 
 OpenCode 2.4.1 has no hook file, so `init --hosts opencode` installs the owned plugin above and leaves `opencode.json` alone. A skill is not a slash command there, so the owned `/dfwsc` command loads the skill. The plugin runs the engine's `response-hook.mjs opencode` with the Claude payload: the `prompt` hook becomes `UserPromptSubmit` and its `additionalContext` joins the request through `context`; the undocumented `experimental.idle` hook becomes `Stop`, and a block queues a follow-up turn with `session.synthetic`.
 
-Limits: there is no blocking stop hook, so the gate re-prompts and cannot veto a reply, and `experimental.idle` has not been exercised with a live model. The plugin writes `.dfwsc/runtime/opencode-plugin.json` when loaded; `doctor` reports it, the limitation and any missing, edited or stale plugin. Runs use `native-opencode`.
+Limits: there is no blocking stop hook, so the gate re-prompts and cannot veto a reply, and `experimental.idle` has not been exercised with a live model. The plugin writes `.dfwsc/runtime/opencode-plugin.json` when loaded; `doctor` reports it, the limitation and any missing, edited or stale plugin. OpenCode's V2 plugin API documents no way to show the user a notice without generating a model turn, so a gate halt (including the plugin's own stop after three corrections in a row) or an engine error is shown only by `doctor`, as informational `opencode last halt` and `opencode last error` lines. Runs use `native-opencode`.
 
 package.json selects npm/copied payload; skill links target the engine. Tests/evaluations/reports and bitmap/HTML generators/exports stay source-only. Verification uses project commands.
 
