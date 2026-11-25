@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, lstatSync, symlinkSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, lstatSync, symlinkSync, rmSync, chmodSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -348,4 +348,148 @@ test('an install from before createdDirs removes only empty directories under .d
   assert.ok(!existsSync(join(root, '.dfwsc')));
   assert.ok(existsSync(join(root, '.claude/skills')));
   assert.ok(r.data.purge.kept.some(entry => entry.path === '.claude/skills' && /older install|predates/.test(entry.reason)));
+});
+
+// ---- second review: what purge may delete must be provably the tool's ----
+const put = (root, name, content = 'user data\n') => { mkdirSync(dirname(join(root, name)), { recursive: true }); writeFileSync(join(root, name), content); };
+const keptPaths = r => (r.data.purge?.kept ?? []).map(entry => entry.path);
+
+test('F1: an edited .dfwsc/.gitignore survives a purge byte for byte and is listed as kept (manifest present)', t => {
+  const { root } = fixture(t);
+  init(root, 'codex'); drive(root, 'codex');
+  const edited = 'runtime/\nruns/\nmy-own-rule\n';
+  writeFileSync(join(root, '.dfwsc/.gitignore'), edited);
+  const r = uninstall(root, '--purge');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(readFileSync(join(root, '.dfwsc/.gitignore'), 'utf8'), edited);
+  assert.ok(keptPaths(r).includes('.dfwsc/.gitignore'), JSON.stringify(r.data.purge.kept));
+  assert.ok(!r.data.purge.removed.includes('.dfwsc/.gitignore') && !r.data.purge.removed.includes('.dfwsc'));
+  assert.ok(existsSync(join(root, '.dfwsc')));
+});
+
+test('F1: without a manifest a .gitignore with other content survives and is listed as kept; the exact tool file goes', t => {
+  const { root } = fixture(t);
+  put(root, '.dfwsc/.gitignore', 'runtime/\n'); put(root, '.dfwsc/runtime/abcd1234.state.json', '{}');
+  const r = uninstall(root, '--purge');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(readFileSync(join(root, '.dfwsc/.gitignore'), 'utf8'), 'runtime/\n');
+  assert.ok(keptPaths(r).includes('.dfwsc/.gitignore'));
+  assert.ok(!existsSync(join(root, '.dfwsc/runtime')));
+});
+
+test('F2: without a manifest, user files inside .dfwsc/runs, runtime and queues survive and each tree is kept with a reason', t => {
+  const { root } = fixture(t);
+  const files = { '.dfwsc/runs/notes.txt': 'n', '.dfwsc/runtime/data.db': 'd', '.dfwsc/queues/mine/item.json': '{}' };
+  for (const [name, content] of Object.entries(files)) put(root, name, content);
+  const r = uninstall(root, '--purge');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  for (const [name, content] of Object.entries(files)) assert.equal(readFileSync(join(root, name), 'utf8'), content, name);
+  for (const [tree, entry] of [['.dfwsc/runs', 'notes.txt'], ['.dfwsc/runtime', 'data.db'], ['.dfwsc/queues', 'mine']]) {
+    const kept = r.data.purge.kept.find(item => item.path === tree);
+    assert.ok(kept, `${tree} kept: ${JSON.stringify(r.data.purge.kept)}`);
+    assert.ok(kept.reason.includes(entry), kept.reason);
+  }
+});
+
+test('F2: without a manifest, a mixed tree (genuine records plus one foreign file) is kept whole', t => {
+  const { root } = fixture(t);
+  init(root, 'claude'); drive(root, 'claude');
+  assert.equal(uninstall(root).status, 0);
+  const genuine = readdirSync(join(root, '.dfwsc/runtime'));
+  put(root, '.dfwsc/runtime/zzz-mine.txt');
+  const r = uninstall(root, '--purge');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(readdirSync(join(root, '.dfwsc/runtime')).sort(), [...genuine, 'zzz-mine.txt'].sort());
+  assert.match(r.data.purge.kept.find(item => item.path === '.dfwsc/runtime').reason, /zzz-mine\.txt/);
+});
+
+test('F2: without a manifest, a real run tree, queue and check output are recognised and purged', t => {
+  const { root } = fixture(t);
+  const id = '0f8fad5b-d9cb-469f-a165-70867728950e', q = '1f8fad5b-d9cb-469f-a165-70867728950e', u = '2f8fad5b-d9cb-469f-a165-70867728950e';
+  for (const name of [`.dfwsc/runs/${id}/state.json`, `.dfwsc/runs/${id}/state.json.${u}.tmp`, `.dfwsc/runs/${id}/progress.json`, `.dfwsc/runs/${id}/handoff-build-1.json`, `.dfwsc/runs/${id}/finish-template.json`,
+    `.dfwsc/runs/${id}/checks/proof-${u}.json`, `.dfwsc/runs/${id}/check-logs/check-aB3dE9/stdout`, `.dfwsc/runs/${id}/check-logs/check-aB3dE9/runner.cjs`, `.dfwsc/runs/${id}/original-source/${'a'.repeat(64)}`,
+    `.dfwsc/runs/${id}/reviews/${u}-record.json`, `.dfwsc/runs/${id}/operations/${u}.cancel.json`, `.dfwsc/runs/${id}/context-staging/${u}.context`, '.dfwsc/runs/workspace.lock', '.dfwsc/runs/source-cache.json', '.dfwsc/runs/lock-reclaims.jsonl',
+    `.dfwsc/queues/.gitignore`, `.dfwsc/queues/${q}/queue.json`, `.dfwsc/queues/${q}/board.json`, `.dfwsc/queues/${q}/start-unit-a-1.json`,
+    '.dfwsc/runtime/cursor-abcd.review.json', '.dfwsc/runtime/reply.md', `.dfwsc/runtime/recipes/lint/1700000000000-${u}.json`, '.dfwsc/runtime/checks/dfwsc-check-xY12zQ/spec.json', '.dfwsc/runtime/opencode-plugin.json']) put(root, name, '{}');
+  put(root, '.dfwsc/runs/' + id + '/state.json', JSON.stringify({ status: 'stopped' }));
+  const r = uninstall(root, '--purge');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(!existsSync(join(root, '.dfwsc')), JSON.stringify(r.data.purge));
+});
+
+test('F2: with a manifest the manifest is the evidence: record trees go whatever they hold', t => {
+  const { root } = fixture(t);
+  init(root, 'codex'); put(root, '.dfwsc/runs/anything.txt'); put(root, '.dfwsc/queues/x/y.bin');
+  const r = uninstall(root, '--purge');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(!existsSync(join(root, '.dfwsc')));
+});
+
+test('F5: a user skill named dfwsc-notes and a user hook script survive a no-manifest purge; empty dfwsc-notes too; an empty real skill directory goes', t => {
+  const { root } = fixture(t);
+  put(root, '.claude/skills/dfwsc-notes/SKILL.md', '# mine\n'); put(root, 'scripts/claude-hooks/user.js', 'x\n');
+  mkdirSync(join(root, '.claude/skills/dfwsc-empty')); mkdirSync(join(root, '.claude/skills/dfwsc'));
+  mkdirSync(join(root, '.agents/skills/dfwsc-scout'), { recursive: true });
+  put(root, '.dfwsc/runtime/abcd1234.state.json', '{}');
+  const r = uninstall(root, '--purge');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(readFileSync(join(root, '.claude/skills/dfwsc-notes/SKILL.md'), 'utf8'), '# mine\n');
+  assert.equal(readFileSync(join(root, 'scripts/claude-hooks/user.js'), 'utf8'), 'x\n');
+  assert.ok(existsSync(join(root, '.claude/skills/dfwsc-empty')), 'empty non-installed name kept');
+  assert.ok(!existsSync(join(root, '.claude/skills/dfwsc')), 'empty real skill removed');
+  assert.ok(!existsSync(join(root, '.agents/skills/dfwsc-scout')), 'empty name from methods/ removed');
+});
+
+test('F3: an entry that vanishes from inside a record tree between planning and execution is not a crash', t => {
+  const { root } = fixture(t);
+  init(root, 'claude'); drive(root, 'claude');
+  put(root, '.dfwsc/queues/main/queue.json', '{}'); put(root, '.dfwsc/queues/main/sub/deep.json', '{}');
+  const r = uninstallProject(root, { purge: true, beforeExecute: () => { rmSync(join(root, '.dfwsc/queues/main/sub'), { recursive: true }); rmSync(join(root, '.dfwsc/queues/main/queue.json')); } });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(!existsSync(join(root, '.dfwsc')));
+});
+
+test('F4: an rmdir refused for permissions makes the purge not ok, names the path, and exits non-zero', t => {
+  if (process.platform === 'win32') return t.skip('POSIX permissions only');
+  if (process.getuid?.() === 0) return t.skip('running as root: permission errors cannot be produced');
+  const { root } = fixture(t);
+  init(root, 'claude');
+  const parent = join(root, '.claude/skills');
+  chmodSync(parent, 0o555);
+  let r; try { r = uninstall(root, '--purge'); } finally { chmodSync(parent, 0o755); }
+  assert.notEqual(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.data.ok, false);
+  assert.ok(r.data.purge.errors.some(entry => entry.path === '.claude/skills/dfwsc' && /EACCES|EPERM/.test(entry.error)), JSON.stringify(r.data.purge));
+  assert.ok(!r.data.purge.kept.some(entry => entry.path === '.claude/skills/dfwsc'));
+});
+
+for (const withManifest of [true, false]) {
+  test(`F6: a run whose state.json cannot be parsed refuses the purge and changes nothing (${withManifest ? 'with' : 'without'} manifest)`, t => {
+    const { root } = fixture(t);
+    if (withManifest) init(root, 'claude'); else { init(root, 'claude'); assert.equal(uninstall(root).status, 0); }
+    put(root, '.dfwsc/runs/run-9/state.json', '{ not json');
+    const before = listing(root);
+    const r = uninstall(root, '--purge');
+    assert.notEqual(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.data.purge.refused, /run-9\/state\.json/);
+    assert.deepEqual(listing(root), before);
+    assert.equal(readFileSync(join(root, '.dfwsc/runs/run-9/state.json'), 'utf8'), '{ not json');
+  });
+}
+
+test('F7: --dry-run --purge reports performed false with dryRun true and changes nothing; plain --dry-run output has no purge', t => {
+  const { root } = fixture(t);
+  init(root, 'claude'); drive(root, 'claude');
+  const before = listing(root);
+  const dry = uninstall(root, '--dry-run', '--purge');
+  assert.equal(dry.status, 0, dry.stdout + dry.stderr);
+  assert.equal(dry.data.purge.dryRun, true);
+  assert.notEqual(dry.data.purge.performed, true);
+  assert.deepEqual(listing(root), before);
+  const plain = uninstall(root, '--dry-run');
+  assert.equal(plain.data.purge, undefined);
+  assert.equal(plain.data.dryRun, true);
+  assert.equal(uninstall(root).status, 0);
+  const leftovers = uninstall(root, '--dry-run', '--purge');
+  assert.equal(leftovers.data.purge.dryRun, true); assert.notEqual(leftovers.data.purge.performed, true);
 });

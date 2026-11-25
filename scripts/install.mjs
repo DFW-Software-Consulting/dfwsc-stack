@@ -317,7 +317,10 @@ const parentOf = name => name.slice(0, Math.max(name.lastIndexOf('/'), 0));
 // removed when empty whether or not the manifest recorded creating them. Generic parents (.claude, .codex,
 // .cursor/rules, .agents/skills, .opencode/plugins, scripts, ...) are only removed when a validated
 // createdDirs entry names them.
-const toolSkillName = /^dfwsc(?:-[a-z0-9-]+)?$/;
+// The exact skill directory names this version installs (and the legacy per-method names): its own skills/
+// and methods/ folders. A user's own dfwsc-notes is not in the set.
+let toolSkillNames;
+const toolSkillName = { test: name => (toolSkillNames ??= new Set(['skills', 'methods'].flatMap(folder => { try { return readdirSync(resolve(sourceRoot, folder), { withFileTypes: true }).filter(item => item.isDirectory()).map(item => item.name); } catch { return []; } }))).has(name) };
 const toolOwnedRoots = () => [...new Set(Object.values(hostSpecs).flatMap(spec => Object.keys(spec.files ?? {})).map(name => parentOf(name)).filter(name => name === 'scripts/claude-hooks' || /(?:^|\/)dfwsc-[a-z-]+$/.test(name)))];
 const genericDirectories = ['.agents', '.agents/skills', '.claude', '.claude/skills', '.codex', '.cursor', '.cursor/rules', '.opencode', '.opencode/commands', '.opencode/plugins', 'scripts'];
 
@@ -327,6 +330,17 @@ function holdsFiles(directory) {
   return items.some(item => !item.isDirectory() || holdsFiles(join(directory, item.name)));
 }
 
+// Run state files that exist but cannot be read or parsed as a JSON object: for a purge they block, never count as "not running".
+function unreadableRuns(root) {
+  const directory = join(root, '.dfwsc', 'runs');
+  let items; try { items = readdirSync(directory, { withFileTypes: true }); } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  return items.filter(entry => entry.isDirectory()).flatMap(entry => {
+    const file = join(directory, entry.name, 'state.json');
+    try { const value = JSON.parse(readFileSync(file, 'utf8')); return value !== null && typeof value === 'object' && !Array.isArray(value) ? [] : [`.dfwsc/runs/${entry.name}/state.json`]; }
+    catch (error) { return error.code === 'ENOENT' ? [] : [`.dfwsc/runs/${entry.name}/state.json`]; }
+  });
+}
+
 // Why --purge must not start, or null. Decided before anything on disk changes.
 function purgeRefusal(root, hasManifest) {
   for (const name of ['.dfwsc', ...recordDirectories]) {
@@ -334,8 +348,53 @@ function purgeRefusal(root, hasManifest) {
     if (info.isSymbolicLink() || !info.isDirectory()) return { error: true, message: `${name} is ${info.isSymbolicLink() ? 'a symlink' : 'not a directory'}, so --purge refused and changed nothing. Remove or replace it yourself, then run uninstall --purge again.` };
   }
   if (!hasManifest && holdsFiles(join(root, '.dfwsc/engine'))) return { message: 'There is a .dfwsc/engine with files in it but no installation manifest, so DFWSC cannot tell what it owns: --purge refused and changed nothing. Restore the manifest or remove .dfwsc/engine yourself, then run uninstall --purge again.' };
+  const unreadable = unreadableRuns(root);
+  if (unreadable.length) return { message: `The state of ${unreadable.join(', ')} cannot be read or parsed, so DFWSC cannot tell whether a run is still going: --purge refused and changed nothing. Repair or remove the file yourself, then run uninstall --purge again.` };
   const running = activeRuns(root);
   if (running.length) return { message: `Run ${running.join(', ')} is still running, so --purge refused and changed nothing. End it first (dfwsc run stop --run ${running[0]}), or use uninstall without --purge. Try --dry-run --purge to preview.` };
+  return null;
+}
+
+// What init writes into .dfwsc/.gitignore.
+const ignoreContent = 'runtime/\nruns/\n';
+
+// Without a manifest, a record tree is the tool's only when every entry has a shape the controller, the
+// response hook, the queue or the OpenCode plugin writes (scripts/runtime.mjs, response-hook.mjs, packet.mjs,
+// queue.mjs, queue-board.mjs, project-tools.mjs, onboarding.mjs, context-review.mjs, codex-host.mjs). Anything
+// else, and any symlink, makes the whole tree foreign. Each node: { files: [RegExp], dirs: [[RegExp, node]] }.
+const uuidPart = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+const sessionPart = '[A-Za-z0-9_-]{4,80}';
+// A file name, alone or as one of the write-then-rename temporaries (<name>.<uuid>.tmp, <name>.<pid>.tmp).
+const named = (...names) => new RegExp(`^(?:${names.join('|')})(?:\\.(?:${uuidPart}|\\d+)\\.tmp)?$`);
+const checkOutput = { files: [/^(?:stdout|stderr|runner\.cjs|spec\.json|result\.json)$/], dirs: [] };
+const stagingNode = { files: [new RegExp(`^${uuidPart}\\.context$`)], dirs: [] };
+const recordShapes = {
+  '.dfwsc/runtime': { files: [named(`${sessionPart}\\.state\\.json(?:\\.corrupt-${uuidPart})?`, `${sessionPart}\\.review\\.json`, 'reply\\.md', 'FINISH\\.json', 'opencode-plugin\\.json', 'onboarding-checks\\.json')], dirs: [
+    [/^checks$/, { files: [], dirs: [[/^dfwsc-check-[A-Za-z0-9]{6}$/, checkOutput]] }],
+    [/^recipes$/, { files: [], dirs: [[/^[a-z][a-z0-9-]{0,63}$/, { files: [new RegExp(`^\\d+-${uuidPart}\\.json$`)], dirs: [] }]] }],
+    [/^context-staging$/, stagingNode]] },
+  '.dfwsc/runs': { files: [named('workspace\\.lock(?:\\.reclaim)?', 'source-cache\\.json', 'baseline-cache\\.json', 'lock-reclaims\\.jsonl')], dirs: [[new RegExp(`^${uuidPart}$`), {
+    files: [named('state\\.json(?:\\.lock(?:\\.reclaim)?)?', 'progress\\.json', 'baseline\\.json', 'baseline-worker\\.json', 'error-history\\.md', 'review\\.md', 'context\\.md', 'finish-template\\.json', 'finish-context\\.json',
+      `finish-proof-${uuidPart}\\.json`, '(?:handoff-[a-z]+-\\d+\\.json)', 'swarm-input\\.json', 'delivery\\.json')],
+    dirs: [
+      [/^checks$/, { files: [new RegExp(`^(?:proof-|proof-cancelled-)?${uuidPart}\\.json$`)], dirs: [] }],
+      [/^check-logs$/, { files: [], dirs: [[/^check-[A-Za-z0-9]{6}$/, checkOutput]] }],
+      [/^operations$/, { files: [new RegExp(`^${uuidPart}(?:\\.cancel)?\\.json$`)], dirs: [] }],
+      [/^reviews$/, { files: [new RegExp(`^${uuidPart}(?:-followup|-record)?\\.json$`)], dirs: [] }],
+      [/^host$/, { files: [/^[A-Za-z0-9_-]{1,80}\.json$/], dirs: [] }],
+      [/^original-source$/, { files: [/^[0-9a-f]{64}$/], dirs: [] }],
+      [/^context-staging$/, stagingNode]] }]] },
+  '.dfwsc/queues': { files: [/^\.gitignore$/], dirs: [[new RegExp(`^${uuidPart}$`), { files: [named('queue\\.json', 'board\\.json', 'board\\.lock', 'start-[a-z0-9][a-z0-9-]{0,39}-\\d+\\.json')], dirs: [] }]] }
+};
+// The first entry (as a project path) that is not one of the recorded shapes, or null.
+function firstUnrecognised(root, name, node = recordShapes[name], path = name) {
+  for (const item of readdirSync(join(root, path), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const entry = `${path}/${item.name}`;
+    if (item.isFile() && node.files.some(pattern => pattern.test(item.name))) continue;
+    const child = item.isDirectory() ? node.dirs.find(([pattern]) => pattern.test(item.name)) : null;
+    if (!child) return entry;
+    const inner = firstUnrecognised(root, name, child[1], entry); if (inner) return inner;
+  }
   return null;
 }
 
@@ -351,12 +410,18 @@ function planPurge(root, old, gone, report) {
     const info = lstatOrNull(name); if (!info) continue;
     if (info.isSymbolicLink()) keep(name, 'is a symlink; nothing was removed through it. Remove the link yourself if it is not wanted.');
     else if (!info.isDirectory()) keep(name, 'is not a directory; left alone.');
-    else { plan.trees.push(name); gone.add(name); plan.removed.push(name); }
+    else {
+      // With a manifest, it is the evidence. Without one, every entry must be a shape this tool writes.
+      const foreign = old ? null : firstUnrecognised(root, name);
+      if (foreign) keep(name, `contains ${foreign}, which DFWSC does not write and there is no installation manifest to show it owns this folder; the whole folder is left alone. Delete it yourself if it is not wanted.`);
+      else { plan.trees.push(name); gone.add(name); plan.removed.push(name); }
+    }
   }
   const ignore = lstatOrNull('.dfwsc/.gitignore');
   if (ignore?.isFile()) {
     // With a manifest the hash decides; without one, only the exact file init writes is ours.
-    const ours = old ? Boolean(old.files['.dfwsc/.gitignore']) : readFileSync(join(root, '.dfwsc/.gitignore'), 'utf8') === 'runtime/\nruns/\n';
+    const bytes = readFileSync(join(root, '.dfwsc/.gitignore'));
+    const ours = old ? digest(bytes) === old.files['.dfwsc/.gitignore'] : bytes.toString('utf8') === ignoreContent;
     if (ours) { plan.files.push('.dfwsc/.gitignore'); gone.add('.dfwsc/.gitignore'); plan.removed.push('.dfwsc/.gitignore'); }
     else keep('.dfwsc/.gitignore', 'differs from the file init writes; left alone.');
   }
@@ -419,7 +484,8 @@ function removeTree(directory) {
   let items; try { items = readdirSync(directory, { withFileTypes: true }); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
   for (const item of items) {
     const path = join(directory, item.name);
-    if (item.isDirectory() && !lstatSync(path).isSymbolicLink()) removeTree(path); else ignoreMissing(() => unlinkSync(path));
+    // A Dirent does not follow links: a symlink is neither a directory here nor a reason to enter it.
+    if (item.isDirectory()) removeTree(path); else ignoreMissing(() => unlinkSync(path));
   }
   ignoreMissing(() => rmdirSync(directory));
 }
@@ -436,7 +502,9 @@ function removeEmptyDirectory(root, name, report, plan) {
   } catch (error) {
     if (error.code === 'ENOENT') return;
     plan.removed = plan.removed.filter(entry => entry !== name);
-    report.kept.push({ path: name, reason: `left alone: ${error.message}` });
+    // Only the two checks above are a normal "kept"; a failed rmdir (permissions, I/O) is an error.
+    if (error.code) (report.errors ??= []).push({ path: name, error: `${error.code}: ${error.message}` });
+    else report.kept.push({ path: name, reason: `left alone: ${error.message}` });
   }
 }
 
@@ -455,6 +523,13 @@ function executePurge(root, plan, report) {
   for (const name of plan.dirs) removeEmptyDirectory(root, name, report, plan);
 }
 
+// A directory that could not be removed for a reason other than "no longer empty" fails the run.
+function failOnErrors(out) {
+  if (!out.purge.errors?.length) return;
+  out.ok = false;
+  out.error = `The purge could not remove ${out.purge.errors.map(entry => `${entry.path} (${entry.error})`).join('; ')}. Fix the permissions and run uninstall --purge again.`;
+}
+
 // Purge with no manifest: the state after a plain uninstall. Only the tool's own record trees, ignore file
 // and tool-named empty directories go; an unknown state (an engine with no manifest) is refused.
 function purgeLeftovers(root, out, { dryRun, beforeExecute }) {
@@ -468,13 +543,14 @@ function purgeLeftovers(root, out, { dryRun, beforeExecute }) {
     if (!existsSync(join(root, '.dfwsc'))) out.purge.kept = [];
     return out;
   }
-  out.purge.performed = true; out.purge.dryRun = dryRun; out.dryRun = dryRun;
+  out.purge.performed = !dryRun; out.purge.dryRun = dryRun; out.dryRun = dryRun;
   if (dryRun) out.purge.removed = [...plan.removed];
   else {
     beforeExecute?.();
     executePurge(root, plan, out.purge);
     if (plan.dfwsc) removeEmptyDirectory(root, '.dfwsc', out.purge, plan);
     out.purge.removed.sort();
+    failOnErrors(out);
   }
   out.warnings.push('No DFWSC installation manifest found; purged only the leftover run records and DFWSC-named empty directories.');
   return out;
@@ -543,7 +619,7 @@ export function uninstallProject(target, { dryRun = false, purge = false, before
     out.changes = operations.map(op => ({ path: op.path, action: op.content === null ? 'remove' : 'update' })); out.dryRun = dryRun;
     if (purge) {
       const plan = planPurge(root, old, new Set(operations.filter(op => op.content === null).map(op => op.path)), out.purge);
-      out.purge.performed = true; out.purge.dryRun = dryRun;
+      out.purge.performed = !dryRun; out.purge.dryRun = dryRun;
       if (dryRun) out.purge.removed = [...plan.removed];
       else {
         // The manifest goes last, so a purge that stops partway can be run again.
@@ -553,6 +629,7 @@ export function uninstallProject(target, { dryRun = false, purge = false, before
         commit(root, [{ path: manifestPath, content: null }]);
         if (plan.dfwsc) removeEmptyDirectory(root, '.dfwsc', out.purge, plan);
         out.purge.removed.sort();
+        failOnErrors(out);
       }
       out.warnings.push('Purged DFWSC run records and the empty directories init created. Reload the AI host to stop previously loaded hooks.');
       return out;
