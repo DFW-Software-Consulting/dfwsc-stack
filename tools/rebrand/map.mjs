@@ -40,6 +40,8 @@ export const BRAND_PATTERNS = [
 export const KEEP_LIST = [
   'LICENSE', 'NOTICE.md', 'UPSTREAM.md', 'tools/rebrand/**',
   'test/rebrand-regeneration.test.mjs', 'test/rebrand-audit.test.mjs',
+  // The one data module that names the other delivery gates' directories, and its test.
+  'scripts/foreign-gates.mjs', 'test/coexistence.test.mjs',
 ];
 // Files the audit does not scan in the vendor output (pure script output has only LICENSE).
 export const VENDOR_KEEP_LIST = ['LICENSE'];

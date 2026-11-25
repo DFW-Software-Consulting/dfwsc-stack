@@ -19,6 +19,8 @@ node bin/dfwsc.mjs uninstall --project "/absolute/path/to/project" --dry-run
 
 CLI detection uses CLAUDE.md/.claude, AGENTS.md/.agents/.codex and .cursor/.cursorrules; .opencode/opencode.json(c) selects OpenCode. No signals selects claude, codex and cursor. --hosts overrides selection. Installed CLI: .dfwsc/engine/bin/dfwsc.mjs.
 
+Optional OpenCode safety gates, off by default and outside init: dfwsc-stack safety install --gates git (addons/safety/README.md in the repository). init refuses a project another delivery gate governs.
+
 A complete dfwscstack plugin supplies engine/skills/hooks. dfwsc activate or /dfwsc set up this project writes only .dfwsc/config.json/.dfwsc/.gitignore. Hooks ignore unactivated projects and defer to project installs.
 
 scripts/install.mjs exports installProject(target,{hosts,dryRun}), doctorProject(target), uninstallProject(target,{dryRun}). API hosts default to codex/claude and retain existing hosts. Inspect JSON ok/changes/conflicts/warnings/error. dryRun validates without writes. Source reference: docs/maintainers/installation-reference.md.

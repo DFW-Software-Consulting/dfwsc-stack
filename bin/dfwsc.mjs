@@ -17,7 +17,7 @@ try {
     const name = args[i].slice(2);
     if (flags.has(name)) { options[name] = true; continue; }
     if (['mode', 'conversation', 'wait-ms', 'operation'].includes(name)) { const value = args[++i]; if (!value || value.startsWith('--')) throw new Error(`--${name} needs a value.`); options[name] = value; continue; }
-    if (!['project', 'hosts', 'host', 'token', 'goal', 'playbook', 'criteria', 'run', 'file', 'scope', 'stage', 'reason', 'session', 'since', 'check', 'status', 'summary', 'artifact', 'criteria-passed', 'criterion-evidence', 'next', 'criterion', 'verbose', 'assessment', 'response', 'blocker', 'advisory', 'passed', 'unmet', 'tests', 'path', 'limit', 'recipe', 'kind', 'plan', 'scout', 'new', 'doc', 'update-run', 'before', 'queue', 'seat', 'unit', 'port'].includes(name)) throw new Error(`Unknown option --${name}`);
+    if (!['project', 'hosts', 'host', 'token', 'goal', 'playbook', 'criteria', 'run', 'file', 'scope', 'stage', 'reason', 'session', 'since', 'check', 'status', 'summary', 'artifact', 'criteria-passed', 'criterion-evidence', 'next', 'criterion', 'verbose', 'assessment', 'response', 'blocker', 'advisory', 'passed', 'unmet', 'tests', 'path', 'limit', 'recipe', 'kind', 'plan', 'scout', 'new', 'doc', 'update-run', 'before', 'queue', 'seat', 'unit', 'port', 'gates'].includes(name)) throw new Error(`Unknown option --${name}`);
     const value = args[++i];
     if (!value || value.startsWith('--')) throw new Error(`--${name} needs a value.`);
     if (['scope', 'artifact', 'criterion', 'passed', 'unmet', 'tests', 'path'].includes(name)) {
@@ -193,6 +193,8 @@ Hook activation/trust must be checked in your host; doctor does not certify it.`
     else if (command === 'doctor') result = await installer.doctorProject(root);
     else if (command === 'uninstall') result = await installer.uninstallProject(root, { dryRun: !!options['dry-run'] });
     else result = await installer.installProject(root, { hosts: !options.hosts || options.hosts === 'auto' ? installer.detectHosts(root) : options.hosts.split(','), dryRun: !!options['dry-run'] });
+  } else if (command === 'safety') {
+    result = (await import('../addons/safety/install.mjs')).safetyCommand(root, action, { gates: options.gates, dryRun: !!options['dry-run'] });
   } else if (command === 'check-reply') {
     if (!action) throw new Error('check-reply needs the draft file: dfwsc check-reply .dfwsc/runtime/reply.md');
     const { checkReply } = await import('../scripts/response-gate.mjs');

@@ -12,9 +12,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const listed = spawnSync('git', ['-C', root, 'ls-files', '-z'], { encoding: 'utf8', maxBuffer: 1 << 26 });
 const inRepo = listed.status === 0;
 
-test('keep-list is exactly the documented set and never hides the legacy kit', () => {
-  assert.deepEqual(KEEP_LIST, ['LICENSE', 'NOTICE.md', 'UPSTREAM.md', 'tools/rebrand/**', 'test/rebrand-regeneration.test.mjs', 'test/rebrand-audit.test.mjs']);
-  assert.equal(KEEP_LIST.some(entry => entry.startsWith('legacy-opencode-kit')), false);
+test('keep-list is exactly the documented set', () => {
+  assert.deepEqual(KEEP_LIST, ['LICENSE', 'NOTICE.md', 'UPSTREAM.md', 'tools/rebrand/**', 'test/rebrand-regeneration.test.mjs', 'test/rebrand-audit.test.mjs', 'scripts/foreign-gates.mjs', 'test/coexistence.test.mjs']);
 });
 
 test('audit classifies false positives, rejects every other name token and rejects brand text', () => {
@@ -35,9 +34,6 @@ test('tracked product tree has no unclassified upstream or Craft brand token', {
     const text = data.includes(0) ? null : data.toString('utf8');
     return { path, text };
   });
-  const legacy = entries.filter(entry => entry.path.startsWith('legacy-opencode-kit/'));
-  const legacyFindings = auditEntries(legacy, KEEP_LIST);
-  console.log(`audit: ${entries.length} tracked files scanned, ${legacy.length} under legacy-opencode-kit/, ${legacyFindings.length} finding(s) there`);
   const findings = auditEntries(entries, KEEP_LIST);
   assert.equal(findings.length, 0, `unclassified name tokens:\n${formatFindings(findings)}`);
 });

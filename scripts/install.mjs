@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readdirSync, mkdirSync, writeFileSync, renameSync, unlinkSync, rmdirSync, realpathSync } from 'node:fs';
 import { dirname, resolve, relative, sep, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { FOREIGN_GATE_DIRS } from './foreign-gates.mjs';
 
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { version, files: releaseFiles } = JSON.parse(readFileSync(resolve(sourceRoot, 'package.json'), 'utf8'));
@@ -178,12 +179,31 @@ function activeRuns(root) {
 
 function result(action, root) { return { ok: true, action, projectRoot: root, hosts: [], changes: [], warnings: [], conflicts: [] }; }
 
+// What shows another delivery gate governs this project: an installed gate (config.json or engine/) in
+// one of its state directories, or a host hook command that points into one. An empty or unrelated
+// directory of that name proves nothing. Returns the evidence found, or [].
+function foreignGates(root) {
+  const found = [];
+  for (const dir of FOREIGN_GATE_DIRS) for (const part of ['config.json', 'engine']) if (existsSync(join(root, dir, part))) found.push(`${dir}/${part}`);
+  const reaches = new RegExp(`(?:^|[^\\w.-])(?:${FOREIGN_GATE_DIRS.map(dir => dir.replace(/\./g, '\\.')).join('|')})[\\\\/]`);
+  const commands = value => Array.isArray(value) ? value.flatMap(commands) : object(value) ? Object.entries(value).flatMap(([key, entry]) => key === 'command' && typeof entry === 'string' ? [entry] : commands(entry)) : [];
+  for (const file of Object.values(hostPaths)) {
+    const bytes = read(root, file);
+    if (!bytes) continue;
+    let texts; try { texts = commands(JSON.parse(bytes.toString('utf8'))); } catch { texts = [bytes.toString('utf8')]; }
+    if (texts.some(text => reaches.test(text))) found.push(`a hook command in ${file}`);
+  }
+  return found;
+}
+
 export function installProject(target, { hosts = ['codex', 'claude'], dryRun = false } = {}) {
   let root = resolve(target);
   const out = result('install', root);
   try {
     root = project(target); out.projectRoot = root;
     if (!Array.isArray(hosts) || !hosts.length || hosts.some(h => !hostSpecs[h])) throw new Error('hosts must contain codex, claude, cursor, and/or opencode.');
+    const foreign = foreignGates(root);
+    if (foreign.length) throw new Error(`Another delivery gate already governs this project (found ${foreign.join(', ')}). Two delivery gates on one project conflict: each would run its own checks and hooks on the same work. Uninstall the other gate first, then run init again. Nothing was written.`);
     const old = manifest(root);
     const selected = [...new Set([...Object.keys(old?.hooks ?? {}), ...hosts])]; out.hosts = selected;
     const desired = new Map();

@@ -51,7 +51,8 @@ hand; product changes go on the product branch.
 
 ## Product changes on top of the vendor commit
 
-- `legacy-opencode-kit/` holds the earlier handwritten OpenCode kit, moved with `git mv`. It is temporary, is not in the package `files`, is skipped by `npm test` (`tools/run-tests.mjs` mirrors `node --test` discovery minus that directory) and is not read by the distribution checks. It is still name-audited.
+- `addons/safety/` is an optional OpenCode safety add-on (`dfwsc-stack safety install|status|uninstall`), derived from the earlier handwritten OpenCode kit, which is deleted. It is off by default, outside `init` and the installed engine; see `addons/safety/README.md`.
+- `init` refuses a project another delivery gate governs (`scripts/foreign-gates.mjs`, tested by `test/coexistence.test.mjs`).
 - `package.json` `test` is `node tools/run-tests.mjs` instead of `node --test`.
 - `tools/rebrand/`, `NOTICE.md`, `UPSTREAM.md` and the two rebrand tests.
 
@@ -60,8 +61,10 @@ hand; product changes go on the product branch.
 The audit rejects any case-insensitive `cyc` token that is not an allowed false positive, plus
 `TheDThompsonDev`, `Danny Thompson` and the brand compounds `craft stack` / `craft digital` (plain
 `craft` is an ordinary word in upstream: `skill-craft.md`). It skips only: `LICENSE`, `NOTICE.md`,
-`UPSTREAM.md`, `tools/rebrand/**`, `test/rebrand-regeneration.test.mjs` and
-`test/rebrand-audit.test.mjs`. The last four groups are on the list because the map and the tests
-have to name the old tokens. Allowed false positives (exact case): `lifecycle`, `Lifecycle`, `cycle`,
+`UPSTREAM.md`, `tools/rebrand/**`, `test/rebrand-regeneration.test.mjs`,
+`test/rebrand-audit.test.mjs`, `scripts/foreign-gates.mjs` and `test/coexistence.test.mjs`. The last
+groups are on the list because the map and the tests have to name the old tokens, and because `init`
+must recognise the other delivery gates' state directories (`scripts/foreign-gates.mjs` is the only
+product file that names them). Allowed false positives (exact case): `lifecycle`, `Lifecycle`, `cycle`,
 `cycles`, `Cycle`, `Cycles`, `cyclic`, `bicycle`, `Bicycle`, `oldCycle`. The audit cannot see a brand
 drawn in pixels; that is why the three PNGs are dropped.

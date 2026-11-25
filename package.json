@@ -23,6 +23,7 @@
   },
   "files": [
     "bin",
+    "addons/safety",
     "scripts/baseline-worker.mjs",
     "scripts/catalog.mjs",
     "scripts/claude-project-hook.mjs",
@@ -33,6 +34,7 @@
     "scripts/opencode-plugin.mjs",
     "scripts/packet.mjs",
     "scripts/execution.mjs",
+    "scripts/foreign-gates.mjs",
     "scripts/browser-audit.mjs",
     "scripts/project-tools.mjs",
     "scripts/recovery.mjs",

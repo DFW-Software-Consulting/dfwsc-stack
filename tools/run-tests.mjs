@@ -1,12 +1,11 @@
-// `npm test` entry: runs the same files `node --test` finds by default, minus legacy-opencode-kit/
-// (a temporary copy of the old handwritten kit that must not run as part of this product's suite).
+// `npm test` entry: runs the same files `node --test` finds by default.
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const skip = new Set(['node_modules', '.git', 'legacy-opencode-kit']);
+const skip = new Set(['node_modules', '.git']);
 const script = /\.(?:c|m)?js$/;
 const named = /(?:\.test|[-_]test)\.(?:c|m)?js$|^test[-.][^/]*$/;
 

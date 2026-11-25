@@ -1,6 +1,11 @@
-import { createHash } from 'node:crypto'
+// DFWSC safety add-on for OpenCode: optional gates, every one off unless the project's config names it.
+// Installed by `dfwsc-stack safety install` as .opencode/plugins/dfwsc-safety/index.js with a config.json
+// beside it. It is not part of `dfwsc init`, not copied into .dfwsc/engine/ and independent of the delivery
+// engine. UNPROVEN: the built-in tool names (shell, bash, edit, write, patch, read, subagent, task) and input
+// field names (command, cwd, path, filePath, limit, sessionID, model, prompt) were taken from OpenCode's docs
+// and were never observed on a live tool call; the `execute.before` hook is documented for OpenCode 2.4.1.
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 const rules = [
@@ -76,8 +81,6 @@ export function inspectCommand(command) {
   return null
 }
 
-const hash = (content) => createHash('sha256').update(content).digest('hex')
-
 function git(directory, args) {
   return spawnSync('git', args, {
     cwd: directory,
@@ -87,12 +90,15 @@ function git(directory, args) {
   })
 }
 
-function loadConfig(directory) {
+export const configFile = '.opencode/plugins/dfwsc-safety/config.json'
+
+// Unreadable or missing config means every gate is off: the add-on never guesses a policy.
+function loadGates(directory) {
   try {
-    const content = readFileSync(join(directory, '.dfwsc/config.json'))
-    return { content, value: JSON.parse(content.toString('utf8')) }
+    const gates = JSON.parse(readFileSync(join(directory, configFile), 'utf8')).gates
+    return gates && typeof gates === 'object' ? gates : {}
   } catch {
-    return { content: null, value: {} }
+    return {}
   }
 }
 
@@ -101,28 +107,6 @@ export function isPrimaryCheckout(directory) {
   const commonDir = git(directory, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
   if (gitDir.status !== 0 || commonDir.status !== 0) return false
   return resolve(gitDir.stdout.trim()) === resolve(commonDir.stdout.trim())
-}
-
-export function verificationStatus(directory, configContent) {
-  if (!configContent) return { ok: false, reason: 'DFWSC configuration is missing.' }
-  const head = git(directory, ['rev-parse', 'HEAD'])
-  const status = git(directory, ['status', '--porcelain'])
-  if (head.status !== 0 || status.status !== 0) return { ok: false, reason: 'Git state could not be inspected.' }
-  if (status.stdout.trim()) return { ok: false, reason: 'The working tree is not clean.' }
-
-  const path = git(directory, ['rev-parse', '--path-format=absolute', '--git-path', 'dfwsc-verification.json'])
-  if (path.status !== 0 || !existsSync(path.stdout.trim())) {
-    return { ok: false, reason: 'No verification stamp exists.' }
-  }
-  try {
-    const stamp = JSON.parse(readFileSync(path.stdout.trim(), 'utf8'))
-    if (stamp.schemaVersion !== 1) return { ok: false, reason: 'The verification stamp is incompatible.' }
-    if (stamp.head !== head.stdout.trim()) return { ok: false, reason: 'The current commit has not been verified.' }
-    if (stamp.configHash !== hash(configContent)) return { ok: false, reason: 'Verification configuration changed after the last check.' }
-    return { ok: true, reason: `Verified at ${stamp.verifiedAt}.` }
-  } catch {
-    return { ok: false, reason: 'The verification stamp is invalid.' }
-  }
 }
 
 const publicTextCommand = /\bgit\s+(?:commit|tag)\b|\bgh\s+(?:pr|issue)\s+(?:create|edit|comment|review)\b/i
@@ -200,74 +184,59 @@ export function inspectRead(tool, input, policy = {}, directory = '') {
 }
 
 const mutatingGit = /\bgit\b[\s\S]*\b(?:add|am|apply|branch|checkout|cherry-pick|commit|merge|mv|rebase|reset|restore|revert|rm|stash|switch|worktree\s+(?:add|move|remove|repair|prune))\b/i
-const pushOrPr = /\bgit\b[\s\S]*\bpush\b|\bgh\s+pr\s+create\b/i
-const pushExemption = /\bgit\b[\s\S]*\bpush\b[\s\S]*(?:--dry-run\b|(?:^|\s)-n(?:\s|$)|--delete\b|(?:^|\s)-d(?:\s|$))/i
+const fileEdits = ['edit', 'write', 'patch']
 
 export async function setup(ctx) {
   const directory = ctx.location?.directory
-  const config = directory ? loadConfig(directory) : { content: null, value: {} }
+  const gates = directory ? loadGates(directory) : {}
+  const on = (name) => gates[name]?.enabled === true
 
-  await ctx.tool.hook('execute.before', (event) => {
-    if (['shell', 'bash'].includes(event.tool)) {
-      const command = event.input?.command
-      const violation = inspectCommand(command)
-      if (violation) throw new Error(`[dfwsc-safety:${violation.id}] ${violation.message}`)
-
-      if (config.value.safety?.publicText?.enabled === true) {
-        const textViolation = inspectPublicText(command, config.value.safety.publicText)
-        if (textViolation) throw new Error(`[dfwsc-safety:public-text] Public Git text contains ${textViolation}.`)
+  if (['git', 'public-text', 'sql-scope', 'read-limit', 'worktree', 'subagent'].some(on)) {
+    await ctx.tool.hook('execute.before', (event) => {
+      if (['shell', 'bash'].includes(event.tool)) {
+        const command = event.input?.command
+        if (on('git')) {
+          const violation = inspectCommand(command)
+          if (violation) throw new Error(`[dfwsc-safety:${violation.id}] ${violation.message}`)
+        }
+        if (on('public-text')) {
+          const textViolation = inspectPublicText(command, gates['public-text'])
+          if (textViolation) throw new Error(`[dfwsc-safety:public-text] Public Git text contains ${textViolation}.`)
+        }
+        if (directory && on('worktree') && typeof command === 'string' && mutatingGit.test(command) && isPrimaryCheckout(event.input?.cwd || directory)) {
+          throw new Error('[dfwsc-safety:worktree] Mutating Git commands must run in a linked worktree.')
+        }
+        return
       }
 
-      if (
-        directory
-        && config.value.safety?.requireLinkedWorktree === true
-        && mutatingGit.test(command)
-        && isPrimaryCheckout(event.input?.cwd || directory)
-      ) {
-        throw new Error('[dfwsc-safety:worktree] Mutating Git commands must run in a linked worktree.')
+      if (on('sql-scope')) {
+        const sqlViolation = inspectSharedDatabase(event.tool, event.input, gates['sql-scope'])
+        if (sqlViolation) throw new Error(`[dfwsc-safety:sql-scope] SQL blocked: ${sqlViolation}.`)
       }
 
-      if (
-        directory
-        && config.value.safety?.requireVerificationBeforePush !== false
-        && pushOrPr.test(command)
-        && !pushExemption.test(command)
-      ) {
-        const verification = verificationStatus(event.input?.cwd || directory, config.content)
-        if (!verification.ok) {
-          throw new Error(`[dfwsc-safety:verification] ${verification.reason} Run "dfwsc-stack verify" first.`)
+      if (on('subagent')) {
+        const subagentViolation = inspectSubagent(event.tool, event.input, { requireModel: true, requireAcceptanceCriteria: true, ...gates.subagent })
+        if (subagentViolation) throw new Error(`[dfwsc-safety:subagent] ${subagentViolation}.`)
+      }
+
+      if (on('read-limit')) {
+        const readViolation = inspectRead(event.tool, event.input, gates['read-limit'], directory)
+        if (readViolation) throw new Error(`[dfwsc-safety:read-limit] ${readViolation}. Add a bounded read limit.`)
+      }
+
+      if (directory && on('worktree') && fileEdits.includes(event.tool)) {
+        const path = event.input?.path || event.input?.filePath
+        const target = typeof path === 'string' ? resolve(directory, path) : directory
+        if (isPrimaryCheckout(dirname(target))) {
+          throw new Error('[dfwsc-safety:worktree] File edits must run in a linked worktree.')
         }
       }
-      return
-    }
+    })
+  }
 
-    if (config.value.safety?.sharedDatabase?.enabled === true) {
-      const sqlViolation = inspectSharedDatabase(event.tool, event.input, config.value.safety.sharedDatabase)
-      if (sqlViolation) throw new Error(`[dfwsc-safety:shared-database] SQL blocked: ${sqlViolation}.`)
-    }
-
-    const subagentViolation = inspectSubagent(event.tool, event.input, config.value.safety?.subagents)
-    if (subagentViolation) throw new Error(`[dfwsc-safety:subagent] ${subagentViolation}.`)
-
-    const readViolation = inspectRead(event.tool, event.input, config.value.safety?.readLimits, directory)
-    if (readViolation) throw new Error(`[dfwsc-safety:read-limit] ${readViolation}. Add a bounded read limit.`)
-
-    if (
-      directory
-      && config.value.safety?.requireLinkedWorktree === true
-      && ['edit', 'write', 'patch'].includes(event.tool)
-    ) {
-      const path = event.input?.path || event.input?.filePath
-      const target = typeof path === 'string' ? resolve(directory, path) : directory
-      if (isPrimaryCheckout(dirname(target))) {
-        throw new Error('[dfwsc-safety:worktree] File edits must run in a linked worktree.')
-      }
-    }
-  })
-
-  if (config.value.safety?.subagents?.requireDelegatedEdits === true) {
+  if (on('delegation')) {
     await ctx.tool.hook('execute.before', async (event) => {
-      if (!['edit', 'write', 'patch'].includes(event.tool)) return
+      if (!fileEdits.includes(event.tool)) return
       if (typeof event.sessionID !== 'string') {
         throw new Error('[dfwsc-safety:delegation] Cannot verify that this edit runs in a child session.')
       }
@@ -275,32 +244,6 @@ export async function setup(ctx) {
       const session = response?.data ?? response
       if (!session?.parentID) {
         throw new Error('[dfwsc-safety:delegation] Primary-session edits are disabled; delegate this edit to a child agent.')
-      }
-    })
-  }
-
-  const contextIndex = directory ? join(directory, 'docs/context/INDEX.md') : ''
-  if (contextIndex && existsSync(contextIndex)) {
-    await ctx.session.hook('context', (event) => {
-      const content = readFileSync(contextIndex, 'utf8').slice(0, 3_000)
-      event.system.push({
-        type: 'text',
-        text: `Project context index (read the linked topic when it applies):\n\n${content}`,
-      })
-    })
-  }
-
-  const responsePolicy = config.value.safety?.responses
-  if (responsePolicy?.requireHandbackChecklist === true || Number.isInteger(responsePolicy?.maxTokens)) {
-    await ctx.session.hook('context', (event) => {
-      if (responsePolicy.requireHandbackChecklist === true) {
-        event.system.push({
-          type: 'text',
-          text: 'Every subagent handback must include: Acceptance check, verification evidence, remaining uncertainty, and `Context docs:`.',
-        })
-      }
-      if (Number.isInteger(responsePolicy.maxTokens) && responsePolicy.maxTokens > 0) {
-        event.options.maxTokens = Math.min(event.options.maxTokens ?? Infinity, responsePolicy.maxTokens)
       }
     })
   }
