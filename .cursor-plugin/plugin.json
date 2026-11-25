@@ -1,0 +1,19 @@
+{
+  "name": "dfwscstack",
+  "version": "0.11.0",
+  "license": "MIT",
+  "description": "Portable AI engineering workflows with shared project context and verifiable changes.",
+  "author": {
+    "name": "DFWSC Stack contributors"
+  },
+  "keywords": [
+    "engineering",
+    "skills",
+    "verification",
+    "loop-engineering",
+    "context-engineering"
+  ],
+  "skills": "./skills/",
+  "rules": "./rules/",
+  "hooks": "./hooks/cursor.json"
+}

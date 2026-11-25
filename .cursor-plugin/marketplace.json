@@ -1,0 +1,13 @@
+{
+  "name": "dfwscstack",
+  "owner": {
+    "name": "DFWSC Stack contributors"
+  },
+  "plugins": [
+    {
+      "name": "dfwscstack",
+      "source": ".",
+      "description": "Portable AI engineering workflows with shared project context and verifiable changes."
+    }
+  ]
+}

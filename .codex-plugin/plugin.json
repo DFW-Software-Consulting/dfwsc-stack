@@ -1,0 +1,33 @@
+{
+  "name": "dfwscstack",
+  "version": "0.11.0",
+  "license": "MIT",
+  "description": "Portable AI engineering workflows with shared project context and verifiable changes.",
+  "author": {
+    "name": "DFWSC Stack contributors"
+  },
+  "skills": "./skills/",
+  "keywords": [
+    "engineering",
+    "skills",
+    "verification",
+    "loop-engineering",
+    "context-engineering"
+  ],
+  "interface": {
+    "displayName": "DFWSC Stack",
+    "shortDescription": "Portable workflows with visible evidence",
+    "longDescription": "Coordinate reusable skills, investigate affected behavior, loop until verified, and keep a project history of context and errors. Ask DFWSC to set up each project to activate the delivery gate.",
+    "developerName": "DFWSC Stack contributors",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "Set up DFWSC in this project.",
+      "Use DFWSC to fix this bug and verify affected behavior."
+    ]
+  },
+  "hooks": "./hooks/codex.json"
+}
