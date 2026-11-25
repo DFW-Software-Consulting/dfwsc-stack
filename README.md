@@ -32,7 +32,7 @@ DFWSC uses project knowledge to guide the task, checks the work, and carries use
 
 Every host also gets `.dfwsc/` (engine, `config.json`, install manifest). Details per host: [docs/installation.md](docs/installation.md#install-per-host).
 
-**OpenCode limitation, stated plainly.** OpenCode has no blocking stop hook. The plugin uses an undocumented `experimental.idle` hook; when the gate objects, it queues a follow-up turn. That re-prompts the model after a reply and cannot stop the reply from being shown. The hook has been loaded by a real OpenCode 2.4.1 but never exercised with a live model. `doctor` prints this limitation.
+**OpenCode limitation, stated plainly.** OpenCode has no blocking stop hook. The plugin uses an undocumented `experimental.idle` hook; when the gate objects, it queues a follow-up turn. That re-prompts the model after a reply and cannot stop the reply from being shown. The re-prompt was observed working once on OpenCode 2.4.1 in a non-interactive run (2026-11-25); it has not been confirmed in the interactive TUI or on other versions, and the hook may change in any OpenCode release. `doctor` prints this limitation.
 
 ## Install
 

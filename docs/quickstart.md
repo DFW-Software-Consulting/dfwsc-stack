@@ -110,7 +110,7 @@ node .dfwsc/engine/bin/dfwsc.mjs doctor
 | `installed files` | Owned files match their recorded hashes (an edited one is named) |
 | `claude hooks` (also `codex hooks`, `cursor hooks`) | `Configuration only; host trust and real-session activation are unverified.` The hook file is correct; it does not show the host loaded it |
 | `opencode plugin` | `Plugin file matches this engine`; missing, edited or stale plugins are reported here |
-| `opencode gate limitation` | Informational. OpenCode has no blocking stop hook, so the gate re-prompts after a reply and cannot veto it. It relies on the undocumented `experimental.idle` hook of OpenCode 2.4.1, which has not been exercised with a live model |
+| `opencode gate limitation` | Informational. OpenCode has no blocking stop hook, so the gate re-prompts after a reply and cannot veto it. It relies on the undocumented `experimental.idle` hook, which may change in any OpenCode release. The re-prompt was observed working once on OpenCode 2.4.1 in a non-interactive run (2026-11-25); it has not been confirmed in the interactive TUI or on other versions. |
 | `opencode plugin load` | Informational. `not yet loaded by a real OpenCode (no .dfwsc/runtime/opencode-plugin.json)` until OpenCode starts in the project and the plugin writes that file |
 | `opencode gate activity` | Informational. `no idle event received from OpenCode yet` until a reply ends in OpenCode; afterwards the last idle outcome and whether a correction was queued and settled. It reports what the plugin observed, not a live-model confirmation |
 

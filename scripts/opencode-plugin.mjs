@@ -6,8 +6,8 @@
 //  - the documented `prompt` and `context` hooks carry the gate's instructions into the model request;
 //  - OpenCode has no blocking stop hook. The undocumented `experimental.idle` hook fires when a reply
 //    ends, so a failed check queues a follow-up turn (ctx.session.synthetic) instead of vetoing the
-//    reply. The hook has not been exercised with a live model; the setup marker records whether it
-//    registered.
+//    reply. The re-prompt was observed working once on OpenCode 2.4.1 (non-interactive run,
+//    2026-11-25), not elsewhere; the setup marker records whether the hook registered.
 //  - a halt, an allow or an engine fault queues nothing: a fault must never trap the session in a loop.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';

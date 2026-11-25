@@ -356,7 +356,7 @@ function doctorOpencode(root, installed, check) {
     : !bytes.equals(current) ? 'out of date: the engine\'s plugin changed since this install; rerun init'
     : 'Plugin file matches this engine; whether OpenCode loads it is shown below.';
   check('opencode plugin', Boolean(bytes) && digest(bytes) === recorded && bytes.equals(current), detail);
-  check('opencode gate limitation', true, 'Informational: OpenCode has no blocking stop hook, so the DFWSC gate re-prompts after a reply (a queued follow-up turn) and cannot veto it. It relies on the undocumented experimental.idle hook of OpenCode 2.4.1, which has not been exercised with a live model.');
+  check('opencode gate limitation', true, 'Informational: OpenCode has no blocking stop hook, so the DFWSC gate re-prompts after a reply (a queued follow-up turn) and cannot veto it. It relies on the undocumented experimental.idle hook, which may change in any OpenCode release. The re-prompt was observed working once on OpenCode 2.4.1 in a non-interactive run (2026-11-25); it has not been confirmed in the interactive TUI or on other versions.');
   let loaded = null;
   try { const file = read(root, '.dfwsc/runtime/opencode-plugin.json'); loaded = file ? parse(file, 'opencode-plugin.json') : null; } catch { /* unreadable marker counts as absent */ }
   check('opencode plugin load', true, loaded
