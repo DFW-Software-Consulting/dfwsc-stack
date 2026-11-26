@@ -655,3 +655,22 @@ test('G2 G3 the routing file says who runs commands and keeps specialists off th
   assert.ok(/does not point a specialist at a stage method file/.test(text), 'the brief does not point a specialist at a stage method file');
   assert.ok(text.includes('Where this host has `dfwsc-*` agents'), 'host-conditional wording stays');
 });
+
+// Review wording defects: the build method must not call its hand-off targets read-only, and the access text must say what a shell can still do.
+test('W1 the build method does not call its hand-off targets read-only while the build row names edit agents', () => {
+  const routing = readFileSync(join(source, 'methods/dfwsc-firm/SKILL.md'), 'utf8');
+  const buildRow = routing.split('\n').find(l => l.startsWith('| build |'));
+  assert.ok(buildRow && [...buildRow.matchAll(/dfwsc-([a-z-]+)/g)].some(m => ROLES[m[1]]?.access === 'edit'), 'build row names an edit agent');
+  const build = readFileSync(join(source, 'methods/dfwsc-build/SKILL.md'), 'utf8');
+  const line = build.split('\n').find(l => /read-only/i.test(l) && /worker/i.test(l));
+  assert.ok(line, 'the worker sentence exists');
+  assert.match(line, /parallel|host/i, 'read-only is tied to the parallel host workers');
+  assert.doesNotMatch(line.replace(/Parallel workers? [^.]*read-only/i, ''), /Workers are bounded\/read-only/, 'no unqualified "Workers are read-only"');
+});
+
+test('W2 the routing file and the installation guide say a run agent shell can still write files', () => {
+  for (const file of ['methods/dfwsc-firm/SKILL.md', 'docs/installation.md']) {
+    const text = readFileSync(join(source, file), 'utf8').replace(/\s+/g, ' ');
+    assert.match(text, /run agents?[^.]*(shell|command)[^.]*(still )?(write|change)[^.]*files|(shell|command)[^.]*(can )?still (write|change) files/i, `${file} says a shell can still write files`);
+  }
+});

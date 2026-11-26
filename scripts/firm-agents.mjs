@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 const folder = resolve(dirname(fileURLToPath(import.meta.url)), '../methods/dfwsc-firm');
 export const agentRoles = () => { try { return readdirSync(resolve(folder, 'agents')).filter(f => /^[a-z0-9-]+\.md$/.test(f)).map(f => f.slice(0, -3)); } catch { return []; } };
 const dirs = { claude: '.claude/agents', opencode: '.opencode/agents' };
+// read: no edit tools or shell; run: shell but no edit tools (a shell command can still write files); edit: both.
 const tools = { read: 'Read, Glob, Grep', run: 'Read, Glob, Grep, Bash', edit: 'Read, Glob, Grep, Write, Edit, Bash' };
 const denies = { read: ['edit', 'bash', 'task'], run: ['edit', 'task'], edit: ['task'] };
 const models = { small: 'haiku', standard: 'sonnet' };

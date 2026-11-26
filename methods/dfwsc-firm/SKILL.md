@@ -24,7 +24,7 @@ The parent keeps the run, its records, the review, the acceptance decision and t
 | teach | an example from the learner's code | `dfwsc-codebase-analyzer` |
 | deliver, remember, reflect | none | inline |
 
-Access follows the stage: read and run in scout, understand and verify; read only in impact, design, challenge and teach. Edit-capable specialists appear only in build and the explore prototype.
+Access follows the stage: read and run in scout, understand and verify; read only in impact, design, challenge and teach. Edit-capable specialists appear only in build and the explore prototype. Read drops edit tools and shell; run drops edit tools only, so a run agent's shell can still write files; edit drops neither. Where the host uses permissions, read agents keep web fetch and configured tool servers.
 
 Playbook notes:
 - performance: scout and verify give the same measurement command to `dfwsc-check`; build uses `dfwsc-performance-engineer`.

@@ -15,6 +15,7 @@ Where things live:
 Rendering: permissions only restrict, never grant. No rendered file contains `allow`, a wildcard or a command pattern list.
 - Claude: `tools` narrows the set (read: Read, Glob, Grep; run: adds Bash; edit: adds Write and Edit) and `model` is `haiku` for small, `sonnet` for standard.
 - OpenCode: `mode: subagent` and `permission` entries set to `deny` (read: edit, bash, task; run: edit, task; edit: task). The user's own config decides everything not denied. OpenCode names an agent by its file path, so there is no `name` key.
+- Access removes only the named tools: read drops edit tools and shell, run drops edit tools (its shell can still write files), edit drops neither. On OpenCode a read agent keeps web fetch and configured tool servers.
 - The shared rules are instructions to the agent, not enforcement. The host's permission settings stay in force.
 
 Installer (`scripts/install.mjs`, specialists step after the hook step): best-effort, so a problem is a warning and never a conflict or a failed `init`. Agents are kept out of the core desired/conflict loop and skip the obsolete-file loop. The manifest accepts only paths matching `.claude|.opencode/agents/dfwsc-*.md`; any other path there is still rejected. A manifest entry whose path fails the symlink check is set aside as `unsafeAgents` and never read, written or deleted. Writes are two commits: the core with the prior agent entries, then the agent files with the new manifest. If the second fails the core install stands and the warning says so.

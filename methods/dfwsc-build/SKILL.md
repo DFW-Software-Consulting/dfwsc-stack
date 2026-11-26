@@ -15,7 +15,7 @@ Trace state, storage, interfaces and consumers. Use focused feedback then broad 
 
 New composed frontend work must follow [frontend gates](../dfwsc-design/frontend-design/SKILL.md) before expansion. On a new build or handoff read the study decision in the project’s `design/decisions.md` (or its recorded run-local path). Build the named material and its next state as one slice; check that slice before repeating it. Narrow repairs preserve existing identity.
 
-Read/acknowledge current [unified task context](../../docs/task-context.md) before dependent work. Workers are bounded/read-only; reconcile evidence, disagreements and failed approaches. Worker success does not complete the parent.
+Read/acknowledge current [unified task context](../../docs/task-context.md) before dependent work. Parallel workers are bounded/read-only; reconcile evidence, disagreements and failed approaches. Worker success does not complete the parent.
 
 Retain canonical knowledge/index before checks through [Context](../dfwsc-context/SKILL.md). Restrictions stay pending; packets cannot refresh source. Hand Verify changes, red/green evidence and limits. Build is not task acceptance; recovery preserves budgets.
 
