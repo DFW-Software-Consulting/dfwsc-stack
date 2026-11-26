@@ -345,6 +345,7 @@ function formatInstall(result) {
     const names = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', opencode: 'OpenCode' };
     lines.push(`Hosts: ${result.hosts.map(host => names[host] ?? text(host)).join(', ')}`);
   }
+  for (const [host, sp] of Object.entries(result.specialists ?? {})) lines.push(`Specialists (${host}): ${sp.installed.length} installed${sp.skipped.length ? `, ${sp.skipped.length} skipped (see notes)` : ''}`);
   if (result.ok) {
     if (result.dryRun) lines.push(counts.create || counts.update || counts.remove ? `Would create ${counts.create} files, update ${counts.update}, remove ${counts.remove}.` : 'No file changes planned.', 'No files changed.');
     else lines.push(changes.length ? `Files: ${[['create', 'created'], ['update', 'updated'], ['remove', 'removed']].filter(([action]) => counts[action]).map(([action, label]) => `${counts[action]} ${label}`).join(', ')}` : 'No file changes.');

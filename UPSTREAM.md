@@ -56,6 +56,7 @@ hand; product changes go on the product branch.
 - `uninstall --purge` and the install manifest's `createdDirs` field (directories `init` created) are additions on top of upstream; default `uninstall` is unchanged.
 - `init` refuses a project another delivery gate governs (`scripts/foreign-gates.mjs`, tested by `test/coexistence.test.mjs`).
 - `package.json` `test` is `node tools/run-tests.mjs` instead of `node --test`.
+- The firm: 13 `dfwsc-*` specialist agents (`methods/dfwsc-firm/`, `scripts/firm-agents.mjs`, the specialists step of `init`) for Claude Code and OpenCode.
 - `tools/rebrand/`, `NOTICE.md`, `UPSTREAM.md` and the two rebrand tests.
 
 ## Audit keep-list (an extension, stated plainly)

@@ -34,6 +34,7 @@
     "scripts/opencode-plugin.mjs",
     "scripts/packet.mjs",
     "scripts/execution.mjs",
+    "scripts/firm-agents.mjs",
     "scripts/foreign-gates.mjs",
     "scripts/browser-audit.mjs",
     "scripts/project-tools.mjs",

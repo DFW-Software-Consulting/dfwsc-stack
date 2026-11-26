@@ -25,10 +25,10 @@ DFWSC uses project knowledge to guide the task, checks the work, and carries use
 
 | Host | What `init --hosts <host>` writes | How the gate acts |
 | --- | --- | --- |
-| `claude` | `.claude/settings.json` hooks, `scripts/claude-hooks/dfwsc.mjs`, `.claude/skills/dfwsc/` | Blocks: the Stop hook returns a block decision and the agent must correct the reply |
+| `claude` | `.claude/settings.json` hooks, `scripts/claude-hooks/dfwsc.mjs`, `.claude/skills/dfwsc/`, `.claude/agents/dfwsc-*.md` | Blocks: the Stop hook returns a block decision and the agent must correct the reply |
 | `codex` | `.codex/hooks.json`, `.agents/skills/dfwsc/` | Blocks, same payload as Claude |
 | `cursor` | `.cursor/hooks.json`, `.cursor/rules/dfwsc-delivery.mdc`, `.agents/skills/dfwsc/` | Re-prompts: the stop hook returns a follow-up message asking for a corrected reply; the prompt hook cannot inject context, so the rule file carries the protocol |
-| `opencode` | `.opencode/plugins/dfwsc-delivery/index.js`, `.opencode/commands/dfwsc.md`, `.agents/skills/dfwsc/` | Re-prompts: it cannot veto a reply (see below) |
+| `opencode` | `.opencode/plugins/dfwsc-delivery/index.js`, `.opencode/commands/dfwsc.md`, `.opencode/agents/dfwsc-*.md`, `.agents/skills/dfwsc/` | Re-prompts: it cannot veto a reply (see below) |
 
 Every host also gets `.dfwsc/` (engine, `config.json`, install manifest). Details per host: [docs/installation.md](docs/installation.md#install-per-host).
 
@@ -119,6 +119,8 @@ Pull the clone, then run `init --dry-run` and `init` again against the project. 
 ## Validation status
 
 DFWSC is a pilot. Automated tests exercise controller, recovery, context and installation behavior; adapter tests use simulated events. Qualify fresh prompt/Stop, rejection/correction, restart and upgrade in each actual host before making compatibility claims. Inspect configuration, source-bound receipts and retained context on representative work.
+
+The 13 `dfwsc-*` specialist agents are untested in a real host: OpenCode loading them from `.opencode/agents/` and a session handing off at each stage are unconfirmed.
 
 Local hooks are workflow guardrails, not a security sandbox or tamper-proof attestation. Stage/hash/test passes do not certify complete coverage, human comprehension or universal correctness. Speed and token savings remain unestablished. [Evidence and rollout limits](docs/validation.md).
 

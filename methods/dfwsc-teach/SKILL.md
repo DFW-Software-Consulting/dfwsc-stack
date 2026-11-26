@@ -38,3 +38,5 @@ The explanation is correct, grounded in files you read, and pitched at their lev
 ## Handoff
 
 Return the explanation, the practice task, and what was actually assessed (for example, "the learner predicted the two-tab case correctly" or "no attempt yet"). If the learner needs to respond before continuing, return blocked on their participation.
+
+**Specialists.** Where this host has `dfwsc-*` agents, hand this stage's work to the one its row in [Specialists](../dfwsc-firm/SKILL.md) names (and the playbook note there). Otherwise this line does not apply.

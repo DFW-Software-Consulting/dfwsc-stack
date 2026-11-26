@@ -4,6 +4,7 @@ Release notes describe changes to DFWSC's methods, local tooling and host adapte
 
 ## 0.11.0 (2026-11-22)
 
+- Add the firm: on Claude Code and OpenCode, `init` installs 13 `dfwsc-*` specialist agents (`.claude/agents/`, `.opencode/agents/`), and the stages hand work to them through `methods/dfwsc-firm/SKILL.md`. An agent file that cannot be installed is skipped and reported; the rest of the install is unaffected. Codex and Cursor are unchanged. Not confirmed in a real host.
 - Add `uninstall --purge`: after the normal uninstall it also removes `.dfwsc/runtime`, `runs`, `queues`, `.dfwsc/.gitignore` and the empty directories `init` created, and keeps an edited config, anything non-empty and anything outside the project. Default `uninstall` is unchanged. `--dry-run --purge` previews it.
 - Require Node.js 22 or newer (owner decision, 2026-11-25): two proof-plan checks fail on Node 20, in upstream as well.
 - Rebuild the frontend design method around what the site contains and lets a visitor do. A builder now writes an inventory (pages, records, one working journey, what is true now) before any visual decision, chooses a site model from eight measured reference sites by the visitor's job, and starts from a plain system: white or near-black, one type family, one brand color. The earlier color and type pages steered every subject toward a tinted canvas and a serif display pairing, which is the look a model produces unasked; they no longer do.

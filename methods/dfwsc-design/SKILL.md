@@ -48,3 +48,5 @@ Chosen approach and why; alternatives considered and why not; data shape and leg
 ## Handoff
 
 Pass the design to [Build](../dfwsc-build/SKILL.md). If the design changes a shared dependency, update the [impact map](../dfwsc-impact/SKILL.md) first. If build hits a scrap condition, come back here with the observation; keep what still holds.
+
+**Specialists.** Where this host has `dfwsc-*` agents, hand this stage's work to the one its row in [Specialists](../dfwsc-firm/SKILL.md) names (and the playbook note there). Otherwise this line does not apply.

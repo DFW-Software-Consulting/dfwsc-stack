@@ -39,3 +39,5 @@ Exploration exists to answer a question. **No decision, no prototype.** Follow t
 ## Handoff
 
 Pass the recommendation, comparison, and what the prototype could not show (persistence, scale, real data) to the stage returned by `run next`: [Challenge](../dfwsc-challenge/SKILL.md) in Explore, [Verify](../dfwsc-verify/SKILL.md) in Evaluate, or [Build](../dfwsc-build/SKILL.md) in Experience. A recommendation does not authorize implementation on an advisory route. Quarantine throwaway prototypes; remove only artifacts created for this exploration, preserving user work.
+
+**Specialists.** Where this host has `dfwsc-*` agents, hand this stage's work to the one its row in [Specialists](../dfwsc-firm/SKILL.md) names (and the playbook note there). Otherwise this line does not apply.

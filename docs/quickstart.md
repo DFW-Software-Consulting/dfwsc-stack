@@ -39,7 +39,7 @@ Next:
   In your AI chat, run:  /dfwsc Set up DFWSC for this project.
 ```
 
-New in the project: `.dfwsc/` (engine, `config.json`, install manifest), `.agents/skills/dfwsc/` and `.claude/skills/dfwsc/`, `.claude/settings.json`, `scripts/claude-hooks/dfwsc.mjs`, `.opencode/plugins/dfwsc-delivery/index.js` and `.opencode/commands/dfwsc.md`. Commit them if the team shares them. `.dfwsc/.gitignore` already excludes `runtime/` and `runs/`. From now on you can use the project's own copy: `node .dfwsc/engine/bin/dfwsc.mjs <command>`.
+New in the project: `.dfwsc/` (engine, `config.json`, install manifest), `.agents/skills/dfwsc/` and `.claude/skills/dfwsc/`, `.claude/settings.json`, `scripts/claude-hooks/dfwsc.mjs`, `.opencode/plugins/dfwsc-delivery/index.js`, `.opencode/commands/dfwsc.md` and, for Claude Code and OpenCode, 13 `dfwsc-*` agents in `.claude/agents/` and `.opencode/agents/`. Commit them if the team shares them. `.dfwsc/.gitignore` already excludes `runtime/` and `runs/`. From now on you can use the project's own copy: `node .dfwsc/engine/bin/dfwsc.mjs <command>`.
 
 If the project is already governed by another delivery gate, `init` stops and writes nothing: `Another delivery gate already governs this project (found <dir>/config.json). ... Uninstall the other gate first, then run init again. Nothing was written.`
 

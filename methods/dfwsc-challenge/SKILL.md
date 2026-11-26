@@ -16,7 +16,7 @@ Your job is to break it, not to praise it. "No findings" is a valid result; manu
    - **Edges:** old data, twice, concurrently, empty, huge, offline, unauthorized.
    - **Premise:** is the underlying assumption true?
    For changed business rules/state transitions, use the [domain design examples](../../docs/engineering/domain-design.md) to check the invariant's owner and agreement among writers/readers. For rejection, I/O or partial effects, use the [failure handling examples](../../docs/engineering/failure-handling.md) to trace the caller-visible error, committed state and retry boundary. Read only the applicable guide and consider its legitimate exceptions before treating a pattern as a finding.
-   Begin with one focused pass over these angles. Delegate only a specific unresolved question that benefits from independent investigation; do not start an agent for every angle by default. Before the first edit, surface critical unknowns promptly; deepen review as concrete changes become available.
+   Begin with one focused pass over these angles. Apart from the one `dfwsc-antipattern-sniffer` pass where this host has it, delegate only a specific unresolved question that benefits from independent investigation; do not start an agent for every angle by default. Before the first edit, surface critical unknowns promptly; deepen review as concrete changes become available.
 3. **Try to prove each finding.** Use the [finding adjudication guidance](../../docs/code-quality.md#review-findings-before-turning-them-into-edits). Point at the line, trace the legitimate caller and consequence, or run a script that shows the failure. For a structural finding, show the actual duplicated rule, hidden mutation, or concrete maintenance change it obstructs. Label untested failure hypotheses; do not confuse an inspected maintainability problem with a reproduced runtime defect.
 4. **Judge the findings as the lead.** Sort into:
 
@@ -50,3 +50,5 @@ Each Act-on item has a location, the triggering condition, the consequence, the 
 ## Handoff
 
 Return the three buckets to the parent. A proven finding that breaks a criterion fails that criterion. Route a false premise to [Frame](../dfwsc-frame/SKILL.md) or [Design](../dfwsc-design/SKILL.md) and a specific defect to [Build](../dfwsc-build/SKILL.md). This skill does not edit files.
+
+**Specialists.** Where this host has `dfwsc-*` agents, hand this stage's work to the one its row in [Specialists](../dfwsc-firm/SKILL.md) names (and the playbook note there). Otherwise this line does not apply.

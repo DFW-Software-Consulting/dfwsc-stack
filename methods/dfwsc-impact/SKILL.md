@@ -62,3 +62,5 @@ Keep it proportionate. A copy change inside one component needs a two-line map. 
 ## Handoff
 
 Pass the Risks table, the load-bearing fact, and the cheapest check to [Design](../dfwsc-design/SKILL.md) and on to Verify. When build or verify finds something the map missed, come back here, add it, and name which checks it adds. That missed connection is also worth a note for [Reflect](../dfwsc-reflect/SKILL.md).
+
+**Specialists.** Where this host has `dfwsc-*` agents, hand this stage's work to the one its row in [Specialists](../dfwsc-firm/SKILL.md) names (and the playbook note there). Otherwise this line does not apply.

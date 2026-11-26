@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readdirSync, mkdirSync, writeFileSync, renameSync, unlinkSync, rmdirSync, realpathSync } from 'node:fs';
-import { dirname, resolve, relative, sep, join } from 'node:path';
+import { dirname, resolve, relative, sep, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FOREIGN_GATE_DIRS } from './foreign-gates.mjs';
+import { agentFiles, agentRoles } from './firm-agents.mjs';
 
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { version, files: releaseFiles } = JSON.parse(readFileSync(resolve(sourceRoot, 'package.json'), 'utf8'));
@@ -12,16 +13,19 @@ const engineFiles = releaseFiles.filter(name => engineFolders.has(name.split('/'
 const manifestPath = '.dfwsc/install-manifest.json';
 const hostSpecs = {
   codex: { path: '.codex/hooks.json', events: ['UserPromptSubmit', 'Stop'], skills: '.agents/skills' },
-  claude: { path: '.claude/settings.json', events: ['UserPromptSubmit', 'Stop'], skills: '.claude/skills', files: { 'scripts/claude-hooks/dfwsc.mjs': 'scripts/claude-project-hook.mjs' } },
+  claude: { path: '.claude/settings.json', events: ['UserPromptSubmit', 'Stop'], skills: '.claude/skills', agents: '.claude/agents', files: { 'scripts/claude-hooks/dfwsc.mjs': 'scripts/claude-project-hook.mjs' } },
   // Cursor reads .agents/skills; its hooks need the response event to see the final text.
   cursor: { path: '.cursor/hooks.json', events: ['beforeSubmitPrompt', 'afterAgentResponse', 'stop'], skills: '.agents/skills', files: { '.cursor/rules/dfwsc-delivery.mdc': 'rules/dfwsc-delivery.mdc' } }
 };
 // OpenCode has no hook file to merge: its host is one owned plugin (and a command, since a skill is not
 // a slash command there) that bridges to the engine. Hosts without a hook file have path null.
-hostSpecs.opencode = { path: null, events: [], skills: '.agents/skills', files: { '.opencode/plugins/dfwsc-delivery/index.js': 'scripts/opencode-plugin.mjs', '.opencode/commands/dfwsc.md': 'rules/dfwsc-opencode-command.md' } };
+hostSpecs.opencode = { path: null, events: [], skills: '.agents/skills', agents: '.opencode/agents', files: { '.opencode/plugins/dfwsc-delivery/index.js': 'scripts/opencode-plugin.mjs', '.opencode/commands/dfwsc.md': 'rules/dfwsc-opencode-command.md' } };
 const hostPaths = Object.fromEntries(Object.entries(hostSpecs).filter(([, spec]) => spec.path).map(([host, spec]) => [host, spec.path]));
 const hookHosts = host => Boolean(hostSpecs[host]?.path);
 const opencodePlugin = '.opencode/plugins/dfwsc-delivery/index.js';
+// An agent-shaped manifest path never invalidates the manifest: manifest() keeps it as owned only for a shipped role on a
+// safe path, otherwise sets it aside (never written, adopted or deleted; carried forward unchanged).
+const agentShaped = /^\.(?:claude|opencode)\/agents\/dfwsc-([a-z0-9-]+)\.md$/;
 const digest = value => createHash('sha256').update(value).digest('hex');
 // A project's linter can reach DFWSC's files: ESLint flat config lints dot-folders such as
 // .dfwsc/engine, and the Claude launcher sits in the project's scripts/. DFWSC's style is not the
@@ -83,7 +87,14 @@ function manifest(root) {
   if (!bytes) return null;
   const value = parse(bytes, manifestPath);
   if (value.schemaVersion !== 1 || value.owner !== 'dfwsc-stack' || !object(value.files) || !object(value.hooks)) throw new Error('Invalid DFWSC installation manifest.');
+  const roles = agentRoles(); value.setAside = {};
   for (const [name, hash] of Object.entries(value.files)) {
+    if (agentShaped.test(name)) {
+      let owned = /^[a-f0-9]{64}$/.test(hash) && roles.includes(agentShaped.exec(name)[1]);
+      if (owned) try { safePath(root, name); } catch { owned = false; }
+      if (!owned) { value.setAside[name] = hash; delete value.files[name]; }
+      continue;
+    }
     if (!(name.startsWith('.dfwsc/engine/') || /^\.(?:agents|claude)\/skills\/dfwsc(?:-[a-z0-9-]+)?\//.test(name) || ['.dfwsc/config.json', '.dfwsc/.gitignore', '.cursor/rules/dfwsc-delivery.mdc', 'scripts/claude-hooks/dfwsc.mjs', opencodePlugin, '.opencode/commands/dfwsc.md'].includes(name)) || !/^[a-f0-9]{64}$/.test(hash)) throw new Error('Invalid managed file in manifest.');
     safePath(root, name);
   }
@@ -260,7 +271,7 @@ export function installProject(target, { hosts = ['codex', 'claude'], dryRun = f
         out.warnings.push('Removed the legacy 15-minute run limit (limits.maxDurationMs: 900000) from .dfwsc/config.json. Runs are now bounded by failed attempts, not time. Add limits.maxDurationMs back if you want a deadline.');
       }
     }
-    for (const [name, hash] of Object.entries(old?.files ?? {})) if (!desired.has(name) && name !== '.dfwsc/config.json') {
+    for (const [name, hash] of Object.entries(old?.files ?? {})) if (!desired.has(name) && name !== '.dfwsc/config.json' && !agentShaped.test(name)) {
       const current = read(root, name);
       if (current && digest(current) === hash) operations.push({ path: name, content: null });
       else if (current) {
@@ -286,23 +297,74 @@ export function installProject(target, { hosts = ['codex', 'claude'], dryRun = f
       const content = json(value); if (!bytes || !bytes.equals(content)) operations.push({ path: name, content });
       next.hooks[host] = { entry, original };
     }
-    next.files = Object.fromEntries(Object.entries(next.files).sort(([a], [b]) => a.localeCompare(b)));
-    // Directories this install creates, worked out before anything is written (commit creates them
-    // next). Kept as a union with the previous record so a repeat init, or init for another host,
-    // never forgets one. Only `uninstall --purge` reads it.
-    const missing = new Set();
-    for (const name of [...operations.filter(op => op.content !== null).map(op => op.path), manifestPath]) {
-      for (let parent = name.slice(0, Math.max(name.lastIndexOf('/'), 0)); parent; parent = parent.slice(0, Math.max(parent.lastIndexOf('/'), 0))) if (!existsSync(join(root, parent))) missing.add(parent);
+    // Specialists are a best-effort layer: a problem here is a warning, never a conflict or a failed install.
+    const prior = Object.fromEntries(Object.entries(old?.files ?? {}).filter(([name]) => agentShaped.test(name)));
+    const agentOps = []; const agentNext = {}; out.specialists = {}; const aside = Object.keys(old?.setAside ?? {});
+    if (aside.length) out.warnings.push(`Specialist agent files left in place (not shipped or unsafe path): ${aside.join(', ')}`);
+    for (const host of selected) {
+      const dir = hostSpecs[host].agents; if (!dir) continue;
+      const sp = out.specialists[host] = { installed: [], skipped: [] };
+      const skip = (name, reason) => { sp.skipped.push({ name, reason }); out.warnings.push(`Specialist ${name} not installed for ${host}: ${reason}`); };
+      let files; try { files = agentFiles(host); } catch (error) { skip('agents', `cannot render: ${error.message}`); for (const [t, h] of Object.entries(prior)) if (t.startsWith(`${dir}/`)) agentNext[t] = h; continue; }
+      try { if (!files.length) throw new Error('no specialist roles shipped'); safePath(root, files[0][0]); } catch (error) { skip('agents', error.message); continue; }
+      for (const [target, content] of files) {
+        const name = basename(target, '.md');
+        try {
+          const current = read(root, target); const owned = prior[target]; const match = current?.equals(content);
+          if (current && !match && !owned) skip(name, 'not owned by DFWSC; left untouched (delete it and rerun init to get the shipped one)');
+          else if (current && !match && digest(current) !== owned) { skip(name, 'edited since install; kept as is (delete it and rerun init to get the shipped one)'); agentNext[target] = owned; }
+          else { if (!match) agentOps.push({ path: target, content }); agentNext[target] = digest(content); sp.installed.push(name); }
+        } catch (error) { skip(name, error.message); if (prior[target]) agentNext[target] = prior[target]; }
+      }
     }
-    const createdDirs = [...new Set([...(old?.createdDirs ?? []).filter(entry => typeof entry === 'string'), ...missing])].sort();
-    if (createdDirs.length || old?.createdDirs) next.createdDirs = createdDirs;
-    const oldBytes = read(root, manifestPath); const newBytes = json(next);
-    if (!oldBytes || !oldBytes.equals(newBytes)) operations.push({ path: manifestPath, content: newBytes });
-    out.changes = operations.map(op => ({ path: op.path, action: op.content === null ? 'remove' : read(root, op.path) ? 'update' : 'create' }));
+    const coreFiles = next.files;
+    const manifestBytes = (entries, ops) => {
+      next.files = Object.fromEntries(Object.entries({ ...old?.setAside, ...coreFiles, ...entries }).sort(([a], [b]) => a.localeCompare(b)));
+      // Directories this install creates, worked out before anything is written (commit creates them
+      // next). Kept as a union with the previous record so a repeat init, or init for another host,
+      // never forgets one. Only `uninstall --purge` reads it.
+      const missing = new Set();
+      for (const name of [...ops.filter(op => op.content !== null).map(op => op.path), manifestPath]) {
+        for (let parent = name.slice(0, Math.max(name.lastIndexOf('/'), 0)); parent; parent = parent.slice(0, Math.max(parent.lastIndexOf('/'), 0))) if (!existsSync(join(root, parent))) missing.add(parent);
+      }
+      const createdDirs = [...new Set([...(old?.createdDirs ?? []).filter(entry => typeof entry === 'string'), ...missing])].sort();
+      delete next.createdDirs;
+      if (createdDirs.length || old?.createdDirs) next.createdDirs = createdDirs;
+      return json(next);
+    };
+    const oldBytes = read(root, manifestPath); const finalBytes = manifestBytes(agentNext, [...operations, ...agentOps]);
+    const firstBytes = agentOps.length ? manifestBytes(prior, operations) : finalBytes;
+    const record = bytes => (!oldBytes || !oldBytes.equals(bytes) ? [{ path: manifestPath, content: bytes }] : []);
+    out.changes = [...operations, ...agentOps, ...record(finalBytes)].map(op => ({ path: op.path, action: op.content === null ? 'remove' : read(root, op.path) ? 'update' : 'create' }));
     out.ok = !out.conflicts.length; out.dryRun = dryRun;
     if (!(config ? parse(config, '.dfwsc/config.json') : defaults).verification.commands.length) out.warnings.push(noChecksWarning);
     out.warnings.push('Host hook trust and session reload are not verified. Restart/reload the host and check a real session.');
-    if (out.ok && !dryRun) commit(root, operations);
+    if (out.ok && !dryRun) {
+      // Core first, with a manifest that still holds only the prior agent entries; then each host's agent files;
+      // then the final manifest. A host whose write fails is rolled back alone and keeps its prior entries.
+      commit(root, [...operations, ...(agentOps.length ? record(firstBytes) : record(finalBytes))]);
+      let final = finalBytes;
+      for (const [host, sp] of Object.entries(out.specialists)) {
+        const dir = `${hostSpecs[host].agents}/`; const ops = agentOps.filter(op => op.path.startsWith(dir)); if (!ops.length) continue;
+        try { commit(root, ops); } catch (error) {
+          // The manifest reverts to the prior entries, so only an agent it already recorded unchanged stays installed.
+          const kept = n => prior[`${dir}${n}.md`] === agentNext[`${dir}${n}.md`] && !ops.some(op => op.path === `${dir}${n}.md`);
+          sp.skipped.push(...sp.installed.filter(n => !kept(n)).map(name => ({ name, reason: `write failed: ${error.message}` }))); sp.installed = sp.installed.filter(kept);
+          out.warnings.push(`Specialists not fully installed for ${host} (write failed, core install kept): ${error.message}`);
+          out.changes = out.changes.filter(c => !c.path.startsWith(dir));
+          const value = JSON.parse(final); const keep = Object.entries(value.files).filter(([n]) => !n.startsWith(dir)).concat(Object.entries({ ...old?.setAside, ...prior }).filter(([n]) => n.startsWith(dir)));
+          value.files = Object.fromEntries(keep.sort(([x], [y]) => x.localeCompare(y)));
+          if (value.createdDirs && !old?.createdDirs?.includes(dir.slice(0, -1))) value.createdDirs = value.createdDirs.filter(d => d !== dir.slice(0, -1));
+          final = json(value);
+        }
+      }
+      // If this write fails the agent files stand unrecorded; the next init adopts them (bytes equal the render) and records them.
+      if (agentOps.length && !firstBytes.equals(final)) try { commit(root, [{ path: manifestPath, content: final }]); } catch (error) {
+        const disk = JSON.parse(firstBytes).files; // what the manifest on disk still records
+        for (const [host, sp] of Object.entries(out.specialists)) { const kept = n => disk[`${hostSpecs[host].agents}/${n}.md`] === agentNext[`${hostSpecs[host].agents}/${n}.md`]; sp.skipped.push(...sp.installed.filter(n => !kept(n)).map(name => ({ name, reason: `not recorded in the manifest: ${error.message}` }))); sp.installed = sp.installed.filter(kept); }
+        out.warnings.push(`Specialist agents written but not recorded in the manifest (core install kept; rerun init): ${error.message}`);
+      }
+    }
   } catch (error) { out.ok = false; out.error = error.message; }
   return out;
 }
@@ -621,6 +683,7 @@ export function uninstallProject(target, { dryRun = false, purge = false, before
         if (purge && name !== '.dfwsc/config.json' && name !== '.dfwsc/.gitignore') out.purge.kept.push({ path: name, reason: 'edited since install; kept, as a normal uninstall keeps it. Its parent directories stay because they are not empty.' });
       }
     }
+    if (Object.keys(old.setAside).length) out.warnings.push(`Specialist agent files left in place (not shipped or unsafe path): ${Object.keys(old.setAside).join(', ')}`);
     operations.push({ path: manifestPath, content: null });
     out.changes = operations.map(op => ({ path: op.path, action: op.content === null ? 'remove' : 'update' })); out.dryRun = dryRun;
     if (purge) {
@@ -716,8 +779,16 @@ export function doctorProject(target) {
           ].join('; ');
         check(`${host} hooks`, !missing.length && !stale, detail);
       }
-      const changed = Object.entries(installed.files).filter(([name, hash]) => { const bytes = read(root, name); return !bytes || (name !== '.dfwsc/config.json' && digest(bytes) !== hash); }).map(([name]) => name);
+      const changed = Object.entries(installed.files).filter(([name]) => !agentShaped.test(name)).filter(([name, hash]) => { const bytes = read(root, name); return !bytes || (name !== '.dfwsc/config.json' && digest(bytes) !== hash); }).map(([name]) => name);
       check('installed files', !changed.length, changed.length ? changed.join(', ') : 'Owned distribution files match their recorded hashes.');
+      for (const host of Object.keys(installed.hooks)) {
+        let names; try { names = agentFiles(host).map(([name]) => name); } catch (error) { out.checks.push({ name: 'specialists', ok: true, detail: `${host}: cannot render specialists: ${error.message}` }); continue; }
+        const aside = Object.keys(installed.setAside).filter(name => name.startsWith(`.${host}/`));
+        if (!names.length && !aside.length) continue;
+        const left = names.filter(name => { try { return !installed.files[name] || !read(root, name); } catch { return true; } });
+        const detail = !names.length ? `${host}: specialist roles could not be read; ${aside.length} entries left in place` : !left.length ? `${names.length} dfwsc-* agents installed for ${host}` : left.length === names.length ? `${host}: not installed by this install: rerun init` : `${host}: ${names.length - left.length} installed; skipped: ${left.map(name => basename(name, '.md')).join(', ')} (see init warnings)`;
+        out.checks.push({ name: 'specialists', ok: true, detail: aside.length && names.length ? `${detail}; ${aside.length} left in place (not shipped or unsafe)` : detail });
+      }
     }
   } catch (error) { check('inspection', false, error.message); }
   return out;

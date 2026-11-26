@@ -31,3 +31,5 @@ High risk (auth, payments, migrations, deletes, public interfaces) adds one focu
 Follow run next: Build for implementation, Challenge for review, Verify for verification, Explore for experience work, Deliver for investigation. Start a useful reversible slice once the bounded plan is ready. A newly discovered consumer changes the plan/context before final checks; a late scope gap uses honest recovery/pending. The detailed [Understand](../dfwsc-understand/SKILL.md), [Impact](../dfwsc-impact/SKILL.md) and [Design](../dfwsc-design/SKILL.md) methods are conditional references, not default reading.
 
 Updates follow the [progress/engineering-understanding standard](../../docs/response-standard.md#progress-updates): connect observed behavior, mechanism, consequential choice and evidence in readable prose. File counts, repeated reassurance and agreement alone do not demonstrate understanding. Surface a real blocker and its discriminating next check promptly.
+
+**Specialists.** Where this host has `dfwsc-*` agents, hand this stage's work to the one its row in [Specialists](../dfwsc-firm/SKILL.md) names (and the playbook note there). Otherwise this line does not apply.

@@ -38,3 +38,5 @@ Produce a model of the real behavior that the next skill can rely on. Read-only 
 ## Handoff
 
 For a change, pass the chain, observed facts, contradictions, and open questions to [Impact](../dfwsc-impact/SKILL.md). For an explanation or lesson, return the model to the parent. For a bug, hand the red loop and confirmed cause onward; do not fix unrelated things you noticed, but list them.
+
+**Specialists.** Where this host has `dfwsc-*` agents, hand this stage's work to the one its row in [Specialists](../dfwsc-firm/SKILL.md) names (and the playbook note there). Otherwise this line does not apply.

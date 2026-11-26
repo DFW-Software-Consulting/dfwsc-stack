@@ -18,3 +18,5 @@ New composed frontend work must follow [frontend gates](../dfwsc-design/frontend
 Read/acknowledge current [unified task context](../../docs/task-context.md) before dependent work. Workers are bounded/read-only; reconcile evidence, disagreements and failed approaches. Worker success does not complete the parent.
 
 Retain canonical knowledge/index before checks through [Context](../dfwsc-context/SKILL.md). Restrictions stay pending; packets cannot refresh source. Hand Verify changes, red/green evidence and limits. Build is not task acceptance; recovery preserves budgets.
+
+**Specialists.** Where this host has `dfwsc-*` agents, hand this stage's work to the one its row in [Specialists](../dfwsc-firm/SKILL.md) names (and the playbook note there). Otherwise this line does not apply.
