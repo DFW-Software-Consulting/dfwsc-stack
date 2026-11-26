@@ -48,7 +48,7 @@ export function checkDistribution(root, { tag } = {}) {
   const fallback = read('.codex-plugin/plugin.json');
   if (portable) {
     require(portable.$schema === 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json', 'plugin.json: declare the portable Agent Plugins schema.');
-    require(portable.name === 'dfwscstack' && portable.version === pkg.version && portable.description === pkg.description && portable.license === pkg.license, 'plugin.json: identity, version, description and license must agree with the package.');
+    require(portable.name === 'dfwsc-stack' && portable.version === pkg.version && portable.description === pkg.description && portable.license === pkg.license, 'plugin.json: identity, version, description and license must agree with the package.');
     const overlay = portable.extensions?.['com.openai'];
     require(overlay?.hooks === './hooks/codex.json' && JSON.stringify(overlay?.interface) === JSON.stringify(fallback?.interface), 'plugin.json: OpenAI hooks and interface must agree with the Codex compatibility manifest.');
     require(overlay?.onboardingSkill === './skills/dfwsc/SKILL.md', 'plugin.json: onboarding must use the single packaged dfwsc skill.');
@@ -57,7 +57,7 @@ export function checkDistribution(root, { tag } = {}) {
     const path = `.${host}-plugin/plugin.json`;
     const plugin = read(path);
     if (!plugin) continue;
-    require(plugin.name === 'dfwscstack', `${path}: keep the stable dfwscstack plugin identity.`);
+    require(plugin.name === 'dfwsc-stack', `${path}: keep the stable dfwsc-stack plugin identity.`);
     require(plugin.version === pkg.version, `${path}: version must match ${pkg.version}.`);
     require(plugin.hooks === `./hooks/${host}.json`, `${path}: use the ${host} hook adapter.`);
     const hooks = read(`hooks/${host}.json`);
@@ -65,8 +65,8 @@ export function checkDistribution(root, { tag } = {}) {
   }
   for (const path of ['.claude-plugin/marketplace.json', '.cursor-plugin/marketplace.json', '.agents/plugins/marketplace.json']) {
     const marketplace = read(path);
-    const entries = Array.isArray(marketplace?.plugins) ? marketplace.plugins.filter(plugin => plugin?.name === 'dfwscstack') : [];
-    require(entries?.length === 1, `${path}: list dfwscstack exactly once.`);
+    const entries = Array.isArray(marketplace?.plugins) ? marketplace.plugins.filter(plugin => plugin?.name === 'dfwsc-stack') : [];
+    require(entries?.length === 1, `${path}: list dfwsc-stack exactly once.`);
     if (path === '.claude-plugin/marketplace.json' && entries?.[0]) require(!Object.hasOwn(entries[0], 'version'), 'Claude marketplace must use the plugin manifest version instead of duplicating it.');
   }
   let changelog = '';

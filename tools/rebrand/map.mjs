@@ -15,7 +15,7 @@ export const UPSTREAM = {
 export const RULES = [
   { name: 'github owner/repo', from: /TheDThompsonDev\/cyc-stack/g, to: 'DFW-Software-Consulting/dfwsc-stack' },
   { name: 'github owner', from: /TheDThompsonDev/g, to: 'DFW-Software-Consulting' },
-  { name: 'plugin id', from: /(?<![A-Za-z])cycstack(?![A-Za-z])/g, to: 'dfwscstack' },
+  { name: 'plugin id', from: /(?<![A-Za-z])cycstack(?![A-Za-z])/g, to: 'dfwsc-stack' },
   { name: 'CYC prefix identifier', from: /(?<![A-Za-z])CYC(?=[A-Z][a-z])/g, to: 'DFWSC' },
   { name: 'CYC upper', from: /(?<![A-Za-z])CYC(?![A-Za-z])/g, to: 'DFWSC' },
   { name: 'Cyc title', from: /(?<![A-Za-z])Cyc(?![A-Za-z])/g, to: 'Dfwsc' },
@@ -28,7 +28,7 @@ export const ALLOWED_FALSE_POSITIVES = [
 ];
 
 // Brand patterns the audit rejects outside the keep-list. `craft` alone is an ordinary English
-// word in the pin (skill-craft.md, craft-rules.md), so only the brand compounds are tokens.
+// word in the pin (the pin names two files for it, renamed in the product tree to skill-writing.md and design-rules.md), so only the brand compounds are tokens.
 export const BRAND_PATTERNS = [
   { name: 'cyc', re: /[A-Za-z]*cyc[A-Za-z]*/gi, allowed: ALLOWED_FALSE_POSITIVES },
   { name: 'TheDThompsonDev', re: /TheDThompsonDev/gi },

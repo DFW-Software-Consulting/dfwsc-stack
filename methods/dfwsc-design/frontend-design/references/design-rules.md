@@ -1,4 +1,4 @@
-# Craft rules
+# Design rules
 
 Execution rules with numbers, applied once the first screen clears the [floor](../SKILL.md#step-4-build-the-first-screen-and-the-journey-then-measure) and before the system is carried to every page. They make the site consistent; they do not decide what it contains.
 

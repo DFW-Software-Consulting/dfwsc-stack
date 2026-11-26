@@ -350,7 +350,7 @@ test('the site models record what was measured and the method links resolve', ()
     assert.match(table, new RegExp(`^\\| ${model} \\| ${actions} \\|.*\\| ${pictures} \\|`, 'm'), model);
     assert.match(standards, new RegExp(`^## ${model}$`, 'm'), `no model section for ${model}`);
   }
-  for (const file of ['SKILL.md', ...['color', 'craft-rules', 'decision-sheet', 'experience-review', 'generic-tells', 'layout-archetypes',
+  for (const file of ['SKILL.md', ...['color', 'design-rules', 'decision-sheet', 'experience-review', 'generic-tells', 'layout-archetypes',
     'field-guide', 'patterns', 'reference-standards', 'typography', 'ux-foundations', 'visual-material'].map((name) => `references/${name}.md`)]) {
     const text = readFileSync(join(methodDir, file), 'utf8');
     for (const [, target, anchor] of text.matchAll(/\]\((?!https?:)([^)#\s]*)(?:#([^)\s]*))?\)/g)) {
@@ -509,11 +509,11 @@ test('the method tells the builder what the judge counts for access and what sta
   const step5 = skill.slice(skill.indexOf('## Step 5.'), skill.indexOf('## Scope'));
   assert.match(step5, /every other page at both widths and judge each result with `--access`/);
 
-  const craft = read('references/craft-rules.md');
-  assert.match(craft, /^- Alt text says what the picture shows that the words beside it do not/m);
-  assert.match(craft, /An empty alt is for decoration only/);
-  assert.match(craft, /^- Every other target, at every width, is at least 24 px each way, or has no other target within 12 px of its centre\./m);
-  assert.match(craft, /removing an outline without replacing it fails the judge/);
+  const rules = read('references/design-rules.md');
+  assert.match(rules, /^- Alt text says what the picture shows that the words beside it do not/m);
+  assert.match(rules, /An empty alt is for decoration only/);
+  assert.match(rules, /^- Every other target, at every width, is at least 24 px each way, or has no other target within 12 px of its centre\./m);
+  assert.match(rules, /removing an outline without replacing it fails the judge/);
 
   const review = read('references/experience-review.md');
   const pass = review.slice(review.indexOf('## Access and comfort pass'), review.indexOf('## Completion evidence'));

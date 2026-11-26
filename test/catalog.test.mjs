@@ -189,7 +189,7 @@ test('plugin manifests, marketplaces, and per-host hook files are valid and poin
   const read = path => JSON.parse(readFileSync(join(root, path), 'utf8'));
   for (const path of ['.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', '.codex-plugin/plugin.json', '.cursor-plugin/plugin.json', '.cursor-plugin/marketplace.json', '.agents/plugins/marketplace.json']) {
     const manifest = read(path);
-    assert.equal(manifest.name, 'dfwscstack', path);
+    assert.equal(manifest.name, 'dfwsc-stack', path);
     if (manifest.hooks) assert.ok(existsSync(join(root, manifest.hooks)), `${path}: missing ${manifest.hooks}`);
   }
   const versions = new Set(['.claude-plugin/plugin.json', '.codex-plugin/plugin.json', '.cursor-plugin/plugin.json', 'package.json'].map(path => read(path).version));

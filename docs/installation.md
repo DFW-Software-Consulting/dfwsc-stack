@@ -19,7 +19,7 @@ CLI detection uses CLAUDE.md/.claude, AGENTS.md/.agents/.codex and .cursor/.curs
 
 Optional OpenCode safety gates, off by default and outside init: dfwsc-stack safety install --gates git (addons/safety/README.md in the repository). init refuses a project another delivery gate governs.
 
-A complete dfwscstack plugin supplies engine/skills/hooks. dfwsc activate or /dfwsc set up this project writes only .dfwsc/config.json/.dfwsc/.gitignore. Hooks ignore unactivated projects and defer to project installs.
+A complete dfwsc-stack plugin supplies engine/skills/hooks. dfwsc activate or /dfwsc set up this project writes only .dfwsc/config.json/.dfwsc/.gitignore. Hooks ignore unactivated projects and defer to project installs.
 
 scripts/install.mjs exports installProject(target,{hosts,dryRun}), doctorProject(target), uninstallProject(target,{dryRun}). API hosts default to codex/claude and retain existing hosts. Inspect JSON ok/changes/conflicts/warnings/error. dryRun validates without writes. Source reference: docs/maintainers/installation-reference.md.
 
@@ -171,7 +171,7 @@ No runtime npm dependencies. Tagged workflows attach .tgz/SHA256SUMS only after 
 
 ## One public entry point
 
-Use /dfwsc (possibly /dfwscstack:dfwsc) for tasks/setup. Only the parent skill is discoverable; .dfwsc/engine/methods loads by path.
+Use /dfwsc (possibly /dfwsc-stack:dfwsc) for tasks/setup. Only the parent skill is discoverable; .dfwsc/engine/methods loads by path.
 
 Updates remove unchanged legacy skills. Customized .claude/skills/.agents/skills entries require atomic conflict resolution and deliberate migration; unrelated skills stay. Reload clears old entries; actual menus need host verification.
 

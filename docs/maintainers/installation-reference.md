@@ -18,7 +18,7 @@ node bin/dfwsc.mjs doctor --project "/absolute/path/to/project"
 node bin/dfwsc.mjs uninstall --project "/absolute/path/to/project" --dry-run
 ```
 
-The plugin route is an alternative: install the `dfwscstack` plugin from the host marketplace (see the README), then run `dfwsc activate` in a project (`/dfwsc set up this project` handles this). Activation writes only `.dfwsc/config.json` and `.dfwsc/.gitignore`; the plugin supplies skills, hooks, and the engine. Plugin hooks do nothing in projects without `.dfwsc/config.json` and defer to a project install when one exists. Once installed, the project-local CLI is `.dfwsc/engine/bin/dfwsc.mjs`. The underlying supported API is:
+The plugin route is an alternative: install the `dfwsc-stack` plugin from the host marketplace (see the README), then run `dfwsc activate` in a project (`/dfwsc set up this project` handles this). Activation writes only `.dfwsc/config.json` and `.dfwsc/.gitignore`; the plugin supplies skills, hooks, and the engine. Plugin hooks do nothing in projects without `.dfwsc/config.json` and defer to a project install when one exists. Once installed, the project-local CLI is `.dfwsc/engine/bin/dfwsc.mjs`. The underlying supported API is:
 
 ```js
 import { installProject, doctorProject, uninstallProject } from './scripts/install.mjs';
@@ -182,7 +182,7 @@ Keep custom preferences in `.dfwsc/config.json`. For example, `"delivery": { "de
 
 ## One public entry point
 
-Use `/dfwsc` with an ordinary task, including setup. Plugin hosts may namespace it as `/dfwscstack:dfwsc`. Only the parent lives under `skills/`; supporting instructions live under `methods/`, outside host skill discovery. Project installs copy those methods under `.dfwsc/engine/methods/` and rewrite parent links to them. The orchestrator loads methods by path when needed; users do not choose a skill.
+Use `/dfwsc` with an ordinary task, including setup. Plugin hosts may namespace it as `/dfwsc-stack:dfwsc`. Only the parent lives under `skills/`; supporting instructions live under `methods/`, outside host skill discovery. Project installs copy those methods under `.dfwsc/engine/methods/` and rewrite parent links to them. The orchestrator loads methods by path when needed; users do not choose a skill.
 
 An update removes unchanged DFWSC-owned legacy supporting entries from `.claude/skills` and `.agents/skills`. Customized legacy entries cause an atomic conflict so their changes can be preserved and deliberately migrated; unrelated user skills are untouched. Reload the host after updating to remove previously loaded menu entries. Live menu rendering still requires host verification.
 

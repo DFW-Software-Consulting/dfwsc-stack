@@ -261,6 +261,24 @@ test('manifest path escape is rejected without touching external files', t => {
   const before = snapshot(root); assert.equal(uninstallProject(root).ok, false); assert.deepEqual(snapshot(root), before);
 });
 
+// The 0.1.0 installer wrote owner "dfwsc-stack", the id this installer uses now. Its manifests
+// (no hooks record, OpenCode kit paths) must never be taken for this installer's own.
+function legacyManifest() {
+  const hash = name => createHash('sha256').update(name).digest('hex');
+  const files = ['.opencode/agents/dfwsc-reviewer.md', '.opencode/commands/dfwsc.md', '.opencode/plugins/dfwsc-safety/index.js', '.opencode/skills/dfwsc/SKILL.md', '.opencode/skills/dfwsc-context/SKILL.md', '.dfwsc/config.json'];
+  return { schemaVersion: 1, owner: 'dfwsc-stack', version: '0.1.0', files: Object.fromEntries(files.map(name => [name, hash(name)])) };
+}
+
+test('a 0.1.0 installer manifest is refused by init, doctor and uninstall and left untouched', t => {
+  const root = fixture(t); put(root, '.dfwsc/install-manifest.json', legacyManifest()); put(root, '.dfwsc/config.json', '{}');
+  const before = snapshot(root);
+  const init = installProject(root); assert.equal(init.ok, false, 'init'); assert.match(init.error, /Invalid DFWSC installation manifest/);
+  const doctor = doctorProject(root); assert.equal(doctor.ok, false, 'doctor');
+  assert.match(doctor.checks.find(c => c.name === 'inspection')?.detail ?? '', /Invalid DFWSC installation manifest/);
+  const uninstall = uninstallProject(root); assert.equal(uninstall.ok, false, 'uninstall'); assert.match(uninstall.error, /Invalid DFWSC installation manifest/);
+  assert.deepEqual(snapshot(root), before);
+});
+
 test('symlinked target directory is rejected before copying outside the project', t => {
   const root = fixture(t); const outside = fixture(t);
   try { symlinkSync(outside, join(root, '.agents'), process.platform === 'win32' ? 'junction' : 'dir'); }

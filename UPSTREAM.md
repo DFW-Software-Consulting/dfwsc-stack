@@ -38,7 +38,7 @@ hand; product changes go on the product branch.
 
 ## Scripted deviations from a plain token swap
 
-- Rules in `tools/rebrand/map.mjs` run in order on every text file and on every path, with letter boundaries so `lifecycle`, `cycle(s)`, `cyclic`, `bicycle`, `oldCycle` are untouched. Names: `CYC Stack`->`DFWSC Stack`, `cyc-stack`->`dfwsc-stack`, `cycstack`->`dfwscstack`, `cyc`->`dfwsc`, `CYC`->`DFWSC` (`CYC_*`->`DFWSC_*`, `CYCFixture`->`DFWSCFixture`), `.cyc/`->`.dfwsc/`, `/cyc`->`/dfwsc`.
+- Rules in `tools/rebrand/map.mjs` run in order on every text file and on every path, with letter boundaries so `lifecycle`, `cycle(s)`, `cyclic`, `bicycle`, `oldCycle` are untouched. Names: `CYC Stack`->`DFWSC Stack`, `cyc-stack`->`dfwsc-stack`, `cycstack`->`dfwsc-stack`, `cyc`->`dfwsc`, `CYC`->`DFWSC` (`CYC_*`->`DFWSC_*`, `CYCFixture`->`DFWSCFixture`), `.cyc/`->`.dfwsc/`, `/cyc`->`/dfwsc`.
 - `TheDThompsonDev/cyc-stack` -> `DFW-Software-Consulting/dfwsc-stack`, and the bare owner `TheDThompsonDev` -> `DFW-Software-Consulting`.
 - 72 paths contain the name; 69 are renamed and 3 are dropped (below).
 - Dropped: `docs/assets/cyc-{workflow-diagram,overview,method-library}.png`. Their pixels show the upstream name. The SVG siblings are rebranded and kept. No test needs the PNGs. `docs/assets/build-workflow-diagram.mjs` still regenerates them (needs the `sharp` dev dependency).
@@ -48,7 +48,7 @@ hand; product changes go on the product branch.
 - Size budget constants are raised from `1.3 * 1024 * 1024` (1.3 MiB) to `1.4 * 1024 * 1024` (1.4 MiB) on 2026-11-25 by owner decision, for the OpenCode host and the optional safety add-on. This is a product change on top of the vendored tree.
 - Env var names change (`CYC_SESSION` -> `DFWSC_SESSION` and 17 more), as does the config value `delivery.presentation: 'dfwsc'`. The baseline identity is keyed on the process environment, so these are visible to users.
 - The minimum Node.js version is 22 where upstream declares 20 (`package.json` engines, the `doctor` and onboarding checks, the docs, and the CI matrix without Node 20), by owner decision on 2026-11-25. Two `test/proof-plan.test.mjs` tests fail on Node 20.20.2 and pass on Node 22 and 24, on the unmodified upstream pin too, and upstream CI is red on its Node 20 job.
-- Both bins (`dfwsc-stack`, `dfwsc`) point at `bin/dfwsc.mjs`; the plugin id is `dfwscstack`.
+- Both bins (`dfwsc-stack`, `dfwsc`) point at `bin/dfwsc.mjs`; the plugin id is `dfwsc-stack`.
 
 ## Product changes on top of the vendor commit
 

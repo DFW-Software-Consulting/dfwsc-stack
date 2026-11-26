@@ -27,6 +27,6 @@ Start with the guide for the task at hand. Current operating guidance lives here
 | Engineering judgment and code review | [Principles](principles.md), [architecture decisions](code-quality.md), [code standards](engineering/code-standards.md) |
 | State ownership and failure handling | [Domain design](engineering/domain-design.md), [failure handling](engineering/failure-handling.md) |
 | Final replies and progress updates | [Response standard](response-standard.md) |
-| Write focused skill instructions | [Skill craft](skill-craft.md) |
+| Write focused skill instructions | [Skill writing](skill-writing.md) |
 
 Source-only rollout, distribution and community plans live in `docs/maintainers/`. Development task fixtures live in `evals/`. These directories are not copied into application installations.

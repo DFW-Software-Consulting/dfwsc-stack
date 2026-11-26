@@ -26,7 +26,7 @@ lock.packages[''].version = version;
 writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
 const marketplacePath = resolve(root, '.claude-plugin/marketplace.json');
 const marketplace = JSON.parse(readFileSync(marketplacePath, 'utf8'));
-for (const plugin of marketplace.plugins) if (plugin.name === 'dfwscstack' && Object.hasOwn(plugin, 'version')) plugin.version = version;
+for (const plugin of marketplace.plugins) if (plugin.name === 'dfwsc-stack' && Object.hasOwn(plugin, 'version')) plugin.version = version;
 writeFileSync(marketplacePath, `${JSON.stringify(marketplace, null, 2)}\n`);
 
 const changelogPath = resolve(root, 'CHANGELOG.md');

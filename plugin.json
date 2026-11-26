@@ -1,6 +1,6 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-  "name": "dfwscstack",
+  "name": "dfwsc-stack",
   "version": "0.11.0",
   "description": "Portable AI engineering workflows with shared project context and verifiable changes.",
   "author": {

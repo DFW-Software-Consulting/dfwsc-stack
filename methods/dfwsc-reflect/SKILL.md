@@ -5,7 +5,7 @@ description: "Turn what went wrong or right in finished work into specific propo
 
 # Learn from outcomes
 
-The output is proposed edits, not a list of lessons. A lesson that doesn't change a file changes nothing. Follow the [handoff contract](../../docs/skill-contract.md) and the [skill craft guide](../../docs/skill-craft.md).
+The output is proposed edits, not a list of lessons. A lesson that doesn't change a file changes nothing. Follow the [handoff contract](../../docs/skill-contract.md) and the [skill writing guide](../../docs/skill-writing.md).
 
 ## The core loop
 

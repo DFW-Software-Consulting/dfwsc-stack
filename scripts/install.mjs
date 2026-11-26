@@ -82,7 +82,7 @@ function manifest(root) {
   const bytes = read(root, manifestPath);
   if (!bytes) return null;
   const value = parse(bytes, manifestPath);
-  if (value.schemaVersion !== 1 || value.owner !== 'dfwscstack' || !object(value.files) || !object(value.hooks)) throw new Error('Invalid DFWSC installation manifest.');
+  if (value.schemaVersion !== 1 || value.owner !== 'dfwsc-stack' || !object(value.files) || !object(value.hooks)) throw new Error('Invalid DFWSC installation manifest.');
   for (const [name, hash] of Object.entries(value.files)) {
     if (!(name.startsWith('.dfwsc/engine/') || /^\.(?:agents|claude)\/skills\/dfwsc(?:-[a-z0-9-]+)?\//.test(name) || ['.dfwsc/config.json', '.dfwsc/.gitignore', '.cursor/rules/dfwsc-delivery.mdc', 'scripts/claude-hooks/dfwsc.mjs', opencodePlugin, '.opencode/commands/dfwsc.md'].includes(name)) || !/^[a-f0-9]{64}$/.test(hash)) throw new Error('Invalid managed file in manifest.');
     safePath(root, name);
@@ -238,7 +238,7 @@ export function installProject(target, { hosts = ['codex', 'claude'], dryRun = f
     if (!config) desired.set('.dfwsc/config.json', json(defaults));
     else if (!old) throw new Error('Unowned .dfwsc/config.json already exists; refusing to adopt or overwrite it.');
     desired.set('.dfwsc/.gitignore', Buffer.from('runtime/\nruns/\n'));
-    const next = { schemaVersion: 1, owner: 'dfwscstack', version, files: {}, hooks: {} };
+    const next = { schemaVersion: 1, owner: 'dfwsc-stack', version, files: {}, hooks: {} };
     const operations = [];
     for (const [name, content] of desired) {
       const current = read(root, name); const ownedHash = old?.files[name];

@@ -86,7 +86,7 @@ The repository includes Claude Code, Codex and Cursor adapters. Host capabilitie
 
 ```json
 {
-  "name": "dfwscstack",
+  "name": "dfwsc-stack",
   "source": { "source": "npm", "package": "dfwsc-stack", "version": "0.6.0", "registry": "https://registry.npmjs.org" },
   "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
   "category": "Productivity"

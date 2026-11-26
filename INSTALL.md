@@ -59,7 +59,7 @@ Plugin installation makes the methods available; project activation and check co
 
 ```sh
 claude plugin marketplace add DFW-Software-Consulting/dfwsc-stack
-claude plugin install dfwscstack@dfwscstack
+claude plugin install dfwsc-stack@dfwsc-stack
 codex plugin marketplace add DFW-Software-Consulting/dfwsc-stack
 ```
 

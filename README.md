@@ -135,7 +135,7 @@ TMPDIR=/path/outside/any/git/repo npm test
 npm run check:distribution
 ```
 
-Set `TMPDIR` to a directory with no git repository above it; some tests need a directory with no git above it and fail otherwise. One test runs a real OpenCode binary and is skipped unless `DFWSC_TEST_OPENCODE=1` is set (`OPENCODE_BIN` overrides the binary path); it starts any MCP servers in your global OpenCode config, which can download packages and take a while. Browser tests likewise need `DFWSC_TEST_PLAYWRIGHT`. The local runtime has no third-party dependencies. [Skill-writing guidance](docs/skill-craft.md)
+Set `TMPDIR` to a directory with no git repository above it; some tests need a directory with no git above it and fail otherwise. One test runs a real OpenCode binary and is skipped unless `DFWSC_TEST_OPENCODE=1` is set (`OPENCODE_BIN` overrides the binary path); it starts any MCP servers in your global OpenCode config, which can download packages and take a while. Browser tests likewise need `DFWSC_TEST_PLAYWRIGHT`. The local runtime has no third-party dependencies. [Skill-writing guidance](docs/skill-writing.md)
 
 ## License
 
