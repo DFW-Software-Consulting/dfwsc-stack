@@ -674,3 +674,14 @@ test('W2 the routing file and the installation guide say a run agent shell can s
     assert.match(text, /run agents?[^.]*(shell|command)[^.]*(still )?(write|change)[^.]*files|(shell|command)[^.]*(can )?still (write|change) files/i, `${file} says a shell can still write files`);
   }
 });
+
+test('W3 the routing file ties the verify sniffer pass to the fresh-context review, its record and a brief without author rationale', () => {
+  const text = readFileSync(join(source, 'methods/dfwsc-firm/SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+  const tie = text.split(/(?<=\.) /).find(s => /fresh-context/i.test(s) && /antipattern-sniffer/.test(s) && /review-capture/.test(s));
+  assert.ok(tie, 'one sentence names the fresh-context review, the sniffer and review-capture');
+  assert.match(tie, /review-record/, 'the lead records it');
+  assert.match(tie, /diff/i); assert.match(tie, /criteria/i); assert.match(tie, /principles/i);
+  assert.match(tie, /not the author|without the author|omit[^.]*(rationale|reasoning)|no (author|implementation) (rationale|reasoning)/i, 'brief carries no author rationale');
+  assert.match(tie, /where|when|if/i, 'conditional on the skill calling for a review');
+  assert.ok(text.includes('../../skills/dfwsc/SKILL.md'), 'links the skill that owns the rule');
+});

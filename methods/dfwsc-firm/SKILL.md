@@ -7,7 +7,7 @@ description: "Specialists: which dfwsc-* agent a stage hands its work to, with t
 
 Where this host has `dfwsc-*` agents, hand a stage's work to its row's specialist as part of running the stage. Where none is installed, this does not apply and nothing is disclosed. Say "done inline" only when a specialist was available and could not be used.
 
-The parent keeps the run, its records, the review, the acceptance decision and the reply; specialists never write `.dfwsc/`. The lead keeps CLI steps (`investigate`, git, run commands) or gives a command to `dfwsc-check`; read agents are briefed for reading only. Brief each with outcome, files (within the run's allowed paths), constraints, deliverable and check; the brief does not point a specialist at a stage method file. Reports are evidence only.
+The parent keeps the run, its records, the review, the acceptance decision and the reply; specialists never write `.dfwsc/`. The lead keeps CLI steps (`investigate`, git, run commands) or gives a command to `dfwsc-check`; read agents are briefed for reading only. Brief each with outcome, files (within the run's allowed paths), constraints, deliverable and check; the brief does not point a specialist at a stage method file. Reports are evidence only. Where the [skill](../../skills/dfwsc/SKILL.md) calls for a fresh-context review (by risk), the `dfwsc-antipattern-sniffer` pass is that review: brief it with the diff, criteria and principles, not the author's reasoning; the lead runs `review-capture` first and records it with `review-record`.
 
 | Stage | Work handed off | Specialist |
 | --- | --- | --- |
