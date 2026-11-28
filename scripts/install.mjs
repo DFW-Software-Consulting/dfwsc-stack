@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import {
   existsSync,
   lstatSync,
@@ -22,6 +23,15 @@ const { version } = JSON.parse(readFileSync(resolve(sourceRoot, 'package.json'),
 
 const hash = (content) => createHash('sha256').update(content).digest('hex');
 const json = (value) => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
+
+function git(root, args) {
+  return spawnSync('git', args, {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 10_000,
+    windowsHide: true,
+  });
+}
 
 function project(target) {
   const path = resolve(target);
@@ -168,12 +178,19 @@ export function installProject(target, { dryRun = false } = {}) {
     result.projectRoot = root;
     const previous = loadManifest(root);
     const desired = new Map(walk(templatesRoot));
+    for (const [name, content] of [...desired]) {
+      const match = name.match(/^\.opencode\/skills\/(.+)$/);
+      if (!match) continue;
+      desired.set(`.claude/skills/${match[1]}`, content);
+      desired.set(`.agents/skills/${match[1]}`, content);
+    }
 
     if (!read(root, configName)) {
       desired.set(configName, json({
         schemaVersion: 1,
         verification: { commands: detectChecks(root) },
         review: { highRiskPaths: ['**/auth/**', '**/billing/**', '**/payments/**', '**/migrations/**'] },
+        safety: { requireVerificationBeforePush: true },
       }));
     }
 
@@ -261,6 +278,86 @@ export function doctorProject(target) {
     }
   } catch (error) {
     check('inspection', false, error.message);
+  }
+
+  return result;
+}
+
+export function verifyProject(target) {
+  let root = resolve(target);
+  const result = {
+    ok: true,
+    action: 'verify',
+    projectRoot: root,
+    checks: [],
+    stamp: null,
+  };
+
+  try {
+    root = project(target);
+    result.projectRoot = root;
+    const configContent = read(root, configName);
+    if (!configContent) throw new Error(`Missing ${configName}. Run "dfwsc-stack init" first.`);
+    const config = parseJson(configContent, configName);
+    const commands = config.verification?.commands;
+    if (!Array.isArray(commands) || commands.some((command) => typeof command !== 'string' || !command.trim())) {
+      throw new Error(`Invalid verification commands in ${configName}.`);
+    }
+    if (commands.length === 0) {
+      throw new Error(`No verification commands are configured in ${configName}.`);
+    }
+
+    for (const command of commands) {
+      const execution = spawnSync(command, {
+        cwd: root,
+        encoding: 'utf8',
+        shell: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 30 * 60 * 1_000,
+        windowsHide: true,
+      });
+      const check = {
+        command,
+        ok: execution.status === 0 && !execution.error,
+        status: execution.status,
+      };
+      if (execution.error) check.error = execution.error.message;
+      if (execution.stdout?.trim()) check.stdout = execution.stdout.trim();
+      if (execution.stderr?.trim()) check.stderr = execution.stderr.trim();
+      result.checks.push(check);
+      if (!check.ok) {
+        result.ok = false;
+        break;
+      }
+    }
+
+    const stampPathResult = git(root, ['rev-parse', '--path-format=absolute', '--git-path', 'dfwsc-verification.json']);
+    if (stampPathResult.status !== 0) throw new Error('Could not locate the Git verification stamp path.');
+    const stampPath = stampPathResult.stdout.trim();
+    if (!result.ok) {
+      if (existsSync(stampPath)) unlinkSync(stampPath);
+      return result;
+    }
+
+    const head = git(root, ['rev-parse', 'HEAD']);
+    const status = git(root, ['status', '--porcelain']);
+    if (head.status !== 0 || status.status !== 0) throw new Error('Could not inspect the Git working tree.');
+    if (status.stdout.trim()) {
+      throw new Error('Verification passed, but the working tree is not clean. Commit the verified changes, then run verify again.');
+    }
+
+    const stamp = {
+      schemaVersion: 1,
+      head: head.stdout.trim(),
+      configHash: hash(configContent),
+      verifiedAt: new Date().toISOString(),
+      commands,
+    };
+    writeFileSync(stampPath, json(stamp));
+    result.stamp = stampPath;
+  } catch (error) {
+    result.ok = false;
+    result.error = error.message;
   }
 
   return result;
