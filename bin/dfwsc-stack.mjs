@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import process from 'node:process';
-import { doctorProject, installProject, uninstallProject } from '../scripts/install.mjs';
+import { doctorProject, installProject, uninstallProject, verifyProject } from '../scripts/install.mjs';
 
 function usage() {
   return `DFWSC Stack
@@ -9,6 +9,7 @@ function usage() {
 Usage:
   dfwsc-stack init [--target PATH] [--dry-run]
   dfwsc-stack doctor [--target PATH]
+  dfwsc-stack verify [--target PATH]
   dfwsc-stack uninstall [--target PATH] [--dry-run]`;
 }
 
@@ -40,6 +41,7 @@ try {
   const { command, options } = parse(process.argv.slice(2));
   if (command === 'init') print(installProject(options.target, options));
   else if (command === 'doctor') print(doctorProject(options.target));
+  else if (command === 'verify') print(verifyProject(options.target));
   else if (command === 'uninstall') print(uninstallProject(options.target, options));
   else {
     console.log(usage());

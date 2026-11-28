@@ -1,6 +1,6 @@
 # DFWSC Stack
 
-This repository distributes project-local OpenCode workflows for DFW Software Consulting.
+This repository distributes project-local workflows for Claude Code, Codex, and OpenCode in DFW Software Consulting projects.
 
 ## Development rules
 
@@ -12,7 +12,7 @@ This repository distributes project-local OpenCode workflows for DFW Software Co
 
 ## Product intent
 
-The stack should help an OpenCode session:
+The stack should give Claude Code, Codex, and OpenCode equivalent workflows while keeping platform-specific configuration isolated. It should help a session:
 
 1. discover the target repository's own instructions and architecture;
 2. make the smallest coherent change;
