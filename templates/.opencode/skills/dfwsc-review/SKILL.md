@@ -45,8 +45,9 @@ List findings by severity with file and line references. If none remain, state t
 3. Write the report to a temp file. The first line of the body is the hidden marker `<!-- dfwsc-review -->`. Then:
    - a heading;
    - a 2-4 sentence assessment;
-   - a verdict: `Ready to merge`, `Merge after addressing must-fix items`, or `Needs rework`;
-   - findings under MUST-FIX, SHOULD-FIX, and CONSIDER, each with `file:line`, the problem, and fix steps.
+   - a verdict: `Ready to merge` when no MUST-FIX is open (SHOULD-FIX and CONSIDER may remain), `Merge after addressing must-fix items` when MUST-FIX items are open and small, `Needs rework` otherwise;
+   - findings under MUST-FIX, SHOULD-FIX, and CONSIDER, each with `file:line`, the problem, and fix steps;
+   - on a re-review, a `Changes since the last review` section marking each earlier finding resolved or open.
 4. Scan the body before posting. Remove private IPs, email addresses, internal hostnames (`localhost`, `.local`, `.internal`, `.lan`), and the project's `safety.publicText.blockedTerms` from `.dfwsc/config.json`. The public-text gate does not see `--body-file` content, so this scan is the only check.
 5. Post once. List the PR's comments and find the one containing the marker authored by the current `gh` login. If found, amend it: `gh api --method PATCH repos/<owner>/<repo>/issues/comments/<id> -F body=@<file>`. Otherwise `gh pr comment <n> --body-file <file>`.
 6. Verify by comment id that the posted body matches. Never post a second review comment.

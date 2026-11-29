@@ -10,9 +10,9 @@ Take committed work on a branch to a reviewed, verified, pushed pull request. In
 ## Steps
 
 0. **Preconditions.** Require a non-default branch, a linked worktree, and committed work. If the tree is dirty, stop and say so; ship does not choose what to commit.
-1. **Preflight.** Load `dfwsc-review` in local mode on `merge-base(HEAD, origin/<default>)..HEAD`. Fix in-scope MUST-FIX and SHOULD-FIX findings and commit. Fixes here count as fix round 1.
-2. **Verify.** Run `dfwsc-stack verify`. It needs a clean tree and writes a stamp tied to HEAD, so run it after every fix commit.
-3. **Push.** Run `git push -u origin <branch>`. Always use `-u`, or the PR gate treats the branch as unpushed.
+1. **Preflight.** Run `git fetch origin`, then load `dfwsc-review` in local mode on `merge-base(HEAD, origin/<default>)..HEAD`. Fix in-scope MUST-FIX and SHOULD-FIX findings and commit. Fixes here count as fix round 1.
+2. **Verify.** Run `dfwsc-stack verify`. It needs a clean tree and writes a stamp tied to HEAD, so run it after every fix commit. If verify cannot run (no `verification.commands` configured) or fails, stop and report not ready.
+3. **Push.** Run `git push -u origin <branch>`. Always use `-u` so the branch tracks its own remote branch, not the base it was cut from.
 4. **Pull request.** Reuse the open PR for the branch (`gh pr list --head <branch>`); otherwise `gh pr create` using the repository's PR template.
 5. **PR review.** Load `dfwsc-review` in PR mode with the PR number. It posts one comment, or amends the existing one.
 6. **Fix loop.** For MUST-FIX and SHOULD-FIX findings: fix, commit, verify, push, re-run PR review (amends the same comment). Stop after 2 fix rounds in total and hand back what remains.
