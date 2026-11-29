@@ -17,10 +17,11 @@ Own the requested outcome. Use the target repository's instructions and checks r
 6. **Verify.** Load the `dfwsc-verify` skill and run the narrowest relevant checks, then the configured broader checks.
 7. **Review.** For high-risk or cross-boundary changes, load `dfwsc-review` and use `dfwsc-reviewer` when available. Resolve findings with evidence.
 8. **Hand off.** Lead with the result. Name files changed, checks run and their status, and remaining uncertainty or manual follow-up.
+9. **Ship, only when the user asks.** Load `dfwsc-ship`.
 
 ## Rules
 
-- Do not commit, push, deploy, publish, migrate shared data, or mutate external services unless the user explicitly requests it.
+- Do not commit, push, deploy or publish unless the user explicitly requests it (asking to ship counts; see `dfwsc-ship`). Do not migrate shared data or mutate external services without an explicit request.
 - Do not weaken tests, lint rules, authorization, or validation to make checks pass.
 - Do not overwrite unrelated work or expose secrets.
 - Use Docker and repository task runners when the project requires them.
