@@ -20,8 +20,12 @@ const contentPatterns = [
   [/\b[sr]k_live_[0-9A-Za-z]{10,}/, 'a live payment key'],
   [/\b(?:ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})/, 'a GitHub token'],
   [/\bxox[bap]-[A-Za-z0-9-]{10,}/, 'a Slack token'],
-  [/(?:api[_-]?key|secret|token|password)\s*[:=]\s*['"][^'"]{12,}/i, 'a hard-coded credential'],
 ]
+
+// Generic key/secret/token/password assignment. The quoted value is judged on its own: a value
+// that is wholly a placeholder is skipped (never a substring match); anything else is a hit.
+const genericCredential = /(?:api[_-]?key|secret|token|password)\s*[:=]\s*['"]([^'"]*)/gi
+const placeholderValue = /^(?:x+|\*+|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^}]*\}|<[^>]*>|example|dummy|changeme|placeholder|redacted|fake|test|secret|password)$/i
 
 const conflictLine = /^(?:<{7}|>{7})(?: |$)/
 const prose = /\.(?:md|markdown|txt|rst|adoc)$/i
@@ -32,7 +36,12 @@ function secretName(path) {
 }
 
 function secretText(text) {
-  return contentPatterns.find(([pattern]) => pattern.test(text))?.[1] ?? null
+  const known = contentPatterns.find(([pattern]) => pattern.test(text))?.[1]
+  if (known) return known
+  for (const match of text.matchAll(genericCredential)) {
+    if (match[1].length >= 12 && !placeholderValue.test(match[1])) return 'a hard-coded credential'
+  }
+  return null
 }
 
 /** Message text from -m/--message/-F/--file arguments of a `git commit`. */

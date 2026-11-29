@@ -33,10 +33,12 @@ export function inspectCompletion(event, config, git) {
     return null
   }
   const previous = readSnapshot(cwd, session)
-  if (previous === null || previous === current) {
-    if (previous === null) writeSnapshot(cwd, session, current)
+  // No snapshot yet, or one in the old fingerprint format (no "v2:" prefix): record and allow.
+  if (previous === null || typeof previous !== 'string' || !previous.startsWith('v2:')) {
+    writeSnapshot(cwd, session, current)
     return null
   }
+  if (previous === current) return null
   const status = (git?.verificationStatus ?? verificationStatus)(cwd, config?.content)
   if (status.ok) {
     writeSnapshot(cwd, session, current)

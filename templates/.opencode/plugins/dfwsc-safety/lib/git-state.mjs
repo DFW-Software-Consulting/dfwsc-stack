@@ -1,14 +1,14 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 
 // Read-only git probes for the secrets, pr and completion gates.
-export function run(directory, args) {
+export function run(directory, args, timeout = 10_000) {
   const result = spawnSync('git', ['-c', 'core.quotepath=off', ...args], {
     cwd: directory,
     encoding: 'utf8',
-    timeout: 10_000,
+    timeout,
     maxBuffer: 32 * 1024 * 1024,
     windowsHide: true,
   })
@@ -38,6 +38,30 @@ export function upstreamOf(directory, branch) {
 export function unpushedCount(directory, branch) {
   const r = run(directory, ['rev-list', '--count', `${branch}@{u}..${branch}`])
   return r.ok ? Number.parseInt(r.out.trim(), 10) : null
+}
+
+function configValue(directory, key) {
+  const r = run(directory, ['config', '--get', key])
+  return r.ok ? r.out.trim() || null : null
+}
+
+/**
+ * Where a pull request head branch was (or would be) pushed: the remote-tracking ref for
+ * the same branch name on its push remote. Never the upstream of a differently named branch.
+ * `explicitRemote` false (a --head owner:branch) refuses to fall back to "origin".
+ * Returns { remote, ref, exists, ahead } where ahead is null when it cannot be counted;
+ * remote is null when none is configured and a fallback is not allowed.
+ */
+export function pushState(directory, branch, { fallbackOrigin = true } = {}) {
+  const remote = configValue(directory, `branch.${branch}.pushRemote`)
+    ?? configValue(directory, 'remote.pushDefault')
+    ?? configValue(directory, `branch.${branch}.remote`)
+    ?? (fallbackOrigin ? 'origin' : null)
+  if (!remote) return { remote: null, ref: null, exists: false, ahead: null }
+  const ref = `refs/remotes/${remote}/${branch}`
+  if (!run(directory, ['rev-parse', '--verify', '-q', ref]).ok) return { remote, ref, exists: false, ahead: null }
+  const r = run(directory, ['rev-list', '--count', `${ref}..refs/heads/${branch}`])
+  return { remote, ref, exists: true, ahead: r.ok ? Number.parseInt(r.out.trim(), 10) : null }
 }
 
 /**
@@ -102,12 +126,53 @@ export function changeSet(directory, { stage = false, tracked = stage, untracked
   return { names: [...names], lines, error }
 }
 
-/** Snapshot of the tree: hash of `git status --porcelain` plus HEAD. Null if not inspectable. */
+const BIG_FILE = 5 * 1024 * 1024
+const MAX_UNTRACKED = 5000
+const SNAPSHOT_BUDGET_MS = 8_000
+
+/**
+ * Fingerprint of the tree: "v2:" + sha256 over HEAD, `status`, the tracked content diff
+ * and the content of untracked files. Null only when the directory is not inspectable.
+ * A sub-step that fails or runs out of budget adds a deterministic marker instead.
+ * Known limit: uncommitted content inside a submodule is not seen.
+ */
 export function treeSnapshot(directory) {
-  const status = run(directory, ['status', '--porcelain'])
+  const deadline = Date.now() + SNAPSHOT_BUDGET_MS
+  const left = () => Math.max(500, deadline - Date.now())
+  const status = run(directory, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], left())
   if (!status.ok) return null
-  const head = run(directory, ['rev-parse', 'HEAD'])
-  return createHash('sha256').update(`${head.ok ? head.out.trim() : 'none'}\n${status.out}`).digest('hex')
+  const hash = createHash('sha256')
+  const add = (label, value) => hash.update(`${label}:${value.length}\n${value}\n`)
+  const head = run(directory, ['rev-parse', '--verify', '-q', 'HEAD'])
+  add('head', head.ok ? head.out.trim() : 'none')
+  add('status', status.out)
+  const diffArgs = ['diff', '--binary', '--no-ext-diff', '--no-textconv', '--no-color']
+  const diffs = head.ok ? [[...diffArgs, 'HEAD']] : [[...diffArgs, '--cached'], diffArgs]
+  for (const args of diffs) {
+    const d = run(directory, args, left())
+    if (d.ok) add('diff', createHash('sha256').update(d.out).digest('hex'))
+    else add('diff', 'failed')
+  }
+  const root = run(directory, ['rev-parse', '--show-toplevel']).out.trim() || directory
+  const listed = run(directory, ['ls-files', '--others', '--exclude-standard', '-z', '--full-name'], left())
+  if (!listed.ok) add('untracked', 'list-failed')
+  else {
+    const names = listed.out.split('\0').filter(Boolean).sort()
+    let truncated = names.length > MAX_UNTRACKED
+    for (const name of names.slice(0, MAX_UNTRACKED)) {
+      if (Date.now() > deadline) { truncated = true; break }
+      const path = resolve(root, name)
+      try {
+        const st = lstatSync(path)
+        if (st.isSymbolicLink()) add(`u ${name}`, `link ${readlinkSync(path)}`)
+        else if (!st.isFile()) add(`u ${name}`, 'other')
+        else if (st.size > BIG_FILE) add(`u ${name}`, `big ${st.size}`)
+        else add(`u ${name}`, createHash('sha256').update(readFileSync(path)).digest('hex'))
+      } catch { add(`u ${name}`, 'unreadable') }
+    }
+    if (truncated) add('untracked', 'truncated')
+  }
+  return `v2:${hash.digest('hex')}`
 }
 
 const stateName = 'dfwsc-completion.json'

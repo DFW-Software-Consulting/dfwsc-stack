@@ -1,4 +1,4 @@
-import { branchExists, currentBranch, unpushedCount, upstreamOf } from '../git-state.mjs'
+import { branchExists, currentBranch, pushState } from '../git-state.mjs'
 import { ghPrCreateArgs, ghPrPattern, parseShell } from '../shell.mjs'
 import { UNPARSED } from './worktree.mjs'
 
@@ -36,10 +36,11 @@ export function inspectPr(event, _config, _git) {
     if (protectedBranches.has(branch)) return `Pull requests must come from a feature branch, not "${branch}".`
     // A --head branch with no local copy (for example a fork) cannot be inspected.
     if (head && !branchExists(cwd, branch)) continue
-    if (!upstreamOf(cwd, branch)) return `Branch "${branch}" has no upstream. Push it with "git push -u" first.`
-    const count = unpushedCount(cwd, branch)
-    if (count === null) return `Could not compare "${branch}" with its upstream. Push it first.`
-    if (count > 0) return `Branch "${branch}" has ${count} unpushed commit(s). Push before creating the pull request.`
+    const state = pushState(cwd, branch, { fallbackOrigin: !(head && head.includes(':')) })
+    if (!state.remote) return `Branch "${branch}" has no push remote configured for this --head. Push it first (git push -u <remote> ${branch}).`
+    if (!state.exists) return `Branch "${branch}" has no upstream and is not pushed to "${state.remote}". Push it with "git push -u" first (if it was pushed, the remote-tracking ref may be stale: run "git fetch ${state.remote}").`
+    if (state.ahead === null) return `Could not compare "${branch}" with ${state.remote}/${branch}. Push it first.`
+    if (state.ahead > 0) return `Branch "${branch}" has ${state.ahead} unpushed commit(s). Push before creating the pull request.`
   }
   return null
 }
