@@ -68,3 +68,25 @@ test('check-distribution rejects wrong dfwsc-ship frontmatter', () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+const read = (name) => readFileSync(join(repo, `templates/.opencode/skills/${name}/SKILL.md`), 'utf8');
+
+test('dfwsc-review documents PR mode with the marker line', () => {
+  const text = read('dfwsc-review');
+  assert.match(text, /PR mode/);
+  assert.match(text, /^<!-- dfwsc-review -->$/m);
+});
+
+test('dfwsc lists dfwsc-ship in its steps', () => {
+  assert.match(read('dfwsc'), /^\d+\. \*\*Ship[^\n]*\n?[^\n]*dfwsc-ship/m);
+});
+
+test('dfwsc-ship pushes with -u and never merges', () => {
+  const text = read('dfwsc-ship');
+  assert.match(text, /git push -u/);
+  assert.match(text, /Never merge/);
+});
+
+test('dfwsc commit rule does not contradict shipping', () => {
+  assert.match(read('dfwsc'), /asking to ship counts/);
+});

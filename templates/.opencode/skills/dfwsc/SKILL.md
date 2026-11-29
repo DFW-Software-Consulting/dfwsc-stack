@@ -21,7 +21,7 @@ Own the requested outcome. Use the target repository's instructions and checks r
 
 ## Rules
 
-- Do not commit, push, deploy, publish, migrate shared data, or mutate external services unless the user explicitly requests it.
+- Do not commit, push, deploy or publish unless the user explicitly requests it (asking to ship counts; see `dfwsc-ship`). Do not migrate shared data or mutate external services without an explicit request.
 - Do not weaken tests, lint rules, authorization, or validation to make checks pass.
 - Do not overwrite unrelated work or expose secrets.
 - Use Docker and repository task runners when the project requires them.

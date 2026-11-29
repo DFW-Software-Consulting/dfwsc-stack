@@ -40,14 +40,22 @@ List findings by severity with file and line references. If none remain, state t
 
 ## PR mode
 
-1. Fetch with `gh pr view <n> --json title,body,files,headRefName` and `gh pr diff <n>`. If `gh` is unavailable or unauthenticated (for example a sandbox without network), stop and hand back.
-2. Review as in local mode, against the PR title and body as the requested outcome.
-3. Write the report to a temp file. The first line of the body is the hidden marker `<!-- dfwsc-review -->`. Then:
+PR mode reports; it does not edit the repository.
+
+1. Fetch. Get `<owner>/<repo>` from `gh repo view --json nameWithOwner`, and pass `-R <owner>/<repo>` on every `gh` call. Run `gh pr view <n> --json title,body,files,headRefName` and `gh pr diff <n>`. If `gh` is unavailable or unauthenticated (for example a sandbox without network), stop and hand back.
+2. Review using the review priorities and rules above, against the PR title and body as the requested outcome. Do not run the local fix and re-check steps.
+3. Write the report to a temp file. The first line of the body is exactly this hidden marker:
+
+   ```
+   <!-- dfwsc-review -->
+   ```
+
+   Then:
    - a heading;
    - a 2-4 sentence assessment;
-   - a verdict: `Ready to merge` when no MUST-FIX is open (SHOULD-FIX and CONSIDER may remain), `Merge after addressing must-fix items` when MUST-FIX items are open and small, `Needs rework` otherwise;
+   - a verdict: `Ready to merge` when no MUST-FIX is open (SHOULD-FIX and CONSIDER may remain); `Merge after addressing must-fix items` whenever MUST-FIX is open and the fixes are local to the change; `Needs rework` when a MUST-FIX needs a redesign;
    - findings under MUST-FIX, SHOULD-FIX, and CONSIDER, each with `file:line`, the problem, and fix steps;
    - on a re-review, a `Changes since the last review` section marking each earlier finding resolved or open.
-4. Scan the body before posting. Remove private IPs, email addresses, internal hostnames (`localhost`, `.local`, `.internal`, `.lan`), and the project's `safety.publicText.blockedTerms` from `.dfwsc/config.json`. The public-text gate does not see `--body-file` content, so this scan is the only check.
-5. Post once. List the PR's comments and find the one containing the marker authored by the current `gh` login. If found, amend it: `gh api --method PATCH repos/<owner>/<repo>/issues/comments/<id> -F body=@<file>`. Otherwise `gh pr comment <n> --body-file <file>`.
-6. Verify by comment id that the posted body matches. Never post a second review comment.
+4. Scan the body before posting. Remove private IPs, email addresses, internal hostnames (`localhost`, `.local`, `.internal`, `.lan`), and the project's `safety.publicText.blockedTerms` from `.dfwsc/config.json`; if that file is missing there are no blockedTerms. Repo paths and file names (such as `.claude/`) are not findings for this scan. The public-text gate does not see file content, so this scan is the only check.
+5. Post once. Get the login with `gh api user --jq .login`. List comments with `gh api --paginate repos/<owner>/<repo>/issues/<n>/comments` and use the numeric `id`. Match a comment whose body's first line is exactly the marker and whose `user.login` is that login; if several match, amend the newest. To amend: `gh api --method PATCH repos/<owner>/<repo>/issues/comments/<id> -F body=@<file>`. Otherwise post new: `gh api repos/<owner>/<repo>/issues/<n>/comments -F body=@<file>`, which returns the id.
+6. Verify. Re-fetch that comment id and compare the body to the file, ignoring trailing whitespace. Never post a second review comment.
