@@ -1,6 +1,7 @@
 // Format-preserving merge of DFWSC hook entries into host settings files
 // (.claude/settings.json, .codex/hooks.json). Only entries whose command exactly matches a
-// command we generated (current or previous versions) are ever touched.
+// command we generated (current or previous versions) are ever touched. The same splice helpers
+// also manage two keys in the project-root opencode.json (see mergeOpenCodeConfig).
 
 export const HOSTS = {
   claude: {
@@ -373,3 +374,143 @@ export function inspectHostFile(host, text) {
 }
 
 export const CODEX_TRUST_NOTICE = 'Codex: open /hooks and trust the new DFWSC hooks (changed hooks are skipped until re-trusted).';
+
+// ---- OpenCode Code Mode / automation guard ------------------------------------------------
+// OpenCode's `execute` tool (Code Mode) can schedule shell commands through tools.automation, which
+// the plugin's shell hook never sees. Turning it off takes BOTH keys: `tools.execute: false` alone
+// makes OpenCode expose automation_* as direct tools, and `automations: false` alone leaves execute.
+
+export const OPENCODE_CONFIG = 'opencode.json';
+/** Other places OpenCode reads project config from; inspected for conflicting values, never written. */
+export const OPENCODE_OTHER_CONFIGS = { jsonc: 'opencode.jsonc', dotted: '.opencode/opencode.json' };
+export const OPENCODE_ENV_OVERRIDES = ['OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT'];
+export const OPENCODE_OWNED = ['automations', 'tools', 'tools.execute'];
+const BYPASS = 'The execute/automation bypass stays open until this is fixed.';
+
+const desiredOpenCode = () => ({ automations: false, tools: { execute: false } });
+
+/** Problems that make the file's effective config leave Code Mode or automations on: [] when none. */
+function openCodeProblems(value) {
+  const problems = [];
+  if (value.automations !== undefined && value.automations !== false) {
+    problems.push(`"automations" is ${JSON.stringify(value.automations)}, expected false`);
+  }
+  if (value.tools !== undefined) {
+    if (typeof value.tools !== 'object' || value.tools === null || Array.isArray(value.tools)) {
+      problems.push('"tools" is not an object');
+    } else if (value.tools.execute !== undefined && value.tools.execute !== false) {
+      problems.push(`"tools.execute" is ${JSON.stringify(value.tools.execute)}, expected false`);
+    }
+  }
+  return problems;
+}
+
+const openCodeConflict = (name, problems) => ({
+  ok: false,
+  reason: `${name}: ${problems.join('; ')}. DFWSC needs "automations": false and "tools": {"execute": false}; set them by hand, then re-run init. ${BYPASS}`,
+});
+
+/** Strict-JSON object parse for inspection: { value } or { problem }. */
+function readOpenCode(text, name) {
+  const value = parse(text);
+  if (!value) return { problem: `${name} is not strict JSON (invalid syntax or comments), so its automation settings cannot be checked. ${BYPASS}` };
+  const dup = duplicateKey(parseTree(text));
+  if (dup !== null) return { problem: `${name} has a duplicate JSON key "${dup}", which parsers read differently. ${BYPASS}` };
+  return { value };
+}
+
+/**
+ * Checks a location we never write (.opencode/opencode.json): { ok: true } or { ok: false, reason }.
+ * Any value other than false for automations / tools.execute, or a file we cannot read strictly, conflicts.
+ */
+export function checkOpenCodeConfig(text, name) {
+  const read = readOpenCode(text, name);
+  if (read.problem) return { ok: false, reason: read.problem };
+  const problems = openCodeProblems(read.value);
+  return problems.length ? openCodeConflict(name, problems) : { ok: true };
+}
+
+/** A root opencode.jsonc (comments allowed) is never edited, so it is always a conflict. */
+export const openCodeJsoncConflict = (name = OPENCODE_OTHER_CONFIGS.jsonc) => ({
+  ok: false,
+  reason: `${name} exists; DFWSC does not edit JSONC. Add "automations": false and "tools": {"execute": false} to it by hand, then re-run init. ${BYPASS}`,
+});
+
+/**
+ * text: current opencode.json content or null. Returns { ok, text, changed, createdFile, created }
+ * or { ok: false, reason }. `created` lists the keys this call added ("automations", "tools", "tools.execute").
+ */
+export function mergeOpenCodeConfig(text, name = OPENCODE_CONFIG) {
+  if (text === null) {
+    return { ok: true, text: `${JSON.stringify(desiredOpenCode(), null, 2)}\n`, changed: true, createdFile: true, created: [...OPENCODE_OWNED] };
+  }
+  const read = readOpenCode(text, name);
+  if (read.problem) return { ok: false, reason: read.problem };
+  const problems = openCodeProblems(read.value);
+  if (problems.length) return openCodeConflict(name, problems);
+  const style = detectStyle(text);
+  const created = [];
+  let next = text;
+  if (read.value.automations === undefined) {
+    next = insertChild(next, parseTree(next), 'automations', false, style);
+    created.push('automations');
+  }
+  if (read.value.tools === undefined) {
+    next = insertChild(next, parseTree(next), 'tools', { execute: false }, style);
+    created.push('tools', 'tools.execute');
+  } else if (read.value.tools.execute === undefined) {
+    next = insertChild(next, member(parseTree(next), 'tools').node, 'execute', false, style);
+    created.push('tools.execute');
+  }
+  return { ok: true, text: next, changed: next !== text, createdFile: false, created };
+}
+
+/**
+ * Removes only keys the manifest says we added AND that still hold our value; `tools` only when we
+ * created it and it is now empty. Returns { ok, text|null (delete), changed, warnings } or { ok: false, reason }.
+ */
+export function unmergeOpenCodeConfig(text, { createdFile = false, created = [], name = OPENCODE_CONFIG } = {}) {
+  const read = readOpenCode(text, name);
+  if (read.problem) return { ok: false, reason: read.problem };
+  const owned = new Set(created);
+  const warnings = [];
+  let next = text;
+  const drop = (container, key) => {
+    const node = container(parseTree(next));
+    next = removeChild(next, node, node.children.indexOf(member(node, key)));
+  };
+  const ours = (key, current) => {
+    if (!owned.has(key)) return false;
+    if (current === false) return true;
+    warnings.push(`Left ${key.split('.').pop()} in ${name}: it no longer holds the value DFWSC set (false), so it is yours now.`);
+    return false;
+  };
+  const tools = member(parseTree(next), 'tools')?.node;
+  if (tools?.t === 'object' && member(tools, 'execute') && ours('tools.execute', read.value.tools?.execute)) {
+    drop((root) => member(root, 'tools').node, 'execute');
+  }
+  const toolsAfter = member(parseTree(next), 'tools')?.node;
+  if (owned.has('tools') && toolsAfter?.t === 'object' && toolsAfter.children.length === 0) {
+    drop((root) => root, 'tools');
+  }
+  if (member(parseTree(next), 'automations') && ours('automations', read.value.automations)) {
+    drop((root) => root, 'automations');
+  }
+  if (createdFile && parseTree(next).children.length === 0) return { ok: true, text: null, changed: true, warnings };
+  return { ok: true, text: next, changed: next !== text, warnings };
+}
+
+/** Health of the root opencode.json: { status: 'ok' | 'missing' | 'conflicting', detail }. */
+export function inspectOpenCodeConfig(text, name = OPENCODE_CONFIG) {
+  if (text === null) return { status: 'missing', detail: `${name} missing; automations and Code Mode are not disabled` };
+  const read = readOpenCode(text, name);
+  if (read.problem) return { status: 'conflicting', detail: read.problem };
+  const problems = openCodeProblems(read.value);
+  if (problems.length) return { status: 'conflicting', detail: `${name}: ${problems.join('; ')}. ${BYPASS}` };
+  const missing = [];
+  if (read.value.automations !== false) missing.push('"automations": false');
+  if (read.value.tools?.execute !== false) missing.push('"tools": {"execute": false}');
+  return missing.length
+    ? { status: 'missing', detail: `${name} lacks ${missing.join(' and ')}; re-run init` }
+    : { status: 'ok', detail: 'automations and Code Mode are disabled' };
+}

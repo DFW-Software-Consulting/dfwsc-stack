@@ -114,8 +114,19 @@ The same gate library runs in all three hosts: as the OpenCode plugin, and as `s
 | Secrets and PR gates (opt-in) | blocks | blocks | blocks |
 | Completion gate on `Stop` (baseline from `SessionStart`) | n.a. | off by default; blocks (re-prompts the agent) when `safety.completion.hosts` includes `codex` | blocks a stop with unverified changes |
 | Delegation / primary-session edit gate | blocks | n.a. | n.a. |
+| Code Mode (`execute`) and automations | disabled in `opencode.json`; plugin denies automation tools, `execute` code that uses them, and HTTP calls to the automation route | n.a. | n.a. |
 
 Claude desktop parity with the CLI is unverified: it reads the same project settings file, but the hook behavior there has not been confirmed.
+
+### OpenCode Code Mode and automations
+
+OpenCode's `execute` tool (Code Mode) can schedule shell commands through `tools.automation`, which the plugin's shell checks never see. `init` therefore sets two keys in the project-root `opencode.json`: `"automations": false` and `"tools": {"execute": false}`. Both are needed: with only `tools.execute: false`, OpenCode exposes `automation_*` as direct tools. Code Mode is disabled by design.
+
+- A missing file is created; an existing file only gains the missing keys, keeping its formatting. Reinstall changes nothing.
+- A conflicting value (`automations: true`, `tools.execute: true`, a non-boolean, or a non-object `tools`) in `opencode.json` or `.opencode/opencode.json`, or any root `opencode.jsonc`, is never edited. `init` reports a conflict saying the bypass stays open, and `doctor` reports status `conflicting` and exits non-zero.
+- Commit `opencode.json` with the other installed files: linked worktrees only get it from Git.
+- `uninstall` removes a key only if install added it and it still holds `false`; it deletes the file only if install created it.
+- Plugin backstop (any config, no safety flag needed): tool ids `automation*` are denied, as is `execute` code matching `tools.automation` or `experimental/automation`. The shell rule denies `curl`, `wget`, `http`, `httpie` or `opencode api` with an argument containing `experimental/automation`; `grep`, `cat`, `git` and other paths are allowed.
 
 ### Gate configuration
 
@@ -160,6 +171,11 @@ The gates guard against agent mistakes and common wrappers, not deliberate obfus
 - The completion gate does not see uncommitted content inside a submodule, hashes only the first 5000 untracked files (sorted), fingerprints untracked files over 5 MB by path and size only, and marks a diff over 32 MB as failed rather than hashing it.
 - The pull request gate compares against the local remote-tracking ref; if the branch was pushed from elsewhere, run `git fetch` first or the gate reports it as not pushed.
 - Edits to files outside any git repository are allowed.
+- Code Mode and automations (OpenCode): the HTTP route `/api/experimental/automation` was only confirmed blocked when scoped to the project directory; an unscoped request is not covered by `opencode.json`, and the shell rule only sees literal HTTP-client commands.
+- Environment config (`OPENCODE_CONFIG`, `OPENCODE_CONFIG_CONTENT`) can override `opencode.json`; `doctor` flags them when set but cannot stop them.
+- `opencode.json` is a normal tracked file: until it is committed, linked worktrees and fresh clones do not have it.
+- A user-set conflicting value is left in place (never overwritten), so the bypass stays open until it is fixed by hand.
+- The `execute` backstop matches code text, so indirect access (`const t = tools; t.automation`) is not seen; the config keys are the primary control.
 
 <!-- Known limits: add further items to the list above. -->
 
@@ -173,7 +189,7 @@ The manifest records hashes for stack-owned files. Re-running `init` updates unm
 
 ### Uninstall
 
-`uninstall` removes only unmodified files owned by the manifest and cuts only the DFWSC entries out of `.claude/settings.json` and `.codex/hooks.json`. Modified files and `.dfwsc/config.json` are preserved.
+`uninstall` removes only unmodified files owned by the manifest and cuts only the DFWSC entries out of `.claude/settings.json` and `.codex/hooks.json`, and only the `opencode.json` keys install added. Modified files and `.dfwsc/config.json` are preserved.
 
 If a DFWSC hook entry cannot be removed (it was edited by hand, the file is not strict JSON, or the file is a symlink), uninstall keeps `.dfwsc/hooks` and the manifest so no hook is left pointing at a missing script, reports each leftover with its path and what to delete, and exits non-zero. Delete the listed entries and run `uninstall` again. `doctor` also flags host hook entries that point at a missing script.
 

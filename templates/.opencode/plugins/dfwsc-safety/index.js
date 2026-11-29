@@ -5,6 +5,25 @@ import { join, resolve } from 'node:path'
 // If the lib cannot be imported, shell input that mentions git/gh is denied and other tools pass.
 const guarded = /(?:^|[^A-Za-z0-9_])(?:git|gh)(?:[^A-Za-z0-9_]|$)/i
 
+// OpenCode Code Mode (`execute`) can schedule shell commands through tools.automation, which the shell
+// hook never sees. opencode.json turns both off; this is the backstop. It does not depend on the lib or on
+// any safety flag, so it also applies when the lib failed to load.
+const automationTool = /^(?:tools\.)?automation(?:[._]|$)/i
+const automationCode = /tools\s*(?:\?\.|\.|\[)[\s'"\\]*automation|experimental\/automation/i
+
+function automationViolation(event) {
+  const tool = typeof event.tool === 'string' ? event.tool : ''
+  let hit = automationTool.test(tool)
+  if (!hit && tool === 'execute') {
+    let text = ''
+    try { text = JSON.stringify(event.input ?? {}) } catch { text = String(event.input) }
+    hit = automationCode.test(text)
+  }
+  return hit
+    ? new Error('[dfwsc-safety:automation] Automations are disabled by the DFWSC safety guard: they schedule commands that bypass the shell checks. Run the command directly with the shell tool.')
+    : null
+}
+
 // Config is resolved per event from the event's effective cwd (so a linked worktree finds its own or
 // the main worktree's .dfwsc/config.json) and cached by path + mtime, reloading when the file changes.
 function makeConfigResolver(loadConfig) {
@@ -39,6 +58,8 @@ export async function setup(ctx) {
   }
   if (!lib) {
     await ctx.tool.hook('execute.before', (event) => {
+      const automation = automationViolation(event)
+      if (automation) throw automation
       const command = event.input?.command
       if (['shell', 'bash'].includes(event.tool) && (typeof command !== 'string' || guarded.test(command))) {
         throw new Error(`[dfwsc-safety:load] The safety guard failed to load (${libError?.message ?? libError}); git and gh commands are blocked until it is repaired.`)
@@ -57,6 +78,8 @@ export async function setup(ctx) {
   const config = directory ? resolveConfig(directory, directory) : { content: null, value: {} }
 
   await ctx.tool.hook('execute.before', (event) => {
+    const automation = automationViolation(event)
+    if (automation) throw automation
     const input = event.input ?? {}
     const shell = ['shell', 'bash'].includes(event.tool)
     const cwd = effectiveCwd(input)

@@ -54,6 +54,11 @@ function skipsHooks(args, sub) {
   }
   return false
 }
+// The OpenCode automation HTTP route schedules shell commands this guard never sees. Only a parsed
+// segment whose executable is an HTTP client (or `opencode api`) with the path as an argument is denied;
+// grep/cat/git or `opencode api` to another path are not.
+const httpClients = new Set(['curl', 'wget', 'http', 'https', 'httpie', 'xh'])
+const automationRoute = /experimental\/automation/i
 const gitConfigEnv = /^GIT_CONFIG_(?:COUNT|PARAMETERS|KEY_\d+)$/i
 
 const segmentChecks = {
@@ -98,6 +103,10 @@ const segmentChecks = {
     const del = flags.includes('--delete') || /[dD]/.test(shorts)
     const force = flags.includes('--force') || /f/.test(shorts) || /D/.test(shorts)
     return del && force
+  },
+  'automation-route': (seg) => {
+    const client = httpClients.has(seg.prog) || (seg.prog === 'opencode' && seg.argv[1] === 'api')
+    return client && seg.argv.slice(1).some((arg) => automationRoute.test(arg))
   },
   'agent-attribution': (seg) => {
     const text = seg.raw ?? ''
@@ -161,6 +170,11 @@ const rules = [
       /\bgit\b[\s\S]*\bbranch\b[\s\S]*--delete\b[\s\S]*--force\b/,
       /\bgit\b[\s\S]*\bbranch\b[\s\S]*--force\b[\s\S]*--delete\b/,
     ],
+  },
+  {
+    id: 'automation-route',
+    message: 'Calling the OpenCode automation API is disabled by the DFWSC safety guard.',
+    patterns: [],
   },
   {
     id: 'agent-attribution',
