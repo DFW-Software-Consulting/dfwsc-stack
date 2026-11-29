@@ -94,3 +94,15 @@ test('dfwsc commit rule does not contradict shipping', () => {
 test('dfwsc-ship never fetches the stack CLI with npx', () => {
   assert.doesNotMatch(read('dfwsc-ship'), /npx dfwsc-stack/);
 });
+
+test('dfwsc-review PR mode writes a fresh report file each run', () => {
+  const text = read('dfwsc-review');
+  assert.match(text, /new report file each run/);
+  assert.match(text, /remove any existing file at the path first/);
+});
+
+test('dfwsc-review PR mode writes gh api endpoints literally', () => {
+  const text = read('dfwsc-review');
+  assert.match(text, /literal endpoint/);
+  assert.match(text, /not a shell variable or substitution/);
+});

@@ -44,7 +44,7 @@ PR mode reports; it does not edit the repository.
 
 1. Fetch. Get `<owner>/<repo>` from `gh repo view --json nameWithOwner`, and pass `-R <owner>/<repo>` on every `gh` call. Run `gh pr view <n> --json title,body,files,headRefName` and `gh pr diff <n>`. If `gh` is unavailable or unauthenticated (for example a sandbox without network), stop and hand back.
 2. Review using the review priorities and rules above, against the PR title and body as the requested outcome. Do not run the local fix and re-check steps.
-3. Write the report to a temp file. The first line of the body is exactly this hidden marker:
+3. Write the report to a temp file. Use a new report file each run: remove any existing file at the path first (or pick a fresh name), never append to or reuse an earlier report. Before posting, confirm the file's first line is the marker and its heading is for the current PR. The first line of the body is exactly this hidden marker:
 
 ```
 <!-- dfwsc-review -->
@@ -57,5 +57,5 @@ PR mode reports; it does not edit the repository.
    - findings under MUST-FIX, SHOULD-FIX, and CONSIDER, each with `file:line`, the problem, and fix steps;
    - on a re-review, a `Changes since the last review` section marking each earlier finding resolved or open.
 4. Scan the body before posting. Remove private IPs, email addresses, internal hostnames (`localhost`, `.local`, `.internal`, `.lan`), and the project's `safety.publicText.blockedTerms` from `.dfwsc/config.json`; if that file is missing there are no blockedTerms. Repo paths and file names (such as `.claude/`) are not findings for this scan. The public-text gate does not see file content, so this scan is the only check.
-5. Post once. Get the login with `gh api user --jq .login`. List comments with `gh api --paginate repos/<owner>/<repo>/issues/<n>/comments` and use the numeric `id`. Match a comment whose body's first line is exactly the marker and whose `user.login` is that login; if several match, amend the newest. To amend: `gh api --method PATCH repos/<owner>/<repo>/issues/comments/<id> -F body=@<file>`. Otherwise post new: `gh api repos/<owner>/<repo>/issues/<n>/comments -F body=@<file>`, which returns the id.
+5. Post once. In every `gh api` write call (PATCH or POST), write the `repos/<owner>/<repo>/...` endpoint as a literal endpoint with the real owner and repo substituted into the command text, not a shell variable or substitution, because command-checking hooks may deny write calls whose endpoint they cannot read. Get the login with `gh api user --jq .login`. List comments with `gh api --paginate repos/<owner>/<repo>/issues/<n>/comments` and use the numeric `id`. Match a comment whose body's first line is exactly the marker and whose `user.login` is that login; if several match, amend the newest. To amend: `gh api --method PATCH repos/<owner>/<repo>/issues/comments/<id> -F body=@<file>`. Otherwise post new: `gh api repos/<owner>/<repo>/issues/<n>/comments -F body=@<file>`, which returns the id.
 6. Verify. Re-fetch that comment id and compare the body to the file, ignoring trailing whitespace. Never post a second review comment.
