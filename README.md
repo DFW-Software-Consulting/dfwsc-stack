@@ -2,7 +2,7 @@
 
 Project-local engineering workflows for DFW Software Consulting across Claude Code, Codex, and OpenCode.
 
-`dfwsc-stack` installs one portable set of delivery, context, verification, and review skills, plus native reviewer definitions for each supported agent host. OpenCode also receives a slash command and a safety plugin.
+`dfwsc-stack` installs one portable set of delivery, context, verification, and review skills, plus native reviewer definitions for each supported agent host. OpenCode also receives a slash command and a safety plugin, and Claude Code and Codex receive project hooks that run the same safety gates.
 
 ## What it installs
 
@@ -23,10 +23,13 @@ Project-local engineering workflows for DFW Software Consulting across Claude Co
     ├── dfwsc-review/SKILL.md
     └── dfwsc-verify/SKILL.md
 .codex/agents/dfwsc-reviewer.toml
+.dfwsc/hooks/                         # Claude Code and Codex hook entrypoint, adapters, shared gate lib
+.claude/settings.json                 # DFWSC hook entries merged in (created if absent)
+.codex/hooks.json                     # DFWSC hook entries merged in (created if absent)
 .opencode/
 ├── agents/dfwsc-reviewer.md
 ├── commands/dfwsc.md
-├── plugins/dfwsc-safety/index.js
+├── plugins/dfwsc-safety/          # index.js plus lib/, a committed mirror of .dfwsc/hooks/lib
 └── skills/                           # OpenCode
     ├── dfwsc/SKILL.md
     ├── dfwsc-context/SKILL.md
@@ -36,7 +39,7 @@ Project-local engineering workflows for DFW Software Consulting across Claude Co
 
 The skill bodies are identical across all three hosts and use portable `name` and `description` frontmatter. Platform-specific agent metadata stays in its native directory.
 
-No provider, model, MCP, credential, or global client setting is installed.
+No provider, model, MCP, credential, or global client setting is installed. `.claude/settings.local.json` and `.codex/config.toml` are never read or written.
 
 ## Requirements
 
@@ -95,13 +98,79 @@ git push
 
 The plugin also rejects force pushes, hook bypasses, destructive Git commands, direct pushes to `main` or `master`, and configured unsafe database, delegation, public-text, or read-limit operations.
 
+### Safety gates by host
+
+The same gate library runs in all three hosts: as the OpenCode plugin, and as `sh -c` hooks registered for `PreToolUse`, `Stop`, and `SessionStart` in `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex). Existing entries in those files are preserved; only DFWSC entries are added, updated, or removed.
+
+| Gate | OpenCode | Codex | Claude Code (CLI and desktop) |
+| --- | --- | --- | --- |
+| Destructive Git, force push, hook bypass, push to `main`/`master` | blocks | blocks (Bash) | blocks (Bash) |
+| Verification stamp before push or PR | blocks | blocks (Bash) | blocks (Bash) |
+| Linked-worktree requirement (opt-in) | blocks | blocks (Bash, `apply_patch`) | blocks (Bash, edit tools) |
+| Public Git text, shared database, subagent, read limits (opt-in) | blocks | blocks (Bash, `Agent`, MCP); no read tool | blocks (Bash, `Agent`/`Task`, MCP, `Read`) |
+| Secrets and PR gates (opt-in) | blocks | blocks | blocks |
+| Completion gate on `Stop` (baseline from `SessionStart`) | n.a. | off by default; blocks (re-prompts the agent) when `safety.completion.hosts` includes `codex` | blocks a stop with unverified changes |
+| Delegation / primary-session edit gate | blocks | n.a. | n.a. |
+
+Claude desktop parity with the CLI is unverified: it reads the same project settings file, but the hook behavior there has not been confirmed.
+
+### Gate configuration
+
+Gates read `.dfwsc/config.json` under `safety`. A new install writes explicit values; an existing config is never rewritten, so an older install keeps whatever it had and missing keys take the default below.
+
+| Key | New install | Missing key (old install) |
+| --- | --- | --- |
+| `safety.requireVerificationBeforePush` | `true` | off |
+| `safety.secrets.enabled` | `true` | off |
+| `safety.pr.enabled` | `true` | off |
+| `safety.completion.enabled`, `safety.completion.hosts` | `true`, `["claude"]` | off; when enabled with no `hosts`, every host |
+| `safety.requireLinkedWorktree` | not set | off |
+| `safety.publicText`, `safety.sharedDatabase`, `safety.subagents`, `safety.readLimits` | not set | off |
+
+Config is found at the git toplevel of the working directory first, then the main worktree root, then the project root. A config that exists but is not valid JSON blocks mutating Git and `gh pr` commands until fixed.
+
+### Failure behavior
+
+- Commands that mention `git` or `gh` fail closed: if the hook script or Node.js is missing, or the gate itself errors, the command is blocked with a message on stderr.
+- Everything else fails open: the tool call proceeds.
+- `Stop` and `SessionStart` never block because of an internal error; the completion gate blocks only on a real unverified change.
+- Linked worktrees do not contain the untracked `.dfwsc` directory, so the hook wrapper falls back to the main worktree's copy before using the failure behavior above.
+
+- If the hook script runs but crashes (any exit status other than 0 or 2), `PreToolUse` blocks only when the input mentions `git`/`gh` or is empty; otherwise it proceeds. `Stop` and `SessionStart` proceed with a warning.
+
+### Threat model and limits
+
+The gates guard against agent mistakes and common wrappers, not deliberate obfuscation. They are best-effort guardrails, not a security boundary.
+
+- Anything involving `git` or `gh` that the parser cannot fully resolve is denied.
+- Dynamic commands with no literal `git`/`gh` text, such as `eval "$X"` or `bash -c "$(...)"`, are not inspected.
+- Edits written through the shell (redirects, `sed -i`, scripts) bypass the edit gate.
+- Git text quoted inside another command, such as an `echo`, is treated as a Git command and denied.
+
+- `eval "$X"` and `bash -c "$(...)"` with no literal `git`/`gh` text are not inspected.
+- Script files (`sh x.sh`, `source`, `sh < file`) are not read.
+- Git-config aliases, `gh` aliases and `$G commit` style indirection are not seen.
+- The parser assumes each command succeeds: `false && cd X; git ...` is judged at `X`.
+- `echo`, `printf`, `grep`, `rg`, `cat`, `ls`, `wc`, `head`, `tail` and `test` are treated as not running their arguments.
+- `git push --all`, `git push --mirror` and `push.default=upstream` are not checked against main.
+- The secrets gate does not deny unresolved segments.
+- Edits to files outside any git repository are allowed.
+
+<!-- Known limits: add further items to the list above. -->
+
+### Codex hook trust
+
+Codex skips hooks it has not been told to trust. After `init` or any update, open `/hooks` in Codex and trust the DFWSC hooks; changed hooks stay skipped until re-trusted.
+
 ### Safe updates
 
 The manifest records hashes for stack-owned files. Re-running `init` updates unmodified managed files. If a managed file was customized, installation stops and reports the conflict instead of overwriting it. `.dfwsc/config.json` is project-owned after creation and is never replaced during updates.
 
 ### Uninstall
 
-`uninstall` removes only unmodified files owned by the manifest. Modified files and `.dfwsc/config.json` are preserved.
+`uninstall` removes only unmodified files owned by the manifest and cuts only the DFWSC entries out of `.claude/settings.json` and `.codex/hooks.json`. Modified files and `.dfwsc/config.json` are preserved.
+
+If a DFWSC hook entry cannot be removed (it was edited by hand, the file is not strict JSON, or the file is a symlink), uninstall keeps `.dfwsc/hooks` and the manifest so no hook is left pointing at a missing script, reports each leftover with its path and what to delete, and exits non-zero. Delete the listed entries and run `uninstall` again. `doctor` also flags host hook entries that point at a missing script.
 
 ## OpenCode V2 compatibility
 
