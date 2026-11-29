@@ -224,29 +224,6 @@ test('doctor: ok after install; conflicting (non-zero) when a location holds a c
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('doctor flags OPENCODE_CONFIG and OPENCODE_CONFIG_CONTENT as an open residual', () => {
-  const root = fixture();
-  const saved = { a: process.env.OPENCODE_CONFIG, b: process.env.OPENCODE_CONFIG_CONTENT };
-  try {
-    assert.equal(installProject(root).ok, true);
-    for (const name of ['OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT']) {
-      process.env[name] = '{}';
-      const report = doctorProject(root);
-      const check = report.checks.find((c) => c.name === 'opencode config');
-      assert.equal(report.ok, false, name);
-      assert.equal(check.status, 'conflicting', name);
-      assert.match(check.detail, new RegExp(name));
-      delete process.env[name];
-    }
-    assert.equal(doctorProject(root).ok, true);
-  } finally {
-    for (const [key, name] of [['a', 'OPENCODE_CONFIG'], ['b', 'OPENCODE_CONFIG_CONTENT']]) {
-      if (saved[key] === undefined) delete process.env[name]; else process.env[name] = saved[key];
-    }
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 // ---- plugin backstop ---------------------------------------------------------------------
 
 async function harness(directory) {
@@ -337,4 +314,135 @@ test('shell rule: reading the path and unrelated opencode/curl calls are allowed
     'curl http://127.0.0.1:4096/api/session',
     'echo experimental/automation',
   ]) assert.equal(inspectCommand(command), null, command);
+});
+
+// ---- review fixes ------------------------------------------------------------------------
+
+test('plugin: multi-line and destructured automation access in execute code is denied', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dfwsc-ocauto-plugin-'));
+  try {
+    const run = await harness(dir);
+    for (const source of [
+      'await tools\n  .automation.create({})',
+      'await tools.\nautomation.create({})',
+      'await tools\r\n.automation\r\n.create({})',
+      'await tools[\n  "automation"\n].create({})',
+      'await tools?.\n  automation.create({})',
+      'const { automation } = tools; await automation.create({})',
+      'const {\n  shell,\n  automation: a,\n} = tools\nawait a.create({})',
+      'const { automation } = await tools',
+      'fetch(`http://h/api/experimental/\nautomation`)'.replace('/\nauto', '/auto'),
+    ]) {
+      assert.match(await run(code(source)), /^\[dfwsc-safety:automation\]/, JSON.stringify(source));
+    }
+    for (const source of [
+      'const { shell } = tools\nreturn await shell({ command: "ls" })',
+      '// automation\nreturn tools.shell({ command: "ls" })',
+      'const automate = 1; const myautomation = 2; return automate + myautomation',
+    ]) assert.equal(await run(code(source)), null, JSON.stringify(source));
+    // a string field other than `code` is inspected too
+    assert.match(await run({ tool: 'execute', input: { script: 'tools\n.automation.list()' } }), /dfwsc-safety:automation/);
+    assert.match(await run({ tool: 'execute', input: { nested: { deep: ['tools.automation.list()'] } } }), /dfwsc-safety:automation/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('plugin: the lib-load-failure branch still denies automation tools and execute code', async () => {
+  const lib = join(import.meta.dirname, '../templates/.opencode/plugins/dfwsc-safety/lib/core.mjs');
+  const original = readFileSync(lib);
+  // Load a private copy of the plugin whose lib directory is missing, so the dynamic imports fail.
+  const base = mkdtempSync(join(tmpdir(), 'dfwsc-ocauto-nolib-'));
+  try {
+    mkdirSync(join(base, 'p'), { recursive: true });
+    writeFileSync(join(base, 'p/index.js'), readFileSync(join(import.meta.dirname, '../templates/.opencode/plugins/dfwsc-safety/index.js')));
+    const broken = (await import(`${join(base, 'p/index.js')}?nolib`)).default;
+    const hooks = [];
+    await broken.setup({ location: { directory: base }, tool: { hook: async (n, cb) => { hooks.push([n, cb]); } }, session: { hook: async () => {} } });
+    const run = async (event) => { try { for (const [n, cb] of hooks) if (n === 'execute.before') await cb(event); return null; } catch (e) { return e.message; } };
+    assert.equal(hooks.filter(([n]) => n === 'execute.before').length, 1, 'fallback hook only');
+    assert.match(await run({ tool: 'shell', input: { command: 'git status' } }), /dfwsc-safety:load/);
+    assert.match(await run(code('await tools.automation.create({})')), /^\[dfwsc-safety:automation\]/);
+    assert.match(await run(code('const { automation } = tools')), /^\[dfwsc-safety:automation\]/);
+    assert.match(await run({ tool: 'automation_create', input: {} }), /^\[dfwsc-safety:automation\]/);
+    assert.equal(await run(code('return 1')), null);
+  } finally {
+    assert.ok(readFileSync(lib).equals(original));
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+for (const [label, original, expected] of [
+  ['empty object', '{}', null],
+  ['empty object with newline', '{}\n', null],
+  ['tab-indented', '{\n\t"model": "x/y",\n\t"permission": {\n\t\t"bash": "ask"\n\t}\n}\n', null],
+  ['CRLF', '{\r\n  "model": "x/y"\r\n}\r\n', null],
+  ['no trailing newline', '{\n  "model": "x/y"\n}', null],
+  ['single line', '{"model":"x/y"}', null],
+]) {
+  test(`merge edge: ${label} stays valid, preserves other bytes, reinstalls identically and uninstalls to the original`, () => {
+    const root = fixture();
+    try {
+      put(root, OC, original);
+      const first = installProject(root);
+      assert.equal(first.ok, true, JSON.stringify(first));
+      const text = get(root, OC);
+      const parsed = JSON.parse(text);
+      assert.equal(parsed.automations, false);
+      assert.deepEqual(parsed.tools, { execute: false });
+      if (parsed.model) assert.equal(parsed.model, 'x/y');
+      if (label === 'CRLF') assert.ok(!/(^|[^\r])\n/.test(text), 'no bare LF in a CRLF file');
+      if (label === 'tab-indented') assert.match(text, /\n\t"automations": false/);
+      assert.equal(installProject(root).changes.length, 0);
+      assert.equal(get(root, OC), text);
+      assert.equal(uninstallProject(root).ok, true);
+      assert.equal(get(root, OC), original);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+}
+
+function withEnv(values, fn) {
+  const names = ['OPENCODE_CONFIG', 'OPENCODE_CONFIG_CONTENT'];
+  const saved = Object.fromEntries(names.map((n) => [n, process.env[n]]));
+  for (const n of names) delete process.env[n];
+  Object.assign(process.env, values);
+  try { return fn(); } finally {
+    for (const n of names) if (saved[n] === undefined) delete process.env[n]; else process.env[n] = saved[n];
+  }
+}
+const ocCheck = (root) => doctorProject(root).checks.find((c) => c.name === 'opencode config');
+
+test('doctor env: OPENCODE_CONFIG_CONTENT and OPENCODE_CONFIG are inspected, not failed just for being set', () => {
+  const root = fixture();
+  try {
+    assert.equal(installProject(root).ok, true);
+    put(root, '../env-ok.json', '{"model": "x/y", "automations": false, "tools": {"execute": false}}');
+    put(root, '../env-bad.json', '{"automations": true}');
+    put(root, '../env-bad2.json', '{"tools": {"execute": true}}');
+    put(root, '../env-junk.json', '{ nope');
+    const at = (name) => join(root, '..', name);
+    // untouched or compliant: fine
+    withEnv({ OPENCODE_CONFIG_CONTENT: '{"model":"x/y"}' }, () => assert.equal(ocCheck(root).ok, true));
+    withEnv({ OPENCODE_CONFIG_CONTENT: '{"automations":false,"tools":{"execute":false}}' }, () => assert.equal(ocCheck(root).ok, true));
+    withEnv({ OPENCODE_CONFIG: at('env-ok.json') }, () => assert.equal(ocCheck(root).ok, true));
+    // conflicting values
+    withEnv({ OPENCODE_CONFIG_CONTENT: '{"automations":true}' }, () => {
+      const c = ocCheck(root);
+      assert.equal(c.status, 'conflicting');
+      assert.equal(doctorProject(root).ok, false);
+      assert.match(c.detail, /OPENCODE_CONFIG_CONTENT/);
+    });
+    withEnv({ OPENCODE_CONFIG_CONTENT: '{"tools":{"execute":true}}' }, () => assert.equal(ocCheck(root).status, 'conflicting'));
+    withEnv({ OPENCODE_CONFIG: at('env-bad.json') }, () => assert.equal(ocCheck(root).status, 'conflicting'));
+    withEnv({ OPENCODE_CONFIG: at('env-bad2.json') }, () => assert.equal(ocCheck(root).status, 'conflicting'));
+    // cannot inspect: unknown
+    for (const env of [{ OPENCODE_CONFIG_CONTENT: '{ nope' }, { OPENCODE_CONFIG: at('env-junk.json') }, { OPENCODE_CONFIG: at('missing.json') }]) {
+      withEnv(env, () => {
+        const c = ocCheck(root);
+        assert.equal(c.status, 'unknown', JSON.stringify(env));
+        assert.equal(c.ok, false);
+        assert.equal(doctorProject(root).ok, false);
+        assert.match(c.detail, /OPENCODE_CONFIG/);
+      });
+    }
+    assert.equal(withEnv({}, () => doctorProject(root).ok), true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

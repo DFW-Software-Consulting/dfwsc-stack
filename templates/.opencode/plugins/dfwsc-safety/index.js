@@ -9,16 +9,24 @@ const guarded = /(?:^|[^A-Za-z0-9_])(?:git|gh)(?:[^A-Za-z0-9_]|$)/i
 // hook never sees. opencode.json turns both off; this is the backstop. It does not depend on the lib or on
 // any safety flag, so it also applies when the lib failed to load.
 const automationTool = /^(?:tools\.)?automation(?:[._]|$)/i
-const automationCode = /tools\s*(?:\?\.|\.|\[)[\s'"\\]*automation|experimental\/automation/i
+// Matched against raw string values (real newlines, not JSON-escaped ones): `tools` followed by `.`, `?.`
+// or `[` and `automation` (whitespace and newlines allowed between), destructuring of `automation` out of
+// `tools`, or the HTTP route. Aliasing `tools` into another variable is not caught; the config keys are the
+// primary control.
+const automationCode = /\btools\s*(?:\?\.|\.|\[)\s*['"`]?\s*automation\b|\{[^{}]*\bautomation\b[^{}]*\}\s*=\s*(?:await\s+)?tools\b|experimental\/automation/i
+
+function stringsOf(value, out = [], depth = 0) {
+  if (typeof value === 'string') out.push(value)
+  else if (depth < 8 && value && typeof value === 'object') {
+    for (const child of Object.values(value)) stringsOf(child, out, depth + 1)
+  }
+  return out
+}
 
 function automationViolation(event) {
   const tool = typeof event.tool === 'string' ? event.tool : ''
-  let hit = automationTool.test(tool)
-  if (!hit && tool === 'execute') {
-    let text = ''
-    try { text = JSON.stringify(event.input ?? {}) } catch { text = String(event.input) }
-    hit = automationCode.test(text)
-  }
+  const hit = automationTool.test(tool)
+    || (tool === 'execute' && stringsOf(event.input).some((text) => automationCode.test(text)))
   return hit
     ? new Error('[dfwsc-safety:automation] Automations are disabled by the DFWSC safety guard: they schedule commands that bypass the shell checks. Run the command directly with the shell tool.')
     : null

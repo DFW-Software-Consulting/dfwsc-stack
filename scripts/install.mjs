@@ -388,16 +388,38 @@ export function doctorProject(target) {
       let health = rootCfg.symlink ? { status: 'conflicting', detail: `${OPENCODE_CONFIG} is a symlink; not inspected` }
         : inspectOpenCodeConfig(rootCfg.content ? rootCfg.content.toString('utf8') : null, OPENCODE_CONFIG);
       const others = [];
+      let conflicting = health.status === 'conflicting';
+      let unknown = false;
       for (const path of [OPENCODE_OTHER_CONFIGS.jsonc, OPENCODE_OTHER_CONFIGS.dotted]) {
         const { content, symlink } = readHost(root, path);
         if (!content && !symlink) continue;
         const outcome = path === OPENCODE_OTHER_CONFIGS.jsonc ? openCodeJsoncConflict(path)
           : checkOpenCodeConfig(symlink ? followSymlink(root, path) : content.toString('utf8'), path);
-        if (!outcome.ok) others.push(outcome.reason);
+        if (!outcome.ok) { conflicting = true; others.push(outcome.reason); }
       }
-      const envSet = OPENCODE_ENV_OVERRIDES.filter((name) => process.env[name]);
-      if (envSet.length) others.push(`${envSet.join(' and ')} set: environment config can override opencode.json and re-enable automations; unset it or verify its contents. The bypass may be open.`);
-      if (others.length) health = { status: 'conflicting', detail: [health.status === 'ok' ? '' : health.detail, ...others].filter(Boolean).join(' ') };
+      // Environment config can override opencode.json: inspect what it sets rather than failing on presence.
+      for (const name of OPENCODE_ENV_OVERRIDES) {
+        const raw = process.env[name];
+        if (!raw) continue;
+        let text = raw;
+        if (name === 'OPENCODE_CONFIG') {
+          try { text = readFileSync(resolve(root, raw), 'utf8'); } catch (error) {
+            unknown = true;
+            others.push(`${name} names ${raw}, which cannot be read (${error.code ?? error.message}); its automation settings are unknown. The bypass may be open.`);
+            continue;
+          }
+        }
+        const outcome = checkOpenCodeConfig(text, name);
+        if (outcome.ok) continue;
+        if (/not strict JSON/.test(outcome.reason)) {
+          unknown = true;
+          others.push(`${name} cannot be parsed as JSON; its automation settings are unknown. The bypass may be open.`);
+        } else { conflicting = true; others.push(outcome.reason); }
+      }
+      if (others.length) {
+        const status = conflicting ? 'conflicting' : (unknown ? 'unknown' : health.status);
+        health = { status, detail: [health.status === 'ok' ? '' : health.detail, ...others].filter(Boolean).join(' ') };
+      }
       entry(health.status, health.detail);
     }
     for (const [host, { path }] of Object.entries(HOSTS)) {

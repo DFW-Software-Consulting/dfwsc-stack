@@ -172,10 +172,11 @@ The gates guard against agent mistakes and common wrappers, not deliberate obfus
 - The pull request gate compares against the local remote-tracking ref; if the branch was pushed from elsewhere, run `git fetch` first or the gate reports it as not pushed.
 - Edits to files outside any git repository are allowed.
 - Code Mode and automations (OpenCode): the HTTP route `/api/experimental/automation` was only confirmed blocked when scoped to the project directory; an unscoped request is not covered by `opencode.json`, and the shell rule only sees literal HTTP-client commands.
-- Environment config (`OPENCODE_CONFIG`, `OPENCODE_CONFIG_CONTENT`) can override `opencode.json`; `doctor` flags them when set but cannot stop them.
+- Environment config (`OPENCODE_CONFIG`, `OPENCODE_CONFIG_CONTENT`) can override `opencode.json`; `doctor` inspects what they set (conflicting if they turn automations or Code Mode on, unknown if unreadable) but cannot stop them.
 - `opencode.json` is a normal tracked file: until it is committed, linked worktrees and fresh clones do not have it.
 - A user-set conflicting value is left in place (never overwritten), so the bypass stays open until it is fixed by hand.
-- The `execute` backstop matches code text, so indirect access (`const t = tools; t.automation`) is not seen; the config keys are the primary control.
+- Aliasing `tools` into another variable inside `execute` code (`const t = tools; t.automation`) is not caught by the backstop; the config setting is the primary defence. Direct, multi-line, bracket, optional-chain and destructured access is matched.
+- With `execute` disabled, OpenCode exposes `opencode_*` management tools (worktree, session, models) as direct tools; they pass through the hook as unknown tools.
 
 <!-- Known limits: add further items to the list above. -->
 
