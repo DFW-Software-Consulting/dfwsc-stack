@@ -446,3 +446,52 @@ test('doctor env: OPENCODE_CONFIG_CONTENT and OPENCODE_CONFIG are inspected, not
     assert.equal(withEnv({}, () => doctorProject(root).ok), true);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+// ---- PR review round ---------------------------------------------------------------------
+
+test('plugin: combined optional-chain and bracket forms, and template-literal brackets, are denied', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dfwsc-ocauto-plugin-'));
+  try {
+    const run = await harness(dir);
+    for (const source of [
+      'await tools?.["automation"].create({})',
+      "await tools?.['automation'].create({})",
+      'await tools?.[`automation`].create({})',
+      'await tools[`automation`].create({})',
+      'await tools\n  ?.\n  [\n  "automation"\n  ].create({})',
+      'await tools ?. [ `automation` ] . list()',
+      'await tools\r\n[\r\n`automation`\r\n].list()',
+    ]) assert.match(await run(code(source)), /^\[dfwsc-safety:automation\]/, JSON.stringify(source));
+    for (const source of [
+      'return await tools?.["shell"]({ command: "ls" })',
+      'return await tools[`shell`]({ command: "ls" })',
+      'return tools?.["myautomation"]',
+    ]) assert.equal(await run(code(source)), null, JSON.stringify(source));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('incomplete uninstall keeps the opencode.json keys and record; a later complete uninstall removes them', () => {
+  const root = fixture();
+  try {
+    const original = put(root, OC, `${JSON.stringify({ model: 'x/y' }, null, 2)}\n`);
+    assert.equal(installProject(root).ok, true);
+    const installed = get(root, OC);
+    // a hand-edited hook entry that uninstall cannot remove makes the uninstall incomplete
+    const settingsFile = '.claude/settings.json';
+    const settings = JSON.parse(get(root, settingsFile));
+    settings.hooks.PreToolUse[0].hooks[0].command += ' # edited';
+    put(root, settingsFile, `${JSON.stringify(settings, null, 2)}\n`);
+    const partial = uninstallProject(root);
+    assert.equal(partial.ok, false, JSON.stringify(partial));
+    assert.equal(get(root, OC), installed);
+    assert.deepEqual(manifest(root).opencode.created, ['automations', 'tools', 'tools.execute']);
+    // the user deletes the leftover entry, then uninstall completes
+    const fixed = JSON.parse(get(root, settingsFile));
+    delete fixed.hooks.PreToolUse[0].hooks[0].command;
+    fixed.hooks.PreToolUse.splice(0, 1);
+    put(root, settingsFile, `${JSON.stringify(fixed, null, 2)}\n`);
+    const done = uninstallProject(root);
+    assert.equal(done.ok, true, JSON.stringify(done));
+    assert.equal(get(root, OC), original);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

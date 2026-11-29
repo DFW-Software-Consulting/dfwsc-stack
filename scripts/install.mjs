@@ -576,20 +576,6 @@ export function uninstallProject(target, { dryRun = false } = {}) {
       operations.push({ path, content: outcome.text === null ? null : Buffer.from(outcome.text) });
       if (outcome.text === null) emptyDirectories.push(dirname(safePath(root, path)));
     }
-    // opencode.json: only keys the manifest recorded as ours (and that still hold our value) come out.
-    const ocRecord = manifest.opencode;
-    if (ocRecord) {
-      const { content: current, symlink } = readHost(root, OPENCODE_CONFIG);
-      if (symlink) result.warnings.push(`Left ${OPENCODE_CONFIG} untouched: it is a symlink (or sits under one).`);
-      else if (current) {
-        const outcome = unmergeOpenCodeConfig(current.toString('utf8'), { createdFile: ocRecord.createdFile === true, created: ocRecord.created, name: OPENCODE_CONFIG });
-        if (!outcome.ok) result.warnings.push(`Left ${OPENCODE_CONFIG} untouched: ${outcome.reason}`);
-        else {
-          result.warnings.push(...outcome.warnings);
-          if (outcome.changed) operations.push({ path: OPENCODE_CONFIG, content: outcome.text === null ? null : Buffer.from(outcome.text) });
-        }
-      }
-    }
     if (leftovers.length) {
       // A host file still points at the hook script: keep it (and the manifest, so uninstall can be re-run).
       for (let i = operations.length - 1; i >= 0; i -= 1) {
@@ -600,6 +586,20 @@ export function uninstallProject(target, { dryRun = false } = {}) {
       result.error = `Uninstall incomplete: ${leftovers.length} hook entr${leftovers.length === 1 ? 'y' : 'ies'} could not be removed, so .dfwsc/hooks was kept. Delete them (see leftovers), then run uninstall again.`;
       result.warnings.push(...leftovers.map(({ path, detail }) => `Leftover in ${path}: ${detail}`));
     } else {
+      // opencode.json: only on a complete uninstall (the guard stays while hooks/plugin do); only keys the manifest recorded as ours (and that still hold our value) come out.
+      const ocRecord = manifest.opencode;
+      if (ocRecord) {
+        const { content: current, symlink } = readHost(root, OPENCODE_CONFIG);
+        if (symlink) result.warnings.push(`Left ${OPENCODE_CONFIG} untouched: it is a symlink (or sits under one).`);
+        else if (current) {
+          const outcome = unmergeOpenCodeConfig(current.toString('utf8'), { createdFile: ocRecord.createdFile === true, created: ocRecord.created, name: OPENCODE_CONFIG });
+          if (!outcome.ok) result.warnings.push(`Left ${OPENCODE_CONFIG} untouched: ${outcome.reason}`);
+          else {
+            result.warnings.push(...outcome.warnings);
+            if (outcome.changed) operations.push({ path: OPENCODE_CONFIG, content: outcome.text === null ? null : Buffer.from(outcome.text) });
+          }
+        }
+      }
       operations.push({ path: manifestName, content: null });
     }
     result.changes = operations.map(({ path, content }) => ({ path, action: content === null ? 'remove' : 'update' }));

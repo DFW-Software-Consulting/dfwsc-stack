@@ -13,7 +13,7 @@ const automationTool = /^(?:tools\.)?automation(?:[._]|$)/i
 // or `[` and `automation` (whitespace and newlines allowed between), destructuring of `automation` out of
 // `tools`, or the HTTP route. Aliasing `tools` into another variable is not caught; the config keys are the
 // primary control.
-const automationCode = /\btools\s*(?:\?\.|\.|\[)\s*['"`]?\s*automation\b|\{[^{}]*\bautomation\b[^{}]*\}\s*=\s*(?:await\s+)?tools\b|experimental\/automation/i
+const automationCode = /\btools\s*(?:\?\.\s*\[|\?\.|\.|\[)\s*['"`]?\s*automation\b|\{[^{}]*\bautomation\b[^{}]*\}\s*=\s*(?:await\s+)?tools\b|experimental\/automation/i
 
 function stringsOf(value, out = [], depth = 0) {
   if (typeof value === 'string') out.push(value)
