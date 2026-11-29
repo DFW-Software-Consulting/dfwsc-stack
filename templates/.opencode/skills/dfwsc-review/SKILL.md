@@ -46,9 +46,9 @@ PR mode reports; it does not edit the repository.
 2. Review using the review priorities and rules above, against the PR title and body as the requested outcome. Do not run the local fix and re-check steps.
 3. Write the report to a temp file. The first line of the body is exactly this hidden marker:
 
-   ```
-   <!-- dfwsc-review -->
-   ```
+```
+<!-- dfwsc-review -->
+```
 
    Then:
    - a heading;
