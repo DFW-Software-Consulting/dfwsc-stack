@@ -1,0 +1,323 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { hookCommand } from '../scripts/host-config.mjs';
+import { handle } from '../templates/.dfwsc/hooks/dfwsc-hook.mjs';
+import { normalize as normalizeClaude } from '../templates/.dfwsc/hooks/adapters/claude.mjs';
+import { normalize as normalizeCodex } from '../templates/.dfwsc/hooks/adapters/codex.mjs';
+
+const hook = resolve(import.meta.dirname, '../templates/.dfwsc/hooks/dfwsc-hook.mjs');
+
+function repo(config) {
+  const root = mkdtempSync(join(tmpdir(), 'dfwsc-hook-'));
+  spawnSync('git', ['init', '-q'], { cwd: root });
+  if (config) {
+    mkdirSync(join(root, '.dfwsc'));
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify(config));
+  }
+  return root;
+}
+
+function run(host, payload, cwd) {
+  return spawnSync('node', [hook, host], { cwd, input: typeof payload === 'string' ? payload : JSON.stringify(payload), encoding: 'utf8' });
+}
+
+for (const host of ['claude', 'codex']) {
+  test(`${host}: force push is denied with the host deny JSON`, () => {
+    const root = repo();
+    try {
+      const result = run(host, {
+        cwd: root, tool_name: 'Bash', tool_input: { command: 'git push --force origin feature' },
+        hook_event_name: 'PreToolUse', session_id: 's1',
+      }, root);
+      assert.equal(result.status, 0, result.stderr);
+      const out = JSON.parse(result.stdout);
+      assert.equal(out.hookSpecificOutput.hookEventName, 'PreToolUse');
+      assert.equal(out.hookSpecificOutput.permissionDecision, 'deny');
+      assert.match(out.hookSpecificOutput.permissionDecisionReason, /Force pushes/);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test(`${host}: an ordinary command is allowed silently`, () => {
+    const root = repo();
+    try {
+      const result = run(host, { cwd: root, tool_name: 'Bash', tool_input: { command: 'ls' }, hook_event_name: 'PreToolUse' }, root);
+      assert.equal(result.status, 0);
+      assert.equal(result.stdout, '');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test(`${host}: malformed input that mentions git fails closed, otherwise fails open`, () => {
+    const root = repo();
+    try {
+      const closed = run(host, '{ not json git push', root);
+      assert.equal(closed.status, 2);
+      assert.match(closed.stderr, /dfwsc-hook/);
+      const open = run(host, '{ not json', root);
+      assert.equal(open.status, 0);
+      assert.match(open.stderr, /dfwsc-hook/);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test(`${host}: a thrown evaluator error exits 2 for git and 0 otherwise`, async () => {
+    const evaluate = () => { throw new Error('boom'); };
+    const git = await handle(host, JSON.stringify({ cwd: '/', tool_name: 'Bash', tool_input: { command: 'git status' }, hook_event_name: 'PreToolUse' }), { evaluate });
+    assert.equal(git.code, 2);
+    assert.match(git.stderr, /boom/);
+    const other = await handle(host, JSON.stringify({ cwd: '/', tool_name: 'Bash', tool_input: { command: 'ls' }, hook_event_name: 'PreToolUse' }), { evaluate });
+    assert.equal(other.code, 0);
+    assert.match(other.stderr, /boom/);
+  });
+
+  test(`${host}: Stop block is emitted and stop_hook_active allows`, async () => {
+    // the core's completion gate allows when stopHookActive is set; the fake mirrors that contract
+    const evaluate = (event) => (event.stopHookActive
+      ? { decision: 'allow', gate: null, reason: null }
+      : { decision: 'block', gate: 'completion', reason: 'unverified changes' });
+    const stop = { cwd: '/', hook_event_name: 'Stop', session_id: 's1' };
+    const blocked = await handle(host, JSON.stringify(stop), { evaluate });
+    assert.equal(blocked.code, 0);
+    assert.deepEqual(JSON.parse(blocked.stdout), { decision: 'block', reason: 'unverified changes' });
+    const active = await handle(host, JSON.stringify({ ...stop, stop_hook_active: true }), { evaluate });
+    assert.equal(active.code, 0);
+    assert.equal(active.stdout, '');
+  });
+}
+
+test('claude adapter maps tools', () => {
+  const base = { cwd: '/p', hook_event_name: 'PreToolUse' };
+  assert.equal(normalizeClaude({ ...base, tool_name: 'Bash', tool_input: { command: 'ls' } }).kind, 'shell');
+  const edit = normalizeClaude({ ...base, tool_name: 'Write', tool_input: { file_path: '/p/a.js' } });
+  assert.equal(edit.tool, 'edit');
+  assert.deepEqual(edit.input.paths, ['/p/a.js']);
+  const read = normalizeClaude({ ...base, tool_name: 'Read', tool_input: { file_path: '/p/a.js', limit: 50 } });
+  assert.equal(read.tool, 'read');
+  assert.equal(read.input.limit, 50);
+  const agent = normalizeClaude({ ...base, tool_name: 'Agent', tool_input: { prompt: 'x', model: 'haiku' } });
+  assert.equal(agent.tool, 'subagent');
+  assert.equal(agent.input.model, 'haiku');
+  assert.equal(normalizeClaude({ ...base, tool_name: 'mcp__db__execute_sql', tool_input: { query: 'select 1' } }).tool, 'mcp__db__execute_sql');
+});
+
+test('codex adapter extracts apply_patch paths relative to cwd', () => {
+  const patch = '*** Begin Patch\n*** Add File: src/new.js\n+x\n*** Update File: /abs/b.js\n@@\n-a\n+b\n*** Delete File: old.txt\n*** End Patch\n';
+  const event = normalizeCodex({ cwd: '/p', tool_name: 'apply_patch', tool_input: { command: patch }, hook_event_name: 'PreToolUse', turn_id: 't' });
+  assert.equal(event.tool, 'edit');
+  assert.deepEqual(event.input.paths, ['/p/src/new.js', '/abs/b.js', '/p/old.txt']);
+  assert.equal(event.input.path, '/p/src/new.js');
+});
+
+test('codex: apply_patch into a primary checkout is denied by the worktree gate', () => {
+  const root = repo({ safety: { requireLinkedWorktree: true } });
+  try {
+    const result = run('codex', {
+      cwd: root, tool_name: 'apply_patch', hook_event_name: 'PreToolUse',
+      tool_input: { command: '*** Begin Patch\n*** Add File: a.txt\n+x\n*** End Patch\n' },
+    }, root);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+for (const host of ['claude', 'codex']) {
+  test(`${host}: launch wrapper with the script missing blocks only git/gh`, () => {
+    const root = mkdtempSync(join(tmpdir(), 'dfwsc-wrap-'));
+    try {
+      const command = hookCommand(host, 'PreToolUse');
+      assert.match(command, /dfwsc-hook/);
+      const env = { ...process.env, CLAUDE_PROJECT_DIR: root };
+      const go = (cmd) => spawnSync('sh', ['-c', command], {
+        cwd: root, env, encoding: 'utf8',
+        input: JSON.stringify({ cwd: root, tool_name: 'Bash', tool_input: { command: cmd }, hook_event_name: 'PreToolUse' }),
+      });
+      const blocked = go('git push origin x');
+      assert.equal(blocked.status, 2);
+      assert.match(blocked.stderr, /dfwsc-hook/);
+      assert.equal(go('ls').status, 0);
+      assert.equal(spawnSync('sh', ['-c', hookCommand(host, 'Stop')], { cwd: root, env, input: '{"hook_event_name":"Stop"}', encoding: 'utf8' }).status, 0);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+}
+
+test('claude Stop through the real core: stop_hook_active allows, disabled completion allows', () => {
+  const root = repo({ safety: { completion: { enabled: true, hosts: ['claude'] } } });
+  try {
+    const stop = { cwd: root, hook_event_name: 'Stop', session_id: 's', stop_hook_active: true };
+    const result = run('claude', stop, root);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, '');
+    const codexResult = run('codex', { ...stop, stop_hook_active: false }, root);
+    assert.equal(codexResult.stdout, '');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------- review findings A1-A6
+function malformedRepo() {
+  const root = mkdtempSync(join(tmpdir(), 'dfwsc-bad-'));
+  spawnSync('git', ['init', '-q'], { cwd: root });
+  mkdirSync(join(root, '.dfwsc'));
+  writeFileSync(join(root, '.dfwsc/config.json'), '{ not json');
+  return root;
+}
+
+for (const host of ['claude', 'codex']) {
+  test(`A1 ${host}: empty stdin on PreToolUse exits 2 with a reason; on Stop exits 0 with a warning`, () => {
+    const root = repo();
+    try {
+      const closed = run(host, '', root);
+      assert.equal(closed.status, 2);
+      assert.match(closed.stderr, /dfwsc-hook: .*stdin/i);
+      const stop = run(host, '{"hook_event_name":"Stop"', root);
+      assert.equal(stop.status, 0);
+      assert.match(stop.stderr, /dfwsc-hook/);
+      const viaArg = spawnSync('node', [hook, host, 'Stop'], { cwd: root, input: '', encoding: 'utf8' });
+      assert.equal(viaArg.status, 0);
+      assert.match(viaArg.stderr, /dfwsc-hook/);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test(`A3 ${host}: a Stop internal failure never exits 2, even when the payload mentions git`, async () => {
+    const evaluate = () => { throw new Error('boom'); };
+    const payload = { cwd: '/', hook_event_name: 'Stop', session_id: 's', last_assistant_message: 'ran git push and gh pr create' };
+    const result = await handle(host, JSON.stringify(payload), { evaluate });
+    assert.equal(result.code, 0);
+    assert.match(result.stderr, /boom/);
+    const garbled = await handle(host, '{"hook_event_name":"Stop", git push', { evaluate });
+    assert.equal(garbled.code, 0);
+  });
+
+  test(`A2 ${host}: a malformed config denies mutating git and gh pr, allows the rest`, () => {
+    const root = malformedRepo();
+    try {
+      const go = (command) => run(host, { cwd: root, tool_name: 'Bash', tool_input: { command }, hook_event_name: 'PreToolUse' }, root);
+      const mutating = ['git commit -m x', 'git push origin f', 'git merge x', 'git rebase main', 'git reset HEAD~1', 'git cherry-pick abc',
+        'git revert abc', 'git pull', 'git tag v1', 'git branch -d x', 'git checkout main', 'git switch main',
+        'git stash', 'git am p.patch', 'git -C . commit -m x', 'gh pr view 3'];
+      for (const command of mutating) {
+        const result = go(command);
+        assert.equal(result.status, 0, command);
+        const out = JSON.parse(result.stdout || '{}');
+        assert.equal(out.hookSpecificOutput?.permissionDecision, 'deny', command);
+        assert.match(out.hookSpecificOutput.permissionDecisionReason, /\.dfwsc\/config\.json/, command);
+      }
+      // static rules keep precedence over the config deny for forced branch deletion
+      const forced = JSON.parse(go('git branch -D x').stdout);
+      assert.match(forced.hookSpecificOutput.permissionDecisionReason, /branch-delete/);
+      for (const command of ['ls', 'git status', 'git diff', 'git log', 'git branch', 'git branch -a', 'gh issue list']) {
+        const result = go(command);
+        assert.equal(result.status, 0, command);
+        assert.equal(result.stdout, '', command);
+      }
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+}
+
+test('A5 config resolves from a linked worktree, then the main worktree, then the project root', async () => {
+  const { loadConfig } = await import('../templates/.dfwsc/hooks/lib/config.mjs');
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-cfg-')));
+  const sh = (cwd, ...args) => assert.equal(spawnSync('git', args, { cwd, encoding: 'utf8' }).status, 0, args.join(' '));
+  try {
+    const main = join(root, 'main');
+    mkdirSync(main);
+    sh(main, 'init', '-q');
+    sh(main, 'config', 'user.name', 't');
+    sh(main, 'config', 'user.email', 't@example.invalid');
+    // config is NOT committed, so a fresh linked worktree does not contain it
+    mkdirSync(join(main, '.dfwsc'));
+    writeFileSync(join(main, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, marker: 'main' }));
+    writeFileSync(join(main, 'a.txt'), 'a');
+    sh(main, 'add', 'a.txt');
+    sh(main, 'commit', '-q', '-m', 'x');
+    const linked = join(root, 'linked');
+    sh(main, 'worktree', 'add', '-q', '-b', 'feat', linked);
+    assert.equal(loadConfig(linked, linked).value.marker, 'main');
+    // a config inside the linked worktree wins
+    mkdirSync(join(linked, '.dfwsc'));
+    writeFileSync(join(linked, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, marker: 'linked' }));
+    assert.equal(loadConfig(linked, linked).value.marker, 'linked');
+    // project root is the last resort when git gives nothing
+    const plain = join(root, 'plain');
+    mkdirSync(join(plain, '.dfwsc'), { recursive: true });
+    writeFileSync(join(plain, '.dfwsc/config.json'), JSON.stringify({ marker: 'plain' }));
+    assert.equal(loadConfig(plain, plain).value.marker, 'plain');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+for (const [host, normalize] of [['claude', normalizeClaude], ['codex', normalizeCodex]]) {
+  test(`A6 ${host}: SessionStart maps to phase session-start`, () => {
+    const event = normalize({ cwd: '/p', hook_event_name: 'SessionStart', session_id: 's1' });
+    assert.equal(event.phase, 'session-start');
+    assert.equal(event.sessionId, 's1');
+  });
+}
+
+test('A6 core routes session-start to the completion snapshot so the first Stop can block (needs batch B)', () => {
+  const root = repo({ safety: { completion: { enabled: true } } });
+  try {
+    const sh = (...args) => assert.equal(spawnSync('git', args, { cwd: root, encoding: 'utf8' }).status, 0);
+    sh('config', 'user.name', 't');
+    sh('config', 'user.email', 't@example.invalid');
+    writeFileSync(join(root, 'a.txt'), 'a');
+    sh('add', '.');
+    sh('commit', '-q', '-m', 'x');
+    const start = run('claude', { cwd: root, hook_event_name: 'SessionStart', session_id: 'sess' }, root);
+    assert.equal(start.status, 0, start.stderr);
+    assert.equal(start.stdout, '');
+    writeFileSync(join(root, 'a.txt'), 'changed');
+    const stop = run('claude', { cwd: root, hook_event_name: 'Stop', session_id: 'sess' }, root);
+    assert.equal(stop.status, 0, stop.stderr);
+    assert.equal(JSON.parse(stop.stdout).decision, 'block');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// ---------------------------------------------------------------- cross-platform gate fixes
+test('codex apply_patch: Move to targets are included in paths', () => {
+  const patch = '*** Begin Patch\n*** Update File: a.js\n*** Move to: moved/b.js\n@@\n-a\n+b\n*** End Patch\n';
+  const event = normalizeCodex({ cwd: '/p', tool_name: 'apply_patch', tool_input: { command: patch }, hook_event_name: 'PreToolUse' });
+  assert.deepEqual(event.input.paths, ['/p/a.js', '/p/moved/b.js']);
+});
+
+test('malformed config: gh -R o/r pr create is denied', () => {
+  const root = malformedRepo();
+  try {
+    for (const command of ['gh -R o/r pr create --title x', 'gh --repo o/r pr create', 'gh --hostname h pr create']) {
+      const result = run('claude', { cwd: root, tool_name: 'Bash', tool_input: { command }, hook_event_name: 'PreToolUse' }, root);
+      assert.equal(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision, 'deny', command);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// Copy the shipped hooks dir, optionally break it, and run the entrypoint from the copy.
+function brokenHooks(damage) {
+  const dir = mkdtempSync(join(tmpdir(), 'dfwsc-boot-'));
+  cpSync(resolve(import.meta.dirname, '../templates/.dfwsc/hooks'), join(dir, 'hooks'), { recursive: true });
+  damage(join(dir, 'hooks'));
+  return dir;
+}
+for (const [label, damage] of [
+  ['a missing lib file', (h) => rmSync(join(h, 'lib/shell.mjs'))],
+  ['a syntax error in lib', (h) => writeFileSync(join(h, 'lib/core.mjs'), 'export const = ;')],
+  ['a missing adapter', (h) => rmSync(join(h, 'adapters/claude.mjs'))],
+]) {
+  test(`bootstrap: ${label} fails closed for git/gh and open for the rest and Stop`, () => {
+    const dir = brokenHooks(damage);
+    try {
+      const entry = join(dir, 'hooks/dfwsc-hook.mjs');
+      const go = (payload, ...args) => spawnSync('node', [entry, 'claude', ...args], { cwd: dir, input: JSON.stringify(payload), encoding: 'utf8' });
+      const git = go({ cwd: dir, tool_name: 'Bash', tool_input: { command: 'git push origin x' }, hook_event_name: 'PreToolUse' });
+      assert.equal(git.status, 2, git.stderr);
+      assert.match(git.stderr, /dfwsc-hook/);
+      const gh = go({ cwd: dir, tool_name: 'Bash', tool_input: { command: 'gh pr create' }, hook_event_name: 'PreToolUse' });
+      assert.equal(gh.status, 2);
+      const other = go({ cwd: dir, tool_name: 'Bash', tool_input: { command: 'ls' }, hook_event_name: 'PreToolUse' });
+      assert.equal(other.status, 0);
+      assert.match(other.stderr, /dfwsc-hook/);
+      const stop = go({ cwd: dir, hook_event_name: 'Stop', last_assistant_message: 'git push' }, 'Stop');
+      assert.equal(stop.status, 0);
+      assert.match(stop.stderr, /dfwsc-hook/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+}

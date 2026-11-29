@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -9,11 +10,13 @@ import {
   realpathSync,
   renameSync,
   rmdirSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CODEX_TRUST_NOTICE, HOSTS, inspectHostFile, mergeHostFile, scanLeftovers, unmergeHostFile } from './host-config.mjs';
 
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const templatesRoot = resolve(sourceRoot, 'templates');
@@ -71,6 +74,20 @@ function read(root, name) {
   if (!existsSync(path)) return null;
   if (!lstatSync(path).isFile()) throw new Error(`Expected a file: ${name}`);
   return readFileSync(path);
+}
+
+/** Like read(), but a symlinked host file (or parent) is reported instead of aborting the run. */
+function readHost(root, name) {
+  try {
+    return { content: read(root, name) };
+  } catch (error) {
+    if (/^Refusing symlink/.test(error.message)) return { symlink: true };
+    throw error;
+  }
+}
+
+function followSymlink(root, name) {
+  try { return readFileSync(resolve(root, name), 'utf8'); } catch { return ''; }
 }
 
 function parseJson(content, name) {
@@ -147,6 +164,7 @@ function apply(root, operations) {
       else {
         const temporary = `${path}.${randomUUID()}.tmp`;
         writeFileSync(temporary, operation.content);
+        if (originals.get(operation.path)) chmodSync(temporary, statSync(path).mode & 0o7777);
         renameSync(temporary, path);
       }
       applied.push(operation.path);
@@ -190,7 +208,12 @@ export function installProject(target, { dryRun = false } = {}) {
         schemaVersion: 1,
         verification: { commands: detectChecks(root) },
         review: { highRiskPaths: ['**/auth/**', '**/billing/**', '**/payments/**', '**/migrations/**'] },
-        safety: { requireVerificationBeforePush: true },
+        safety: {
+          requireVerificationBeforePush: true,
+          secrets: { enabled: true },
+          pr: { enabled: true },
+          completion: { enabled: true, hosts: ['claude'] },
+        },
       }));
     }
 
@@ -225,18 +248,42 @@ export function installProject(target, { dryRun = false } = {}) {
       next.files[configName] = previous?.files?.[configName] ?? hash(read(root, configName));
     }
 
+    // Host hook files are merged, never owned: only our entries are added or updated.
+    const merged = {};
+    const hostErrors = [];
+    for (const [host, { path }] of Object.entries(HOSTS)) {
+      const { content: current, symlink } = readHost(root, path);
+      const outcome = symlink
+        ? { ok: false, reason: `${path} is a symlink (or sits under one); DFWSC does not write through symlinks. Add the hooks by hand or replace it with a regular file, then re-run init.` }
+        : mergeHostFile(host, current ? current.toString('utf8') : null, path);
+      if (!outcome.ok) {
+        hostErrors.push(`${path}: ${outcome.reason}`);
+        result.conflicts.push({ path, reason: outcome.reason, host: true });
+        if (previous?.merged?.[path]) merged[path] = previous.merged[path];
+        continue;
+      }
+      const before = previous?.merged?.[path];
+      const created = [...new Set([...(before?.created ?? []), ...outcome.created])];
+      merged[path] = { createdFile: current ? before?.createdFile === true : true };
+      if (created.length) merged[path].created = created;
+      if (outcome.changed) operations.push({ path, content: Buffer.from(outcome.text) });
+    }
+    if (Object.keys(merged).length) next.merged = merged;
     const manifestContent = json(next);
     const currentManifest = read(root, manifestName);
     if (!currentManifest || !currentManifest.equals(manifestContent)) {
       operations.push({ path: manifestName, content: manifestContent });
     }
+    result.warnings.push(CODEX_TRUST_NOTICE);
 
     result.changes = operations.map((operation) => ({
       path: operation.path,
       action: operation.content === null ? 'remove' : read(root, operation.path) ? 'update' : 'create',
     }));
+    const fileConflicts = result.conflicts.filter((conflict) => !conflict.host);
     result.ok = result.conflicts.length === 0;
-    if (result.ok && !dryRun) apply(root, operations);
+    if (hostErrors.length) result.error = hostErrors.join(' ');
+    if (fileConflicts.length === 0 && !dryRun) apply(root, operations);
     result.warnings.push('Review .dfwsc/config.json and confirm every verification command is valid for this project.');
   } catch (error) {
     result.ok = false;
@@ -275,7 +322,37 @@ export function doctorProject(target) {
         })
         .map(([name]) => name);
       check('managed files', changed.length === 0, changed.length ? changed.join(', ') : 'All managed files match.');
+      if (manifest.merged) {
+        const onPath = spawnSync('node', ['--version'], { encoding: 'utf8', timeout: 10_000, windowsHide: true });
+        check('node on PATH', onPath.status === 0, onPath.status === 0 ? onPath.stdout.trim() : 'node not found; hooks block git and gh until it is installed');
+        for (const [host, { path }] of Object.entries(HOSTS)) {
+          if (!manifest.merged[path]) continue;
+          const { content, symlink } = readHost(root, path);
+          let health = content ? inspectHostFile(host, content.toString('utf8')) : { status: 'missing', detail: 'file missing' };
+          if (symlink) health = { status: 'invalid', detail: 'symlink; not inspected' };
+          check(`${host} hooks`, health.status === 'ok', `${path}: ${health.detail}`);
+        }
+      }
     }
+    for (const [host, { path }] of Object.entries(HOSTS)) {
+      if (manifest?.merged?.[path]) continue;
+      const { content, symlink } = readHost(root, path);
+      const text = symlink ? followSymlink(root, path) : content?.toString('utf8') ?? '';
+      if (!text.includes('dfwsc-hook')) continue;
+      const health = inspectHostFile(host, text);
+      check(`${host} hooks (not recorded by init)`, health.status === 'ok', `${path}: ${health.detail}; hooks were added outside init, so uninstall may not remove them`);
+    }
+    const dead = [];
+    if (!existsSync(join(root, '.dfwsc/hooks/dfwsc-hook.mjs'))) {
+      for (const { path } of Object.values(HOSTS)) {
+        const { content, symlink } = readHost(root, path);
+        const text = symlink ? followSymlink(root, path) : content?.toString('utf8') ?? '';
+        if (scanLeftovers(text).length) dead.push(path);
+      }
+    }
+    check('dead hooks', dead.length === 0, dead.length
+      ? `${dead.join(', ')} still reference .dfwsc/hooks/dfwsc-hook.mjs, which is missing; delete those hook entries or re-run init`
+      : 'No host hook points at a missing script.');
   } catch (error) {
     check('inspection', false, error.message);
   }
@@ -384,9 +461,52 @@ export function uninstallProject(target, { dryRun = false } = {}) {
       if (hash(content) === expected) operations.push({ path: name, content: null });
       else result.warnings.push(`Preserved modified file: ${name}`);
     }
-    operations.push({ path: manifestName, content: null });
-    result.changes = operations.map(({ path }) => ({ path, action: 'remove' }));
-    if (!dryRun) apply(root, operations);
+    const emptyDirectories = [];
+    const leftovers = [];
+    const leave = (path, details) => details.forEach((detail) => leftovers.push({ path, detail }));
+    for (const [host, { path }] of Object.entries(HOSTS)) {
+      // Scan every host file, recorded or not: a user may have added our hook by hand after a conflicted install.
+      const record = manifest.merged?.[path];
+      const { content: current, symlink } = readHost(root, path);
+      if (symlink) {
+        const linked = scanLeftovers(followSymlink(root, path));
+        if (record || linked.length) result.warnings.push(`Left ${path} untouched: it is a symlink (or sits under one).`);
+        leave(path, linked);
+        continue;
+      }
+      if (!current) continue;
+      const text = current.toString('utf8');
+      if (!record && !text.includes('dfwsc-hook')) continue;
+      const outcome = unmergeHostFile(host, text, { createdFile: record?.createdFile === true, created: record?.created, name: path });
+      if (!outcome.ok) {
+        result.warnings.push(`Left ${path} untouched: ${outcome.reason}`);
+        leave(path, scanLeftovers(text));
+        continue;
+      }
+      leave(path, outcome.leftovers ?? []);
+      if (!outcome.changed) continue;
+      operations.push({ path, content: outcome.text === null ? null : Buffer.from(outcome.text) });
+      if (outcome.text === null) emptyDirectories.push(dirname(safePath(root, path)));
+    }
+    if (leftovers.length) {
+      // A host file still points at the hook script: keep it (and the manifest, so uninstall can be re-run).
+      for (let i = operations.length - 1; i >= 0; i -= 1) {
+        if (operations[i].path.startsWith('.dfwsc/hooks/')) operations.splice(i, 1);
+      }
+      result.ok = false;
+      result.leftovers = leftovers;
+      result.error = `Uninstall incomplete: ${leftovers.length} hook entr${leftovers.length === 1 ? 'y' : 'ies'} could not be removed, so .dfwsc/hooks was kept. Delete them (see leftovers), then run uninstall again.`;
+      result.warnings.push(...leftovers.map(({ path, detail }) => `Leftover in ${path}: ${detail}`));
+    } else {
+      operations.push({ path: manifestName, content: null });
+    }
+    result.changes = operations.map(({ path, content }) => ({ path, action: content === null ? 'remove' : 'update' }));
+    if (!dryRun) {
+      apply(root, operations);
+      for (const directory of emptyDirectories) {
+        try { rmdirSync(directory); } catch { /* not empty: keep user content */ }
+      }
+    }
     result.warnings.push(`Preserved project-owned ${configName}.`);
   } catch (error) {
     result.ok = false;

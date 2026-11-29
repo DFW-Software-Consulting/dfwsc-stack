@@ -5,14 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { doctorProject, installProject, uninstallProject, verifyProject } from '../scripts/install.mjs';
+import dfwscSafety from '../templates/.opencode/plugins/dfwsc-safety/index.js';
 import {
-  default as dfwscSafety,
   inspectCommand,
   inspectPublicText,
   inspectSharedDatabase,
   inspectSubagent,
   verificationStatus,
-} from '../templates/.opencode/plugins/dfwsc-safety/index.js';
+} from '../templates/.opencode/plugins/dfwsc-safety/lib/core.mjs';
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'dfwsc-stack-'));

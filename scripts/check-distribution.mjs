@@ -1,4 +1,6 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
@@ -9,6 +11,17 @@ const required = [
   'templates/.opencode/commands/dfwsc.md',
   'templates/.opencode/agents/dfwsc-reviewer.md',
   'templates/.opencode/plugins/dfwsc-safety/index.js',
+  'scripts/host-config.mjs',
+  'templates/.dfwsc/hooks/dfwsc-hook.mjs',
+  'templates/.dfwsc/hooks/adapters/claude.mjs',
+  'templates/.dfwsc/hooks/adapters/codex.mjs',
+  'templates/.dfwsc/hooks/lib/core.mjs',
+  'templates/.dfwsc/hooks/lib/config.mjs',
+  'templates/.dfwsc/hooks/lib/git.mjs',
+  'templates/.dfwsc/hooks/lib/text.mjs',
+  'templates/.dfwsc/hooks/lib/gates/secrets.mjs',
+  'templates/.dfwsc/hooks/lib/gates/pr.mjs',
+  'templates/.dfwsc/hooks/lib/gates/completion.mjs',
   'templates/.opencode/skills/dfwsc/SKILL.md',
   'templates/.opencode/skills/dfwsc-context/SKILL.md',
   'templates/.opencode/skills/dfwsc-review/SKILL.md',
@@ -42,5 +55,41 @@ for (const field of ['name = ', 'description = ', 'developer_instructions = ']) 
   if (!codexAgent.includes(field)) throw new Error(`Codex reviewer is missing ${field.trim()}.`);
 }
 if (!codexAgent.includes('without modifying files')) throw new Error('Codex reviewer must be instructed not to edit.');
+
+// The OpenCode plugin ships a mirrored copy of the shared hook lib; it must match the source.
+function files(directory, prefix = '') {
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const name = `${prefix}${entry.name}`;
+    return entry.isDirectory() ? files(join(directory, entry.name), `${name}/`) : [name];
+  });
+}
+const sha = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
+// Returns the first drift between a source lib and its mirror, or null.
+function libDrift(source, mirror) {
+  const sourceFiles = files(source).sort();
+  if (JSON.stringify(sourceFiles) !== JSON.stringify(files(mirror).sort())) {
+    return 'Mirrored plugin lib file list differs from templates/.dfwsc/hooks/lib.';
+  }
+  const name = sourceFiles.find((file) => sha(join(source, file)) !== sha(join(mirror, file)));
+  return name ? `Mirrored plugin lib differs from source: ${name}` : null;
+}
+const libSource = join(root, 'templates/.dfwsc/hooks/lib');
+const libMirror = join(root, 'templates/.opencode/plugins/dfwsc-safety/lib');
+const drift = libDrift(libSource, libMirror);
+if (drift) throw new Error(drift);
+
+// Self-test: the comparison must fail on a drifted mirror (temporary copy, never the real template).
+const scratch = mkdtempSync(join(tmpdir(), 'dfwsc-drift-'));
+try {
+  cpSync(libMirror, scratch, { recursive: true });
+  const victim = files(scratch)[0];
+  if (victim) {
+    appendFileSync(join(scratch, victim), '\n// drift\n');
+    if (!libDrift(libSource, scratch)) throw new Error('Drift self-test failed: a modified mirror file was not detected.');
+  }
+} finally {
+  rmSync(scratch, { recursive: true, force: true });
+}
 
 console.log('Distribution check passed.');
