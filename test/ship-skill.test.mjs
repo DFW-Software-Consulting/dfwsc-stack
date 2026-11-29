@@ -90,3 +90,7 @@ test('dfwsc-ship pushes with -u and never merges', () => {
 test('dfwsc commit rule does not contradict shipping', () => {
   assert.match(read('dfwsc'), /asking to ship counts/);
 });
+
+test('dfwsc-ship never fetches the stack CLI with npx', () => {
+  assert.doesNotMatch(read('dfwsc-ship'), /npx dfwsc-stack/);
+});

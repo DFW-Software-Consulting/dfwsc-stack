@@ -11,7 +11,7 @@ Take committed work on a branch to a reviewed, verified, pushed pull request. In
 
 0. **Preconditions.** Require a branch other than the default and committed work (and a linked worktree if the project's config sets `safety.requireLinkedWorktree`). If the tree is dirty, stop and say so; ship does not choose what to commit.
 1. **Preflight.** Run `git fetch origin`, then set base = `git merge-base HEAD origin/<default>` (default branch from `gh repo view --json defaultBranchRef` or `git symbolic-ref refs/remotes/origin/HEAD`). Load `dfwsc-review` in local mode on `<base>..HEAD`. Fix in-scope MUST-FIX and SHOULD-FIX findings and commit. If any fixes were made here, they count as fix round 1.
-2. **Verify.** Run the project's verify command: `dfwsc-stack verify`, or `npx dfwsc-stack verify` if it is not on PATH. It needs a clean tree and writes a stamp tied to HEAD, so run it after every fix commit. If verify cannot run (no `verification.commands` configured) or fails, stop and report not ready.
+2. **Verify.** Run `dfwsc-stack verify`. If the command is not available, stop and report not ready; never fetch it with `npx` or a package manager. It needs a clean tree and writes a stamp tied to HEAD, so run it after every fix commit. If verify cannot run (no `verification.commands` configured) or fails, stop and report not ready.
 3. **Push.** Run `git push -u origin <branch>`. Always use `-u` so the branch tracks its own remote branch, not the base it was cut from.
 4. **Pull request.** Reuse the open PR for the branch (`gh pr list --head <branch>`); otherwise `gh pr create` using the repository's PR template.
 5. **PR review.** Load `dfwsc-review` in PR mode with the PR number. It posts one comment, or amends the existing one.
