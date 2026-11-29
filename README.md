@@ -14,6 +14,7 @@ Project-local engineering workflows for DFW Software Consulting across Claude Co
 ├── dfwsc/SKILL.md
 ├── dfwsc-context/SKILL.md
 ├── dfwsc-review/SKILL.md
+├── dfwsc-ship/SKILL.md
 └── dfwsc-verify/SKILL.md
 .claude/
 ├── agents/dfwsc-reviewer.md
@@ -21,6 +22,7 @@ Project-local engineering workflows for DFW Software Consulting across Claude Co
     ├── dfwsc/SKILL.md
     ├── dfwsc-context/SKILL.md
     ├── dfwsc-review/SKILL.md
+    ├── dfwsc-ship/SKILL.md
     └── dfwsc-verify/SKILL.md
 .codex/agents/dfwsc-reviewer.toml
 .dfwsc/hooks/                         # Claude Code and Codex hook entrypoint, adapters, shared gate lib
@@ -34,6 +36,7 @@ Project-local engineering workflows for DFW Software Consulting across Claude Co
     ├── dfwsc/SKILL.md
     ├── dfwsc-context/SKILL.md
     ├── dfwsc-review/SKILL.md
+    ├── dfwsc-ship/SKILL.md
     └── dfwsc-verify/SKILL.md
 ```
 
@@ -189,7 +192,7 @@ The local plugin loads automatically; a project `opencode.json` is not required.
 
 OpenCode Desktop uses the same location-scoped server runtime as the terminal client. When an installed project is opened in Desktop:
 
-- the four `.opencode/skills` entries are available to the session;
+- the five `.opencode/skills` entries are available to the session;
 - `/dfwsc` is available in the composer;
 - `dfwsc-reviewer` is available for delegation; and
 - `dfwsc.safety` runs before server-side tool execution.

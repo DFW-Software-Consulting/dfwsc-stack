@@ -7,7 +7,12 @@ description: Use when reviewing DFWSC changes, especially high-risk or cross-bou
 
 Review the final change against the user's request and the repository's own rules.
 
-## Steps
+## Modes
+
+- **Local** (default): the steps below, reviewing the working tree or branch diff.
+- **PR**: used when given a PR number. See PR mode at the end.
+
+## Local steps
 
 1. Capture the requested outcome, acceptance criteria, and affected paths.
 2. Inspect the final diff plus relevant producers, consumers, tests, schemas, and configuration.
@@ -32,3 +37,16 @@ List findings by severity with file and line references. If none remain, state t
 - Do not inflate style preferences into findings.
 - Matching patterns is not proof of correctness.
 - Reviewer provenance is not a substitute for tests or runtime evidence.
+
+## PR mode
+
+1. Fetch with `gh pr view <n> --json title,body,files,headRefName` and `gh pr diff <n>`. If `gh` is unavailable or unauthenticated (for example a sandbox without network), stop and hand back.
+2. Review as in local mode, against the PR title and body as the requested outcome.
+3. Write the report to a temp file. The first line of the body is the hidden marker `<!-- dfwsc-review -->`. Then:
+   - a heading;
+   - a 2-4 sentence assessment;
+   - a verdict: `Ready to merge`, `Merge after addressing must-fix items`, or `Needs rework`;
+   - findings under MUST-FIX, SHOULD-FIX, and CONSIDER, each with `file:line`, the problem, and fix steps.
+4. Scan the body before posting. Remove private IPs, email addresses, internal hostnames (`localhost`, `.local`, `.internal`, `.lan`), and the project's `safety.publicText.blockedTerms` from `.dfwsc/config.json`. The public-text gate does not see `--body-file` content, so this scan is the only check.
+5. Post once. List the PR's comments and find the one containing the marker authored by the current `gh` login. If found, amend it: `gh api --method PATCH repos/<owner>/<repo>/issues/comments/<id> -F body=@<file>`. Otherwise `gh pr comment <n> --body-file <file>`.
+6. Verify by comment id that the posted body matches. Never post a second review comment.

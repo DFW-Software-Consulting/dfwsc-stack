@@ -17,6 +17,7 @@ Own the requested outcome. Use the target repository's instructions and checks r
 6. **Verify.** Load the `dfwsc-verify` skill and run the narrowest relevant checks, then the configured broader checks.
 7. **Review.** For high-risk or cross-boundary changes, load `dfwsc-review` and use `dfwsc-reviewer` when available. Resolve findings with evidence.
 8. **Hand off.** Lead with the result. Name files changed, checks run and their status, and remaining uncertainty or manual follow-up.
+9. **Ship, only when the user asks.** Load `dfwsc-ship`.
 
 ## Rules
 

@@ -25,6 +25,7 @@ const required = [
   'templates/.opencode/skills/dfwsc/SKILL.md',
   'templates/.opencode/skills/dfwsc-context/SKILL.md',
   'templates/.opencode/skills/dfwsc-review/SKILL.md',
+  'templates/.opencode/skills/dfwsc-ship/SKILL.md',
   'templates/.opencode/skills/dfwsc-verify/SKILL.md',
 ];
 
