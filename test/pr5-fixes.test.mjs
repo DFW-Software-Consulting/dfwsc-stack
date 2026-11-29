@@ -283,3 +283,59 @@ test('F3 secrets: commit message and forced-add paths use the same placeholder l
     assert.equal(run(root, 'git add -f ig.txt && git commit -m x').decision, 'deny');
   } finally { rm(root); }
 });
+
+// ---------------------------------------------------------------- round 2
+test('R1 completion: a status failure still yields a marked fingerprint; a non-repo yields null', async () => {
+  const { treeSnapshot } = await import('../templates/.dfwsc/hooks/lib/git-state.mjs');
+  const root = repo();
+  const plain = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-pr5-plain-')));
+  try {
+    assert.equal(treeSnapshot(plain), null, 'not a git repo');
+    const good = treeSnapshot(root);
+    writeFileSync(join(git(root, 'rev-parse', '--absolute-git-dir'), 'index'), 'not an index');
+    const broken = treeSnapshot(root);
+    assert.match(broken, /^v2:/);
+    assert.notEqual(broken, good);
+    assert.equal(broken, treeSnapshot(root), 'deterministic');
+  } finally { rm(root, plain); }
+});
+
+test('R3 completion: from a subdirectory, edits to untracked files outside it change the fingerprint', async () => {
+  const { treeSnapshot } = await import('../templates/.dfwsc/hooks/lib/git-state.mjs');
+  const root = repo();
+  try {
+    mkdirSync(join(root, 'sub'));
+    commit(root, 'sub/t.txt');
+    writeFileSync(join(root, 'outside.txt'), 'one\n');
+    const a = treeSnapshot(join(root, 'sub'));
+    writeFileSync(join(root, 'outside.txt'), 'two\n');
+    assert.notEqual(a, treeSnapshot(join(root, 'sub')));
+  } finally { rm(root); }
+});
+
+test('R3 secrets: changeSet from a subdirectory lists untracked files repo-wide', async () => {
+  const { changeSet } = await import('../templates/.dfwsc/hooks/lib/git-state.mjs');
+  const root = repo();
+  try {
+    mkdirSync(join(root, 'sub'));
+    commit(root, 'sub/t.txt');
+    writeFileSync(join(root, 'outside.txt'), 'one\n');
+    assert.ok(changeSet(join(root, 'sub'), { untracked: true }).names.includes('outside.txt'));
+  } finally { rm(root); }
+});
+
+test('R5 secrets: ${...} and <...> placeholders are narrow', () => {
+  const root = repo();
+  try {
+    for (const value of ['<realvalue1234>', '${hunter2hunter2}', '${DB PASSWORD}', '${A}x-long-enough-tail']) {
+      const r = commitWith(root, 'test/fixture.js', `const cfg = { password: "${value}" }`);
+      assert.equal(r.decision, 'deny', value);
+      git(root, 'reset', '-q');
+    }
+    for (const value of ['${DB_PASSWORD}', '${DB_PASSWORD:-some-default}', '${DB_PASSWORD-some-default}', '<your-token-here>', '<your token here>']) {
+      const r = commitWith(root, 'test/fixture.js', `const cfg = { password: "${value}" }`);
+      assert.equal(r.decision, 'allow', `${value}: ${r.reason}`);
+      git(root, 'reset', '-q');
+    }
+  } finally { rm(root); }
+});

@@ -110,7 +110,7 @@ export function changeSet(directory, { stage = false, tracked = stage, untracked
   if (tracked) collect([])
   if (untracked) {
     const root = run(directory, ['rev-parse', '--show-toplevel']).out.trim() || directory
-    const listed = run(directory, ['ls-files', '--others', '--exclude-standard', '-z', '--full-name'])
+    const listed = run(root, ['ls-files', '--others', '--exclude-standard', '-z', '--full-name'])
     if (!listed.ok) fail('git ls-files --others', listed)
     for (const name of listed.out.split('\0').filter(Boolean)) {
       names.add(name)
@@ -132,35 +132,42 @@ const SNAPSHOT_BUDGET_MS = 8_000
 
 /**
  * Fingerprint of the tree: "v2:" + sha256 over HEAD, `status`, the tracked content diff
- * and the content of untracked files. Null only when the directory is not inspectable.
- * A sub-step that fails or runs out of budget adds a deterministic marker instead.
- * Known limit: uncommitted content inside a submodule is not seen.
+ * and the content of untracked files. Null only when the directory is not a git repository.
+ * A sub-step that fails or runs out of the time budget adds a marker (status:failed,
+ * diff:failed, budget:exhausted, untracked:list-failed) instead of disabling the gate.
+ * Known limits: uncommitted content inside a submodule is not seen; only the first 5000
+ * untracked files (sorted) are hashed (marker untracked:capped); untracked files over 5 MB
+ * count by path and size only; a diff over 32 MB (the output limit) is marked diff:failed.
  */
 export function treeSnapshot(directory) {
   const deadline = Date.now() + SNAPSHOT_BUDGET_MS
-  const left = () => Math.max(500, deadline - Date.now())
-  const status = run(directory, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], left())
-  if (!status.ok) return null
   const hash = createHash('sha256')
   const add = (label, value) => hash.update(`${label}:${value.length}\n${value}\n`)
-  const head = run(directory, ['rev-parse', '--verify', '-q', 'HEAD'])
-  add('head', head.ok ? head.out.trim() : 'none')
-  add('status', status.out)
-  const diffArgs = ['diff', '--binary', '--no-ext-diff', '--no-textconv', '--no-color']
-  const diffs = head.ok ? [[...diffArgs, 'HEAD']] : [[...diffArgs, '--cached'], diffArgs]
-  for (const args of diffs) {
-    const d = run(directory, args, left())
-    if (d.ok) add('diff', createHash('sha256').update(d.out).digest('hex'))
-    else add('diff', 'failed')
+  // Runs a git step within the remaining budget; null (and a marker) once it is spent.
+  const step = (args) => {
+    const left = deadline - Date.now()
+    if (left <= 0) { add('marker', 'budget:exhausted'); return null }
+    return run(root, args, left)
   }
-  const root = run(directory, ['rev-parse', '--show-toplevel']).out.trim() || directory
-  const listed = run(directory, ['ls-files', '--others', '--exclude-standard', '-z', '--full-name'], left())
-  if (!listed.ok) add('untracked', 'list-failed')
-  else {
+  const top = run(directory, ['rev-parse', '--show-toplevel'])
+  if (!top.ok) return null
+  const root = top.out.trim() || directory
+  const status = step(['status', '--porcelain=v1', '-z', '--untracked-files=all'])
+  if (status?.ok) add('status', status.out)
+  else if (status) add('marker', 'status:failed')
+  const head = step(['rev-parse', '--verify', '-q', 'HEAD'])
+  add('head', head?.ok ? head.out.trim() : 'none')
+  const diffArgs = ['diff', '--binary', '--no-ext-diff', '--no-textconv', '--no-color']
+  const diffs = head?.ok ? [[...diffArgs, 'HEAD']] : [[...diffArgs, '--cached'], diffArgs]
+  for (const args of diffs) {
+    const d = step(args)
+    if (d?.ok) add('diff', createHash('sha256').update(d.out).digest('hex'))
+    else if (d) add('marker', 'diff:failed')
+  }
+  const listed = step(['ls-files', '--others', '--exclude-standard', '-z', '--full-name'])
+  if (listed?.ok) {
     const names = listed.out.split('\0').filter(Boolean).sort()
-    let truncated = names.length > MAX_UNTRACKED
     for (const name of names.slice(0, MAX_UNTRACKED)) {
-      if (Date.now() > deadline) { truncated = true; break }
       const path = resolve(root, name)
       try {
         const st = lstatSync(path)
@@ -170,8 +177,8 @@ export function treeSnapshot(directory) {
         else add(`u ${name}`, createHash('sha256').update(readFileSync(path)).digest('hex'))
       } catch { add(`u ${name}`, 'unreadable') }
     }
-    if (truncated) add('untracked', 'truncated')
-  }
+    if (names.length > MAX_UNTRACKED) add('marker', 'untracked:capped')
+  } else if (listed) add('marker', 'untracked:list-failed')
   return `v2:${hash.digest('hex')}`
 }
 

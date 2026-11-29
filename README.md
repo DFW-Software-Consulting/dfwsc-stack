@@ -154,7 +154,7 @@ The gates guard against agent mistakes and common wrappers, not deliberate obfus
 - `echo`, `printf`, `grep`, `rg`, `cat`, `ls`, `wc`, `head`, `tail` and `test` are treated as not running their arguments.
 - `git push --all`, `git push --mirror` and `push.default=upstream` are not checked against main.
 - The secrets gate does not deny unresolved segments.
-- The completion gate does not see uncommitted content inside a submodule, and fingerprints files over 5 MB by path and size only.
+- The completion gate does not see uncommitted content inside a submodule, hashes only the first 5000 untracked files (sorted), fingerprints untracked files over 5 MB by path and size only, and marks a diff over 32 MB as failed rather than hashing it.
 - The pull request gate compares against the local remote-tracking ref; if the branch was pushed from elsewhere, run `git fetch` first or the gate reports it as not pushed.
 - Edits to files outside any git repository are allowed.
 

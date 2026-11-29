@@ -25,7 +25,10 @@ const contentPatterns = [
 // Generic key/secret/token/password assignment. The quoted value is judged on its own: a value
 // that is wholly a placeholder is skipped (never a substring match); anything else is a hit.
 const genericCredential = /(?:api[_-]?key|secret|token|password)\s*[:=]\s*['"]([^'"]*)/gi
-const placeholderValue = /^(?:x+|\*+|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^}]*\}|<[^>]*>|example|dummy|changeme|placeholder|redacted|fake|test|secret|password)$/i
+const placeholderValue = /^(?:x+|\*+|\$[A-Za-z_][A-Za-z0-9_]*|example|dummy|changeme|placeholder|redacted|fake|test|secret|password)$/i
+// Case-sensitive: an upper-case env var reference, or a lower-case hint such as <your-token-here>
+// (it must contain a space, "-" or "_" so a bare <realvalue1234> is not a placeholder).
+const placeholderRef = /^(?:\$\{[A-Z_][A-Z0-9_]*(?::?-[^}]*)?\}|<(?=[a-z0-9 _-]*[ _-])[a-z0-9 _-]+>)$/
 
 const conflictLine = /^(?:<{7}|>{7})(?: |$)/
 const prose = /\.(?:md|markdown|txt|rst|adoc)$/i
@@ -39,7 +42,7 @@ function secretText(text) {
   const known = contentPatterns.find(([pattern]) => pattern.test(text))?.[1]
   if (known) return known
   for (const match of text.matchAll(genericCredential)) {
-    if (match[1].length >= 12 && !placeholderValue.test(match[1])) return 'a hard-coded credential'
+    if (match[1].length >= 12 && !placeholderValue.test(match[1]) && !placeholderRef.test(match[1])) return 'a hard-coded credential'
   }
   return null
 }
