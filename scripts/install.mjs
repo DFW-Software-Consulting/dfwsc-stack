@@ -16,7 +16,22 @@ import {
 } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CODEX_TRUST_NOTICE, HOSTS, inspectHostFile, mergeHostFile, scanLeftovers, unmergeHostFile } from './host-config.mjs';
+import {
+  CODEX_TRUST_NOTICE,
+  HOSTS,
+  OPENCODE_CONFIG,
+  OPENCODE_ENV_OVERRIDES,
+  OPENCODE_OTHER_CONFIGS,
+  checkOpenCodeConfig,
+  inspectHostFile,
+  inspectOpenCodeConfig,
+  mergeHostFile,
+  mergeOpenCodeConfig,
+  openCodeJsoncConflict,
+  scanLeftovers,
+  unmergeHostFile,
+  unmergeOpenCodeConfig,
+} from './host-config.mjs';
 
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const templatesRoot = resolve(sourceRoot, 'templates');
@@ -268,13 +283,46 @@ export function installProject(target, { dryRun = false } = {}) {
       if (created.length) merged[path].created = created;
       if (outcome.changed) operations.push({ path, content: Buffer.from(outcome.text) });
     }
+    // OpenCode Code Mode / automations: turned off in the project-root opencode.json (committed so linked
+    // worktrees get it). A conflicting value anywhere OpenCode reads project config leaves the bypass open.
+    const ocConflict = (path, reason) => {
+      hostErrors.push(`${path}: ${reason}`);
+      result.conflicts.push({ path, reason, host: true });
+      if (previous?.opencode) ocRecord = previous.opencode;
+    };
+    let ocBlocked = false;
+    let ocRecord = null;
+    for (const path of [OPENCODE_OTHER_CONFIGS.jsonc, OPENCODE_OTHER_CONFIGS.dotted]) {
+      const { content, symlink } = readHost(root, path);
+      const text = symlink ? followSymlink(root, path) : content?.toString('utf8');
+      if (!symlink && !content) continue;
+      const outcome = path === OPENCODE_OTHER_CONFIGS.jsonc ? openCodeJsoncConflict(path) : checkOpenCodeConfig(text, path);
+      if (!outcome.ok) { ocBlocked = true; ocConflict(path, outcome.reason); }
+    }
+    if (!ocBlocked) {
+      const { content: current, symlink } = readHost(root, OPENCODE_CONFIG);
+      const outcome = symlink
+        ? { ok: false, reason: `${OPENCODE_CONFIG} is a symlink (or sits under one); DFWSC does not write through symlinks. Set "automations": false and "tools": {"execute": false} by hand, then re-run init. The execute/automation bypass stays open until then.` }
+        : mergeOpenCodeConfig(current ? current.toString('utf8') : null, OPENCODE_CONFIG);
+      if (!outcome.ok) ocConflict(OPENCODE_CONFIG, outcome.reason);
+      else {
+        const before = previous?.opencode;
+        const created = [...new Set([...(before?.created ?? []), ...outcome.created])];
+        ocRecord = { createdFile: current ? before?.createdFile === true : true };
+        if (created.length) ocRecord.created = created;
+        if (outcome.changed) operations.push({ path: OPENCODE_CONFIG, content: Buffer.from(outcome.text) });
+      }
+    }
     if (Object.keys(merged).length) next.merged = merged;
+    // Kept apart from `merged` (hook files): same { createdFile, created } record for opencode.json.
+    if (ocRecord) next.opencode = ocRecord;
     const manifestContent = json(next);
     const currentManifest = read(root, manifestName);
     if (!currentManifest || !currentManifest.equals(manifestContent)) {
       operations.push({ path: manifestName, content: manifestContent });
     }
     result.warnings.push(CODEX_TRUST_NOTICE);
+    result.warnings.push('Commit opencode.json with the other installed files: linked worktrees only get it from Git. OpenCode Code Mode (execute) is disabled by design.');
 
     result.changes = operations.map((operation) => ({
       path: operation.path,
@@ -333,6 +381,46 @@ export function doctorProject(target) {
           check(`${host} hooks`, health.status === 'ok', `${path}: ${health.detail}`);
         }
       }
+    }
+    if (manifest) {
+      const entry = (status, detail) => { result.checks.push({ name: 'opencode config', ok: status === 'ok', status, detail }); if (status !== 'ok') result.ok = false; };
+      const rootCfg = readHost(root, OPENCODE_CONFIG);
+      let health = rootCfg.symlink ? { status: 'conflicting', detail: `${OPENCODE_CONFIG} is a symlink; not inspected` }
+        : inspectOpenCodeConfig(rootCfg.content ? rootCfg.content.toString('utf8') : null, OPENCODE_CONFIG);
+      const others = [];
+      let conflicting = health.status === 'conflicting';
+      let unknown = false;
+      for (const path of [OPENCODE_OTHER_CONFIGS.jsonc, OPENCODE_OTHER_CONFIGS.dotted]) {
+        const { content, symlink } = readHost(root, path);
+        if (!content && !symlink) continue;
+        const outcome = path === OPENCODE_OTHER_CONFIGS.jsonc ? openCodeJsoncConflict(path)
+          : checkOpenCodeConfig(symlink ? followSymlink(root, path) : content.toString('utf8'), path);
+        if (!outcome.ok) { conflicting = true; others.push(outcome.reason); }
+      }
+      // Environment config can override opencode.json: inspect what it sets rather than failing on presence.
+      for (const name of OPENCODE_ENV_OVERRIDES) {
+        const raw = process.env[name];
+        if (!raw) continue;
+        let text = raw;
+        if (name === 'OPENCODE_CONFIG') {
+          try { text = readFileSync(resolve(root, raw), 'utf8'); } catch (error) {
+            unknown = true;
+            others.push(`${name} names ${raw}, which cannot be read (${error.code ?? error.message}); its automation settings are unknown. The bypass may be open.`);
+            continue;
+          }
+        }
+        const outcome = checkOpenCodeConfig(text, name);
+        if (outcome.ok) continue;
+        if (/not strict JSON/.test(outcome.reason)) {
+          unknown = true;
+          others.push(`${name} cannot be parsed as JSON; its automation settings are unknown. The bypass may be open.`);
+        } else { conflicting = true; others.push(outcome.reason); }
+      }
+      if (others.length) {
+        const status = conflicting ? 'conflicting' : (unknown ? 'unknown' : health.status);
+        health = { status, detail: [health.status === 'ok' ? '' : health.detail, ...others].filter(Boolean).join(' ') };
+      }
+      entry(health.status, health.detail);
     }
     for (const [host, { path }] of Object.entries(HOSTS)) {
       if (manifest?.merged?.[path]) continue;
@@ -498,6 +586,20 @@ export function uninstallProject(target, { dryRun = false } = {}) {
       result.error = `Uninstall incomplete: ${leftovers.length} hook entr${leftovers.length === 1 ? 'y' : 'ies'} could not be removed, so .dfwsc/hooks was kept. Delete them (see leftovers), then run uninstall again.`;
       result.warnings.push(...leftovers.map(({ path, detail }) => `Leftover in ${path}: ${detail}`));
     } else {
+      // opencode.json: only on a complete uninstall (the guard stays while hooks/plugin do); only keys the manifest recorded as ours (and that still hold our value) come out.
+      const ocRecord = manifest.opencode;
+      if (ocRecord) {
+        const { content: current, symlink } = readHost(root, OPENCODE_CONFIG);
+        if (symlink) result.warnings.push(`Left ${OPENCODE_CONFIG} untouched: it is a symlink (or sits under one).`);
+        else if (current) {
+          const outcome = unmergeOpenCodeConfig(current.toString('utf8'), { createdFile: ocRecord.createdFile === true, created: ocRecord.created, name: OPENCODE_CONFIG });
+          if (!outcome.ok) result.warnings.push(`Left ${OPENCODE_CONFIG} untouched: ${outcome.reason}`);
+          else {
+            result.warnings.push(...outcome.warnings);
+            if (outcome.changed) operations.push({ path: OPENCODE_CONFIG, content: outcome.text === null ? null : Buffer.from(outcome.text) });
+          }
+        }
+      }
       operations.push({ path: manifestName, content: null });
     }
     result.changes = operations.map(({ path, content }) => ({ path, action: content === null ? 'remove' : 'update' }));
