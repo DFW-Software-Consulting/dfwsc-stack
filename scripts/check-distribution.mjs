@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { agentPermissions, reviewerFrontmatterProblems, reviewerPolicyProblems } from './opencode-permissions.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const required = [
@@ -11,6 +12,7 @@ const required = [
   'templates/.opencode/commands/dfwsc.md',
   'templates/.opencode/agents/dfwsc-reviewer.md',
   'templates/.opencode/plugins/dfwsc-safety/index.js',
+  'templates/.opencode/plugins/dfwsc-safety/plugin.mjs',
   'scripts/host-config.mjs',
   'templates/.dfwsc/hooks/dfwsc-hook.mjs',
   'templates/.dfwsc/hooks/adapters/claude.mjs',
@@ -43,8 +45,13 @@ for (const directory of readdirSync(skillsRoot, { withFileTypes: true }).filter(
 
 const openCodeAgent = readFileSync(join(root, 'templates/.opencode/agents/dfwsc-reviewer.md'), 'utf8');
 if (!openCodeAgent.includes('mode: subagent')) throw new Error('OpenCode reviewer must be a subagent.');
-if (!openCodeAgent.includes('action: edit') || !openCodeAgent.includes('effect: deny')) {
-  throw new Error('OpenCode reviewer must deny edits.');
+// Static check of this file only; it does not prove the policy a running OpenCode merges.
+const reviewerProblems = [
+  ...reviewerFrontmatterProblems(openCodeAgent),
+  ...reviewerPolicyProblems(agentPermissions(openCodeAgent)),
+];
+if (reviewerProblems.length) {
+  throw new Error(`OpenCode reviewer must be read/search only: ${reviewerProblems.join('; ')}`);
 }
 
 const claudeAgent = readFileSync(join(root, 'templates/.claude/agents/dfwsc-reviewer.md'), 'utf8');
