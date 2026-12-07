@@ -448,6 +448,18 @@ export function doctorProject(target) {
   return result;
 }
 
+/** Main worktree root when `root` is a linked worktree (git dir differs from the common dir); else null. */
+function linkedWorktreeMainRoot(root) {
+  const probe = (flag) => {
+    const out = git(root, ['rev-parse', '--path-format=absolute', flag]);
+    return out.status === 0 ? out.stdout.trim() : null;
+  };
+  const gitDir = probe('--git-dir');
+  const common = probe('--git-common-dir');
+  if (!gitDir || !common || gitDir === common) return null;
+  return dirname(common);
+}
+
 export function verifyProject(target) {
   let root = resolve(target);
   const result = {
@@ -461,7 +473,16 @@ export function verifyProject(target) {
   try {
     root = project(target);
     result.projectRoot = root;
-    const configContent = read(root, configName);
+    let configContent = read(root, configName);
+    if (!configContent) {
+      // Same fallback as the hooks' loadConfig: a linked worktree does not carry the untracked
+      // .dfwsc directory, so use the main worktree root's config (parent of the shared git dir).
+      const mainRoot = linkedWorktreeMainRoot(root);
+      if (mainRoot) {
+        configContent = read(mainRoot, configName);
+        if (configContent) result.configSource = join(mainRoot, configName);
+      }
+    }
     if (!configContent) throw new Error(`Missing ${configName}. Run "dfwsc-stack init" first.`);
     const config = parseJson(configContent, configName);
     const commands = config.verification?.commands;

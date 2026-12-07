@@ -90,6 +90,8 @@ dfwsc-stack uninstall [--target PATH] [--dry-run]
 
 `verify` runs every command in `.dfwsc/config.json`. If all checks pass and the Git working tree is clean, it records a stamp for the current commit under Git's private metadata directory.
 
+In a linked Git worktree that has no `.dfwsc/config.json` of its own (the directory is usually untracked, so worktrees do not carry it), `verify` uses the main checkout's config, as the hooks do, and reports it as `configSource`. The stamp is still written for the worktree. A worktree with its own config uses that one.
+
 The OpenCode safety plugin blocks `git push` and `gh pr create` when `safety.requireVerificationBeforePush` is `true` and the current clean commit has no matching stamp. A changed commit, verification config, or working tree invalidates the stamp.
 
 Run verification after committing and before pushing:
