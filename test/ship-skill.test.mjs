@@ -104,7 +104,9 @@ const read = (name) => readFileSync(join(repo, `templates/.opencode/skills/${nam
 test('dfwsc-review documents PR mode with the marker line', () => {
   const text = read('dfwsc-review');
   assert.match(text, /PR mode/);
-  assert.match(text, /^<!-- dfwsc-review -->$/m);
+  // The marker block is nested in step 3 (3-space indent) so Markdown formatters keep steps 4 to 6 numbered.
+  assert.match(text, /^3\. Write the report[^\n]*\n\n {3}```text\n {3}<!-- dfwsc-review -->\n {3}```\n\n {3}Then:\n\n {3}- a heading;/m);
+  assert.match(text, /\n\n4\. Scan the body before posting\.[^\n]*\n5\. Post once\.[^\n]*\n6\. Verify\./);
 });
 
 test('dfwsc lists dfwsc-ship in its steps', () => {

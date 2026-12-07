@@ -31,7 +31,7 @@ Project-local engineering workflows for DFW Software Consulting across Claude Co
 .opencode/
 ├── agents/dfwsc-reviewer.md
 ├── commands/dfwsc.md
-├── plugins/dfwsc-safety/          # index.js plus lib/, a committed mirror of .dfwsc/hooks/lib
+├── plugins/dfwsc-safety/          # index.js (entry), plugin.mjs, and lib/, a committed mirror of .dfwsc/hooks/lib
 └── skills/                           # OpenCode
     ├── dfwsc/SKILL.md
     ├── dfwsc-context/SKILL.md
@@ -182,6 +182,16 @@ The gates guard against agent mistakes and common wrappers, not deliberate obfus
 - OpenCode reviewer reach: `external_directory` is denied, so the reviewer may be unable to read paths outside the session's location and its worktree (for example the main worktree's `.dfwsc/config.json` when working in a linked worktree). It cannot run `git`, so the coordinator must supply diffs, check output, and PR metadata. Whether this leaves enough access for real reviews has not been confirmed at runtime.
 
 <!-- Known limits: add further items to the list above. -->
+
+### Project formatters
+
+Installed files are written to stay unchanged under the commit-time formatters they were tested with, so formatting them does not make `doctor` report modified files:
+
+- Markdown passes Prettier and markdownlint-cli2 with `--fix`, tested against a project config that turns off line length (MD013), first-line heading (MD041), and fence language (MD040). It does not pass markdownlint's full defaults: long lines and frontmatter-first files are reported.
+- The OpenCode plugin's `index.js` is a single re-export in Prettier's default style; the plugin code is `plugin.mjs` and `lib/*.mjs`.
+- Generated JSON (`.dfwsc/config.json`, the manifest) uses Prettier's JSON layout at the project's `printWidth` when it is set in `package.json` (`prettier` key), `.prettierrc`, or `.prettierrc.json` as plain JSON; otherwise 80. `init` rewrites the manifest only when its content changes, so a reformatted manifest is left as it is.
+
+Limits: YAML, JavaScript or shared-package Prettier configs and `overrides` are not read (80 is used). Prettier with `semi: false` or `singleQuote` restyles `index.js`, and `singleQuote` or `tabWidth: 4` restyle the reviewer frontmatter and nested lists. A formatter that rewrites `.mjs` files changes the plugin code. Those setups are not supported yet: `doctor` reports the changed files, and `init` refuses to overwrite them.
 
 ### Codex hook trust
 

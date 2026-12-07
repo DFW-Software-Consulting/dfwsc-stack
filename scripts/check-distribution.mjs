@@ -12,6 +12,7 @@ const required = [
   'templates/.opencode/commands/dfwsc.md',
   'templates/.opencode/agents/dfwsc-reviewer.md',
   'templates/.opencode/plugins/dfwsc-safety/index.js',
+  'templates/.opencode/plugins/dfwsc-safety/plugin.mjs',
   'scripts/host-config.mjs',
   'templates/.dfwsc/hooks/dfwsc-hook.mjs',
   'templates/.dfwsc/hooks/adapters/claude.mjs',
