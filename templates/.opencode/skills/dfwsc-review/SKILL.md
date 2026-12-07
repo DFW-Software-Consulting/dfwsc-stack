@@ -16,7 +16,7 @@ Review the final change against the user's request and the repository's own rule
 
 1. Capture the requested outcome, acceptance criteria, and affected paths.
 2. Inspect the final diff plus relevant producers, consumers, tests, schemas, and configuration.
-3. For high-risk work, invoke `dfwsc-reviewer` with the criteria and affected paths, but without implementation advocacy.
+3. For high-risk work, invoke `dfwsc-reviewer` with the criteria and affected paths, but without implementation advocacy. If you cannot launch it (for example, you are a delegated worker), hand the request back to the coordinator with the criteria, paths, and diff range; do not skip it or substitute your own review.
 4. Validate each finding against current code. Fix valid findings within scope or report why they remain.
 5. Re-run checks affected by review-driven edits.
 
@@ -41,6 +41,8 @@ List findings by severity with file and line references. If none remain, state t
 ## PR mode
 
 PR mode reports; it does not edit the repository.
+
+When the work is split across agents, the reviewer that writes the findings is not the agent that fetches or posts. An authorized Git runner does the fetch (step 1) and the posting (steps 3 to 6) and copies the reviewer's report as written; it does not author or change findings. See `dfwsc-ship` for the full roles.
 
 1. Fetch. Get `<owner>/<repo>` from `gh repo view --json nameWithOwner`, and pass `-R <owner>/<repo>` on every `gh` call. Run `gh pr view <n> --json title,body,files,headRefName` and `gh pr diff <n>`. If `gh` is unavailable or unauthenticated (for example a sandbox without network), stop and hand back.
 2. Review using the review priorities and rules above, against the PR title and body as the requested outcome. Do not run the local fix and re-check steps.

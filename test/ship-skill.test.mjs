@@ -69,6 +69,36 @@ test('check-distribution rejects wrong dfwsc-ship frontmatter', () => {
   }
 });
 
+test('check-distribution rejects a reviewer that can run commands or is pinned to a model', () => {
+  const reviewer = 'templates/.opencode/agents/dfwsc-reviewer.md';
+  const cases = [
+    [(text) => text.replace('permissions:\n', 'permissions:\n  - action: read\n    resource: "*"\n    effect: allow\n'), /first rule must be a default deny/],
+    [(text) => text.replace(/\n---\n/, '\n  - action: shell\n    resource: "*"\n    effect: allow\n---\n'), /allows shell/],
+    [(text) => text.replace(/\n---\n/, '\n  - action: webfetch\n    resource: "*"\n    effect: allow\n---\n'), /allows webfetch/],
+    [(text) => text.replace('mode: subagent\n', 'mode: subagent\nmodel: some/model\n'), /pins model; routing belongs in personal configuration/],
+    // Legacy V1 blocks and unknown keys are rejected rather than left unchecked beside `permissions`.
+    [(text) => text.replace('mode: subagent\n', 'mode: subagent\npermission:\n  bash: allow\n'), /unsupported frontmatter key permission/],
+    [(text) => text.replace('mode: subagent\n', 'mode: subagent\ntools:\n  bash: true\n'), /unsupported frontmatter key tools/],
+    // A second permissions block with permissive rules is ambiguous; the parser reads only the first, so reject it.
+    [(text) => text.replace(/\n---\n/, '\npermissions:\n  - action: "*"\n    resource: "*"\n    effect: allow\n---\n'), /duplicate frontmatter key permissions/],
+    // `ask` on a forbidden action is rejected even for a resource no probe uses.
+    [(text) => text.replace(/\n---\n/, '\n  - action: webfetch\n    resource: "https://unprobed.invalid/*"\n    effect: ask\n---\n'), /asks for webfetch https:\/\/unprobed\.invalid\/\*/],
+    [(text) => text.replace(/\n---\n/, '\n  - action: shell\n    resource: "git diff *"\n    effect: allow\n---\n'), /allows shell git diff \*/],
+  ];
+  for (const [mutate, expected] of cases) {
+    const root = copyDistribution();
+    try {
+      const path = join(root, reviewer);
+      writeFileSync(path, mutate(readFileSync(path, 'utf8')));
+      const result = runCheck(root);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, expected);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
 const read = (name) => readFileSync(join(repo, `templates/.opencode/skills/${name}/SKILL.md`), 'utf8');
 
 test('dfwsc-review documents PR mode with the marker line', () => {
@@ -105,4 +135,57 @@ test('dfwsc-review PR mode writes gh api endpoints literally', () => {
   const text = read('dfwsc-review');
   assert.match(text, /literal endpoint/);
   assert.match(text, /not a shell variable or substitution/);
+});
+
+test('dfwsc-ship keeps roles separate when steps are split across agents', () => {
+  const text = read('dfwsc-ship');
+  assert.match(text, /\*\*Coordinator:\*\* owns the step order, launches `dfwsc-reviewer`/);
+  assert.match(text, /counts fix rounds across every handoff/);
+  assert.match(text, /\*\*Check runner:\*\* runs `dfwsc-stack verify` exactly\. A different command, or another runner's passing output, never substitutes for it\./);
+  assert.match(text, /\*\*Git runner:\*\* runs only the authorized Git and PR steps above\. It hands review or fix needs back to the coordinator/);
+  assert.match(text, /Loading this skill gives no agent powers its own permissions do not grant\./);
+  assert.match(text, /never skips the step or substitutes its own/);
+  assert.match(text, /never permission to commit unrelated changes, merge, deploy, or change shared data/);
+});
+
+test('PR review: the reviewer authors, the Git runner only fetches and posts', () => {
+  const ship = read('dfwsc-ship');
+  assert.match(ship, /the Git runner fetches the PR metadata and diff \(PR mode step 1\) and returns them to the coordinator\./);
+  assert.match(ship, /The coordinator gives them to `dfwsc-reviewer`, which writes the findings and verdict on its own\./);
+  assert.match(ship, /posts or amends that report as written \(PR mode steps 3 to 6\), using only those GitHub actions\. It never writes, edits, or adds findings; if the public-text scan finds something to remove, it hands the report back for redaction\./);
+  assert.match(ship, /The reviewer never runs commands or uses the network\./);
+  assert.match(read('dfwsc-review'), /An authorized Git runner does the fetch \(step 1\) and the posting \(steps 3 to 6\) and copies the reviewer's report as written; it does not author or change findings\./);
+});
+
+test('dfwsc-ship keeps pre-commit evidence and the post-commit stamp distinct', () => {
+  const text = read('dfwsc-ship');
+  assert.match(text, /Checks run before a commit \(focused tests, pre-commit hooks, `dfwsc-verify`\) are pre-commit evidence\. They never create or replace the verification stamp\./);
+  assert.match(text, /Only `dfwsc-stack verify` on the clean, committed HEAD writes the stamp\. Never write, copy, or edit a stamp by hand\./);
+  assert.match(text, /A missing, stale, or config-changed stamp blocks push and PR creation/);
+  assert.match(text, /A matching stamp satisfies only that gate; every other gate still applies\./);
+});
+
+test('dfwsc-ship preserves the existing shipping gates', () => {
+  const text = read('dfwsc-ship');
+  assert.match(text, /Stop after 2 fix rounds in total/);
+  assert.match(text, /If the tree is dirty, stop and say so; ship does not choose what to commit\./);
+  assert.match(text, /never fetch it with `npx` or a package manager/);
+  assert.match(text, /Never merge, never force-push, never push to the default branch\./);
+  assert.ok(text.indexOf('## Roles and handoffs') > text.indexOf('7. **Report.**'), 'roles follow the unchanged step list');
+});
+
+test('review handoffs go back to the coordinator instead of being skipped', () => {
+  assert.match(read('dfwsc-review'), /If you cannot launch it \(for example, you are a delegated worker\), hand the request back to the coordinator with the criteria, paths, and diff range; do not skip it or substitute your own review\./);
+  const delivery = read('dfwsc');
+  assert.match(delivery, /hand the review to your coordinator rather than skipping it/);
+  assert.match(delivery, /These checks are delivery evidence, not the shipping stamp\./);
+});
+
+test('portable skills and reviewer name no personal model, provider, agent, or machine path', () => {
+  const names = ['dfwsc', 'dfwsc-context', 'dfwsc-review', 'dfwsc-ship', 'dfwsc-verify'];
+  const texts = [...names.map(read), readFileSync(join(repo, 'templates/.opencode/agents/dfwsc-reviewer.md'), 'utf8')];
+  for (const text of texts) {
+    assert.doesNotMatch(text, /claude-agent|anthropic\/|openai\/|opencode-go|sonnet|opus|haiku|\/home\/|orchestrator|git-runner/i);
+    assert.doesNotMatch(text, /^\s*(?:model|provider|variant):/m);
+  }
 });

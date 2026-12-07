@@ -75,7 +75,7 @@ The installer detects common `package.json` and Makefile checks. Review `.dfwsc/
 - **Codex:** mention `$dfwsc` in the request or select it through `/skills`.
 - **OpenCode:** run `/dfwsc <request>`, mention `@dfwsc`, or let OpenCode load the skill when relevant.
 
-Each host can delegate review work to `dfwsc-reviewer`, which is restricted or instructed not to modify files according to that host's capabilities.
+Each host can delegate review work to `dfwsc-reviewer`, which is restricted or instructed not to modify files according to that host's capabilities. On OpenCode its agent file is configured to deny every action by default and allow only `read`, `glob`, and `grep`, with `read` denied for `.env` and `.env.*` files (`.env.example` allowed). Edits, commands, subagents, questions, web access, MCP tools, and Code Mode are configured to be denied. `npm run check` verifies that policy statically from the file alone; it is not runtime proof of what OpenCode enforces after merging global and project configuration. The file sets no model; choose its model in your own configuration. See the reviewer items under "Threat model and limits".
 
 ## CLI
 
@@ -177,6 +177,9 @@ The gates guard against agent mistakes and common wrappers, not deliberate obfus
 - A user-set conflicting value is left in place (never overwritten), so the bypass stays open until it is fixed by hand.
 - Aliasing `tools` into another variable inside `execute` code (`const t = tools; t.automation`) is not caught by the backstop; the config setting is the primary defence. Direct, multi-line, bracket, optional-chain and destructured access is matched.
 - With `execute` disabled, OpenCode exposes `opencode_*` management tools (worktree, session, models) as direct tools; they pass through the hook as unknown tools.
+- OpenCode reviewer policy: `npm run check` evaluates only the shipped agent file using the documented V2 rule order. It does not model global or project rules, `agents.dfwsc-reviewer` overlays, policies, or saved approvals, and has not been confirmed against a running OpenCode. Observe the loaded agent before relying on it.
+- OpenCode reviewer secrets: the `.env` rules apply to `read` only. The V2 docs check `grep` against its search pattern, not the files searched, and `glob` lists file names, so these rules may not keep `.env` contents or names out of search results (not yet confirmed at runtime). Other credential files (keys, `*.pem`, service account JSON) are readable. The reviewer is not a secret-handling boundary.
+- OpenCode reviewer reach: `external_directory` is denied, so the reviewer may be unable to read paths outside the session's location and its worktree (for example the main worktree's `.dfwsc/config.json` when working in a linked worktree). It cannot run `git`, so the coordinator must supply diffs, check output, and PR metadata. Whether this leaves enough access for real reviews has not been confirmed at runtime.
 
 <!-- Known limits: add further items to the list above. -->
 
