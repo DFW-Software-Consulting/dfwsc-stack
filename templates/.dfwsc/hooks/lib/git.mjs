@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { hash } from './config.mjs'
+import { pushState } from './git-state.mjs'
 
 function git(directory, args) {
   return spawnSync('git', args, {
@@ -56,5 +57,19 @@ export function isInsideRepo(directory) {
   return /not a git repository/i.test(r.stderr ?? '') ? false : null
 }
 
+/** Default branch of a remote (the target of refs/remotes/<remote>/HEAD); null when unset or git fails. */
+export function defaultBranch(directory, remote) {
+  const r = git(directory, ['symbolic-ref', '--short', '-q', `refs/remotes/${remote}/HEAD`])
+  if (r.status !== 0) return null
+  const prefix = `${remote}/`
+  const name = r.stdout.trim()
+  return name.startsWith(prefix) && name.length > prefix.length ? name.slice(prefix.length) : null
+}
+
+/** Remote a push of `branch` goes to: pushRemote, remote.pushDefault, branch remote, then origin. */
+export function pushRemote(directory, branch) {
+  return pushState(directory, branch ?? '', { fallbackOrigin: true }).remote ?? 'origin'
+}
+
 // Injectable git probes used by the core.
-export const defaultGit = { isPrimaryCheckout, isInsideRepo, verificationStatus, currentBranch }
+export const defaultGit = { isPrimaryCheckout, isInsideRepo, verificationStatus, currentBranch, defaultBranch, pushRemote }

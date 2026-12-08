@@ -15,6 +15,8 @@ const attribution = { test: (text) => commitCredit.test(text) || prCredit.test(t
 // `--no-verify` and the abbreviations git accepts for it (fail closed: also the ambiguous --no-v / --no-ve / --no-ver).
 const noVerify = /^--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?$/
 const pushValueOpts = new Set(['-o', '--push-option', '--repo', '--receive-pack', '--exec'])
+// A remote given as a URL or path (not a configured remote name): has no remote-tracking HEAD to probe.
+const isRemoteUrl = (remote) => typeof remote === 'string' && /^(?:[.~/\\]|[A-Za-z]:|.*:)/.test(remote)
 
 // Options of a git sub-command, skipping the values of message-style options.
 function flagsOf(args, extra = new Set()) {
@@ -82,19 +84,40 @@ const segmentChecks = {
   'default-branch-push': (seg, ctx) => {
     if (seg.git?.sub !== 'push') return false
     if (seg.git.targetUnresolved) {
-      return { message: 'The push target could not be determined (dynamic argument); push a literal feature branch, not main or master.' }
+      return { message: 'The push target could not be determined (dynamic argument); push a literal feature branch, not the default branch.' }
     }
-    const refspecs = positionals(seg.git.args, pushValueOpts).slice(1)
-    const isDefault = (dst) => dst === 'main' || dst === 'master'
-    if (refspecs.some((p) => isDefault(p.replace(/^\+/, '').split(':').pop().replace(/^refs\/heads\//, '')))) return true
-    // No refspec (or HEAD) pushes the current branch. Needs the injected git probe.
-    const current = refspecs.length === 0 ? !seg.git.args.some((a) => ['--tags', '--delete', '-d'].includes(a)) : refspecs.includes('HEAD')
-    if (!current || typeof ctx.git?.currentBranch !== 'function') return false
+    const configured = ctx.protectedBranches
+    if (configured !== undefined && !(Array.isArray(configured) && configured.every((b) => typeof b === 'string' && b !== ''))) {
+      return { message: 'safety.protectedBranches in .dfwsc/config.json must be an array of non-empty branch names; pushes are blocked until it is fixed.' }
+    }
+    const args = seg.git.args
+    // --all and --mirror update every branch, the default branch included.
+    if (flagsOf(args, pushValueOpts).some((f) => f === '--all' || f === '--mirror')) {
+      return { message: 'git push --all and --mirror update the default branch; push a literal feature branch: git push origin <branch>.' }
+    }
+    const [remoteArg, ...refspecs] = positionals(args, pushValueOpts)
+    const protectedSet = new Set(['main', 'master', ...(configured ?? [])])
+    const git = ctx.git
+    const probing = typeof git?.defaultBranch === 'function'
     const unknown = { message: 'The branch this push would update could not be determined; push a literal feature branch: git push origin <branch>.' }
-    if (seg.dir == null) return unknown
-    const branch = ctx.git.currentBranch(seg.dir)
-    if (branch == null) return unknown
-    return isDefault(branch)
+    if (probing && seg.dir == null) return unknown
+    // No refspec (or HEAD) pushes the current branch. Needs the injected git probe.
+    const current = refspecs.length === 0 ? !args.some((a) => ['--tags', '--delete', '-d'].includes(a)) : refspecs.includes('HEAD')
+    let branch = null
+    if (current && typeof git?.currentBranch === 'function') {
+      if (seg.dir == null) return unknown
+      branch = git.currentBranch(seg.dir)
+      if (branch == null) return unknown
+    }
+    if (probing && !isRemoteUrl(remoteArg)) {
+      const remote = remoteArg ?? (typeof git.pushRemote === 'function' ? git.pushRemote(seg.dir, branch) : 'origin')
+      let head = git.defaultBranch(seg.dir, remote)
+      if (head == null && remote !== 'origin') head = git.defaultBranch(seg.dir, 'origin')
+      if (head) protectedSet.add(head)
+    }
+    const dst = (p) => p.replace(/^\+/, '').split(':').pop().replace(/^refs\/heads\//, '')
+    if (refspecs.some((p) => protectedSet.has(dst(p)))) return true
+    return branch != null && protectedSet.has(branch)
   },
   'branch-delete': (seg) => {
     if (seg.git?.sub !== 'branch') return false
@@ -134,7 +157,7 @@ const rules = [
   },
   {
     id: 'default-branch-push',
-    message: 'Push a feature branch and merge through a reviewed pull request; do not push directly to main or master.',
+    message: 'Push a feature branch and merge through a reviewed pull request; do not push directly to the default branch (main, master, the remote\'s default, or safety.protectedBranches).',
     patterns: [
       /\bgit\b[\s\S]*\bpush\b[\s\S]*(?:^|\s)(?:main|master)(?:\s|$)/i,
       /\bgit\b[\s\S]*\bpush\b[\s\S]*HEAD:(?:refs\/heads\/)?(?:main|master)(?:\s|$)/i,
@@ -187,8 +210,9 @@ const rules = [
 ]
 
 /**
- * Static command rules. `ctx` is optional: { cwd, git } with git.currentBranch(dir)
- * enables the no-refspec push check (`git push` on main/master); without a probe it is skipped.
+ * Static command rules. `ctx` is optional: { cwd, git, protectedBranches } with git.currentBranch(dir)
+ * enabling the no-refspec push check and git.defaultBranch(dir, remote) the remote-default check;
+ * without a probe those are skipped. `protectedBranches` (safety config) only adds to main/master.
  */
 export function inspectCommand(command, ctx = {}) {
   if (typeof command !== 'string' || command.trim() === '') return null
