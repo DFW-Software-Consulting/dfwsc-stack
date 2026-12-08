@@ -115,7 +115,10 @@ const segmentChecks = {
     const current = refspecs.length === 0 ? !args.some((a) => ['--tags', '--delete', '-d'].includes(a)) : refspecs.some((p) => p === 'HEAD' || p === '@')
     const needsBranch = current && typeof git?.currentBranch === 'function'
     const needsProbe = probing && !isRemoteUrl(remoteArg) && (current || dsts.length > 0)
-    if ((needsBranch || needsProbe) && seg.dir == null) return noDir
+    // --work-tree/--git-dir (before the sub-command) redirect git away from the directory it runs in, so a
+    // probe there would not see the repo git pushes from.
+    const redirected = seg.argv.slice(0, Math.max(0, seg.argv.indexOf('push'))).some((a) => /^--(?:work-tree|git-dir)(?:=|$)/.test(a))
+    if ((needsBranch || needsProbe) && (seg.dir == null || redirected)) return noDir
     let branch = null
     if (needsBranch) {
       branch = git.currentBranch(seg.dir)

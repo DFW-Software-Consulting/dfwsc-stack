@@ -299,3 +299,36 @@ test('(21) real git: a missing directory (probe spawn error) is denied, not sile
   );
   assert.equal(out.gate, 'default-branch-push');
 });
+
+test('(r3-1) --work-tree / --git-dir on a probed push are treated as an unresolved dir', () => {
+  // The probe only knows the real repo (/w); in any other directory it reports "not a repo" (null).
+  const git = { currentBranch: () => 'feature/x', defaultBranch: (dir) => (dir === '/w' ? 'coolify' : null) };
+  for (const command of [
+    'git --work-tree=/tmp push origin coolify',
+    'git --work-tree /tmp push origin coolify',
+    'git --git-dir=/x/.git -C /tmp push origin coolify',
+    'git -C /tmp --git-dir /x/.git push origin coolify',
+    'git --git-dir=/x/.git --work-tree=/tmp push origin coolify',
+  ]) {
+    const hit = inspectCommand(command, ctxOf(git));
+    assert.equal(hit?.id, 'default-branch-push', command);
+    assert.match(hit.message, /could not be resolved/, command);
+  }
+  // A literal protected name is still denied without a probe, a feature push without a probe need stays allowed.
+  assert.equal(id('git --work-tree=/tmp push origin main', ctxOf(git)), 'default-branch-push');
+  assert.equal(id('git -C /w push origin feature/x', ctxOf(git)), null);
+});
+
+test('(r3-2) real-git defaultBranch in a non-repo dir returns null under a non-English locale', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dfwsc-nonrepo-'));
+  const saved = { LANG: process.env.LANG, LC_ALL: process.env.LC_ALL, LANGUAGE: process.env.LANGUAGE };
+  try {
+    delete process.env.LC_ALL;
+    process.env.LANG = 'de_DE.UTF-8';
+    process.env.LANGUAGE = 'de';
+    assert.equal(defaultGit.defaultBranch(dir, 'origin'), null);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -10,6 +10,8 @@ function git(directory, args) {
     encoding: 'utf8',
     timeout: 10_000,
     windowsHide: true,
+    // Deterministic (English) stderr for the stderr-based detection below.
+    env: { ...process.env, LC_ALL: 'C', LANG: 'C', LANGUAGE: 'C' },
   })
 }
 
