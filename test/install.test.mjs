@@ -308,7 +308,7 @@ test('verify in a linked worktree uses the main checkout config and the hook acc
     assert.equal(result.error, undefined);
     assert.equal(status, 0);
     assert.equal(result.ok, true);
-    assert.equal(result.configSource, join(realpathSync(main), '.dfwsc/config.json'));
+    assert.equal(result.configSource, join(realpathSync.native(main), '.dfwsc/config.json'));
     const stampPath = git(linked, 'rev-parse', '--path-format=absolute', '--git-path', 'dfwsc-verification.json');
     assert.equal(result.stamp, stampPath);
     const stamp = JSON.parse(readFileSync(stampPath, 'utf8'));
@@ -412,6 +412,41 @@ test('verify on a subdirectory of a linked worktree with no config does not fall
   try {
     mkdirSync(join(linked, 'sub'));
     const { status, result } = runVerify(join(linked, 'sub'));
+    assert.equal(status, 1);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /Missing \.dfwsc\/config\.json/);
+    assert.equal(result.configSource, undefined);
+    assert.equal(existsSync(git(linked, 'rev-parse', '--path-format=absolute', '--git-path', 'dfwsc-verification.json')), false);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+// A bare repo's common dir is not `<main>/.git`, so its parent directory must never supply the config.
+function bareWorktreeFixture() {
+  const base = mkdtempSync(join(tmpdir(), 'dfwsc-stack-bare-'));
+  const source = join(base, 'source');
+  const bare = join(base, 'repo.git');
+  const linked = join(base, 'linked');
+  mkdirSync(source);
+  writeFileSync(join(source, 'package.json'), '{}\n');
+  git(source, 'init');
+  git(source, 'config', 'user.name', 'DFWSC Stack Test');
+  git(source, 'config', 'user.email', 'test@example.invalid');
+  git(source, 'add', '.');
+  git(source, 'commit', '-m', 'fixture');
+  git(base, 'clone', '--bare', source, bare);
+  git(bare, 'worktree', 'add', '-b', 'wt', linked);
+  // Unrelated project's config sitting next to the bare repo (dirname of the common dir).
+  mkdirSync(join(base, '.dfwsc'));
+  writeFileSync(join(base, '.dfwsc/config.json'), `${JSON.stringify({ verification: { commands: ['node -e ""'] }, safety: { requireVerificationBeforePush: true } })}\n`);
+  return { base, bare, linked };
+}
+
+test('verify in a linked worktree of a bare repo does not read the config next to the bare repo', () => {
+  const { base, linked } = bareWorktreeFixture();
+  try {
+    const { status, result } = runVerify(linked);
     assert.equal(status, 1);
     assert.equal(result.ok, false);
     assert.match(result.error, /Missing \.dfwsc\/config\.json/);

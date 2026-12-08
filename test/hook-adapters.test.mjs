@@ -246,6 +246,29 @@ test('A5 config resolves from a linked worktree, then the main worktree, then th
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('A5 config does not resolve from the parent of a bare repo common dir', async () => {
+  const { loadConfig } = await import('../templates/.dfwsc/hooks/lib/config.mjs');
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-cfg-bare-')));
+  const sh = (cwd, ...args) => assert.equal(spawnSync('git', args, { cwd, encoding: 'utf8' }).status, 0, args.join(' '));
+  try {
+    const source = join(root, 'source');
+    mkdirSync(source);
+    sh(source, 'init', '-q');
+    sh(source, 'config', 'user.name', 't');
+    sh(source, 'config', 'user.email', 't@example.invalid');
+    writeFileSync(join(source, 'a.txt'), 'a');
+    sh(source, 'add', 'a.txt');
+    sh(source, 'commit', '-q', '-m', 'x');
+    sh(root, 'clone', '-q', '--bare', source, join(root, 'repo.git'));
+    const linked = join(root, 'linked');
+    sh(join(root, 'repo.git'), 'worktree', 'add', '-q', '-b', 'feat', linked);
+    // an unrelated project's config next to the bare repo must not govern the worktree
+    mkdirSync(join(root, '.dfwsc'));
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, marker: 'unrelated' }));
+    assert.notEqual(loadConfig(linked, linked)?.value?.marker, 'unrelated');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 for (const [host, normalize] of [['claude', normalizeClaude], ['codex', normalizeCodex]]) {
   test(`A6 ${host}: SessionStart maps to phase session-start`, () => {
     const event = normalize({ cwd: '/p', hook_event_name: 'SessionStart', session_id: 's1' });

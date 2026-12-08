@@ -14,7 +14,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -520,8 +520,15 @@ function linkedWorktreeMainRoot(root) {
   if (!gitDir || !common || gitDir === common) return null;
   // A subdirectory target gets no fallback: the hook would resolve the worktree's own toplevel config first.
   const top = git(root, ['rev-parse', '--show-toplevel']);
-  if (top.status !== 0 || realpathSync(top.stdout.trim()) !== root) return null;
-  return dirname(common);
+  if (top.status !== 0) return null;
+  try {
+    // Native realpath on both sides: expands Windows 8.3 short names; git prints forward slashes.
+    if (realpathSync.native(top.stdout.trim()) !== realpathSync.native(root)) return null;
+  } catch {
+    return null;
+  }
+  // Only `<main>/.git` implies a main worktree root; bare repos and submodule git dirs get no fallback.
+  return basename(common) === '.git' ? dirname(common) : null;
 }
 
 export function verifyProject(target) {
