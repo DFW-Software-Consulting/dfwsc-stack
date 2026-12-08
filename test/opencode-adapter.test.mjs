@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { doctorProject, installProject } from '../scripts/install.mjs';
+import { REVIEWER_PROBES, agentPermissions, permissionEffect, reviewerFrontmatterProblems, reviewerPolicyProblems } from '../scripts/opencode-permissions.mjs';
 import { patchFilePaths } from '../templates/.opencode/plugins/dfwsc-safety/lib/core.mjs';
 import plugin from '../templates/.opencode/plugins/dfwsc-safety/index.js';
 
@@ -118,6 +120,93 @@ test('no session directory and no workdir: falls back to process.cwd()', async (
     const run = await harness(undefined);
     assert.match(await run({ tool: 'shell', input: { command: 'git commit -m x' } }), /dfwsc-safety:worktree/);
   } finally { process.chdir(before); rmSync(base, { recursive: true, force: true }); }
+});
+
+// Static evaluation of the documented V2 rule semantics; runtime loading is proven separately.
+const reviewerTemplate = readFileSync(join(import.meta.dirname, '../templates/.opencode/agents/dfwsc-reviewer.md'), 'utf8');
+
+test('reviewer: default deny with only read, glob and grep allowed; .env reads denied', () => {
+  const rules = agentPermissions(reviewerTemplate);
+  assert.deepEqual(rules[0], { action: '*', resource: '*', effect: 'deny' });
+  assert.deepEqual([...new Set(rules.filter((r) => r.effect === 'allow').map((r) => r.action))].sort(), ['glob', 'grep', 'read']);
+  assert.deepEqual(reviewerPolicyProblems(rules), []);
+  for (const [action, resource, expected] of REVIEWER_PROBES) assert.equal(permissionEffect(rules, action, resource), expected, `${action} ${resource}`);
+});
+
+test('reviewer: the previous deny-list policy left network, MCP, skill and Code Mode access open', () => {
+  const previous = [
+    { action: 'edit', resource: '*', effect: 'deny' },
+    { action: 'shell', resource: '*', effect: 'deny' },
+    { action: 'question', resource: '*', effect: 'deny' },
+    { action: 'subagent', resource: '*', effect: 'deny' },
+  ];
+  const problems = reviewerPolicyProblems(previous);
+  for (const action of ['webfetch', 'execute', 'github_create_pull_request', 'skill']) {
+    assert.ok(problems.some((p) => p.startsWith(`${action} `)), action);
+  }
+});
+
+test('reviewer: frontmatter holds only description, mode and permissions; non-deny rules outside the allowlist are rejected', () => {
+  assert.deepEqual(reviewerFrontmatterProblems(reviewerTemplate), []);
+  const withKeys = reviewerTemplate.replace('mode: subagent\n', 'mode: subagent\npermission:\n  bash: allow\ntools:\n  bash: true\nprovider: x\n');
+  assert.deepEqual(reviewerFrontmatterProblems(withKeys), [
+    'unsupported frontmatter key permission',
+    'unsupported frontmatter key tools',
+    'pins provider; routing belongs in personal configuration',
+  ]);
+  // Duplicate permissions: the first block alone looks clean, so only the duplicate check catches it.
+  const duplicate = reviewerTemplate.replace(/\n---\n/, '\npermissions:\n  - action: shell\n    resource: "*"\n    effect: allow\n---\n');
+  assert.deepEqual(reviewerPolicyProblems(agentPermissions(duplicate)), []);
+  assert.deepEqual(reviewerFrontmatterProblems(duplicate), ['duplicate frontmatter key permissions']);
+  assert.deepEqual(reviewerFrontmatterProblems(reviewerTemplate.replace('mode: subagent\n', 'mode: subagent\nmode: primary\n')), ['duplicate frontmatter key mode']);
+  const base = agentPermissions(reviewerTemplate);
+  const ask = [...base, { action: 'webfetch', resource: 'https://unprobed.invalid/*', effect: 'ask' }];
+  assert.equal(permissionEffect(ask, 'webfetch', 'https://example.com/'), 'deny', 'no probe hits this resource');
+  assert.deepEqual(reviewerPolicyProblems(ask), ['asks for webfetch https://unprobed.invalid/*']);
+  const wildcardAction = [...base, { action: 're*', resource: '*', effect: 'allow' }];
+  // Appended after the .env denies, it also reopens them, which the probes report.
+  assert.deepEqual(reviewerPolicyProblems(wildcardAction), [
+    'allows re* *',
+    'read .env: expected deny, got allow',
+    'read config/.env.production: expected deny, got allow',
+  ]);
+  assert.deepEqual(reviewerPolicyProblems([...base, { action: 'mcp_x', resource: '*', effect: 'deny' }]), [], 'extra denies are fine');
+});
+
+test('permission evaluation: base allow, last match wins, wildcards are whole-value', () => {
+  assert.equal(permissionEffect([], 'shell', 'ls'), 'allow');
+  const rules = [
+    { action: '*', resource: '*', effect: 'deny' },
+    { action: 'read', resource: 'src/*', effect: 'allow' },
+    { action: 'read', resource: 'src/secret?.txt', effect: 'ask' },
+  ];
+  assert.equal(permissionEffect(rules, 'read', 'src/a/b.js'), 'allow');
+  assert.equal(permissionEffect(rules, 'read', 'src/secret1.txt'), 'ask');
+  assert.equal(permissionEffect(rules, 'read', 'lib/src/a.js'), 'deny');
+  assert.throws(() => agentPermissions('---\npermissions:\n  - action: edit\n    effect: maybe\n    resource: "*"\n---\n'), /Malformed/);
+});
+
+test('reviewer: the installer writes the template byte-for-byte; doctor fails on a loosened or missing copy', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-oc-rev-')));
+  const installed = join(root, '.opencode/agents/dfwsc-reviewer.md');
+  try {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { test: 'node -e ""' } }));
+    assert.equal(installProject(root).ok, true);
+    assert.equal(readFileSync(installed, 'utf8'), reviewerTemplate);
+    assert.deepEqual(reviewerPolicyProblems(agentPermissions(readFileSync(installed, 'utf8'))), []);
+    assert.equal(doctorProject(root).ok, true);
+
+    writeFileSync(installed, reviewerTemplate.replace(/\n---\n/, '\n  - action: shell\n    resource: "*"\n    effect: allow\n---\n'));
+    const loosened = doctorProject(root).checks.find((c) => c.name === 'managed files');
+    assert.equal(loosened.ok, false);
+    assert.match(loosened.detail, /\.opencode\/agents\/dfwsc-reviewer\.md/);
+    assert.equal(installProject(root).ok, false, 'init refuses to overwrite the modified copy');
+
+    rmSync(installed);
+    const missing = doctorProject(root);
+    assert.equal(missing.ok, false);
+    assert.match(missing.checks.find((c) => c.name === 'managed files').detail, /dfwsc-reviewer\.md/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test('patch: every path, including Move to targets, is resolved against cwd', () => {

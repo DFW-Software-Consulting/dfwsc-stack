@@ -353,7 +353,9 @@ test('plugin: the lib-load-failure branch still denies automation tools and exec
   const base = mkdtempSync(join(tmpdir(), 'dfwsc-ocauto-nolib-'));
   try {
     mkdirSync(join(base, 'p'), { recursive: true });
-    writeFileSync(join(base, 'p/index.js'), readFileSync(join(import.meta.dirname, '../templates/.opencode/plugins/dfwsc-safety/index.js')));
+    for (const file of ['index.js', 'plugin.mjs']) {
+      writeFileSync(join(base, 'p', file), readFileSync(join(import.meta.dirname, '../templates/.opencode/plugins/dfwsc-safety', file)));
+    }
     const broken = (await import(`${join(base, 'p/index.js')}?nolib`)).default;
     const hooks = [];
     await broken.setup({ location: { directory: base }, tool: { hook: async (n, cb) => { hooks.push([n, cb]); } }, session: { hook: async () => {} } });

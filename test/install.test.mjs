@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { doctorProject, installProject, uninstallProject, verifyProject } from '../scripts/install.mjs';
 import dfwscSafety from '../templates/.opencode/plugins/dfwsc-safety/index.js';
 import {
@@ -170,6 +171,90 @@ test('OpenCode safety plugin sets up through the client-neutral server API', asy
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Disposable end to end: the real installer, the real CLI verify (the only stamp writer) and the
+// installed OpenCode plugin. The remote is a local bare repository; nothing leaves the machine.
+// Head/dirty/config-hash stamp reasons are pinned in gates-core and verificationStatus tests.
+test('ship gate end to end: only the CLI verify on a clean commit produces a stamp the installed plugin accepts', async () => {
+  const root = realpathSync(fixture());
+  const remote = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-remote-')));
+  const cli = (...args) => {
+    const run = spawnSync(process.execPath, [join(import.meta.dirname, '../bin/dfwsc-stack.mjs'), ...args, '--target', root], { encoding: 'utf8' });
+    return { status: run.status, result: JSON.parse(run.stdout) };
+  };
+  const stampPath = () => git(root, 'rev-parse', '--path-format=absolute', '--git-path', 'dfwsc-verification.json');
+  try {
+    // The installed plugin is ESM; mark the fixture as a module package so Node imports it quietly.
+    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ ...pkg, type: 'module' }));
+    assert.equal(cli('init').status, 0);
+    commitAll(root);
+    git(root, 'switch', '-q', '-c', 'feat');
+    git(remote, 'init', '-q', '--bare');
+    git(root, 'remote', 'add', 'origin', remote);
+    const { default: installedPlugin } = await import(pathToFileURL(join(root, '.opencode/plugins/dfwsc-safety/index.js')));
+    const hooks = new Map();
+    await installedPlugin.setup({
+      location: { directory: root },
+      tool: { hook: async (name, cb) => { hooks.set(name, cb); return { dispose: async () => {} }; } },
+      session: { hook: async () => ({ dispose: async () => {} }), get: async () => ({ data: {} }) },
+    });
+    const gate = async (command) => {
+      try { await hooks.get('execute.before')({ tool: 'shell', input: { command, cwd: root } }); return null; } catch (error) { return error.message; }
+    };
+    const push = 'git push -u origin feat';
+
+    // Pre-commit evidence: the configured commands pass when run directly, and verify passes its checks
+    // on a dirty tree, but neither writes a stamp.
+    writeFileSync(join(root, 'work.txt'), 'uncommitted\n');
+    assert.equal(spawnSync('npm', ['run', 'test'], { cwd: root, encoding: 'utf8' }).status, 0);
+    const dirty = cli('verify');
+    assert.equal(dirty.status, 1);
+    assert.ok(dirty.result.checks.every(({ ok }) => ok), 'checks themselves passed');
+    assert.match(dirty.result.error, /working tree is not clean/);
+    assert.equal(existsSync(stampPath()), false);
+    assert.match(await gate(push), /dfwsc-safety:verification\] The working tree is not clean/);
+    git(root, 'add', '.');
+    git(root, 'commit', '-q', '-m', 'work');
+    assert.match(await gate(push), /dfwsc-safety:verification\] No verification stamp exists/, 'committed but never verified');
+    assert.match(await gate('gh pr create --title t --body b'), /No verification stamp exists/);
+
+    // Post-commit: the CLI stamps the clean HEAD and the installed plugin accepts the push and PR.
+    const clean = cli('verify');
+    assert.equal(clean.status, 0, JSON.stringify(clean.result));
+    assert.equal(clean.result.stamp, stampPath());
+    assert.equal(JSON.parse(readFileSync(stampPath(), 'utf8')).head, git(root, 'rev-parse', 'HEAD'));
+    assert.equal(await gate(push), null);
+    // A matching stamp satisfies only the verification gate: force push and the PR gate still apply.
+    assert.match(await gate('git push --force origin feat'), /dfwsc-safety:force-push/);
+    assert.match(await gate('gh pr create --title t --body b'), /^\[dfwsc-safety:pr\] Branch "feat" has no upstream/);
+    assert.equal(spawnSync('git', ['push', '-q', '-u', 'origin', 'feat'], { cwd: root, encoding: 'utf8' }).status, 0);
+    assert.equal(git(remote, 'rev-parse', 'feat'), git(root, 'rev-parse', 'HEAD'));
+    assert.equal(await gate('gh pr create --title t --body b'), null);
+
+    // A later fix commit needs a fresh verify.
+    writeFileSync(join(root, 'fix.txt'), 'fix\n');
+    git(root, 'add', '.');
+    git(root, 'commit', '-q', '-m', 'fix');
+    assert.match(await gate(push), /current commit has not been verified/);
+
+    // Failing checks: verify reports the failure, removes the stamp, and the gate stays closed.
+    const configPath = join(root, '.dfwsc/config.json');
+    const config = JSON.parse(readFileSync(configPath, 'utf8'));
+    config.verification.commands = ['node -e "process.exit(3)"'];
+    writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
+    git(root, 'add', '.');
+    git(root, 'commit', '-q', '-m', 'failing check');
+    const failed = cli('verify');
+    assert.equal(failed.status, 1);
+    assert.deepEqual(failed.result.checks.map(({ ok, status }) => ({ ok, status })), [{ ok: false, status: 3 }]);
+    assert.equal(existsSync(stampPath()), false);
+    assert.match(await gate(push), /No verification stamp exists/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(remote, { recursive: true, force: true });
   }
 });
 

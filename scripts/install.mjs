@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import {
   CODEX_TRUST_NOTICE,
   HOSTS,
@@ -40,7 +41,67 @@ const configName = '.dfwsc/config.json';
 const { version } = JSON.parse(readFileSync(resolve(sourceRoot, 'package.json'), 'utf8'));
 
 const hash = (content) => createHash('sha256').update(content).digest('hex');
-const json = (value) => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
+
+// JSON laid out the way Prettier prints it for the shapes the installer writes (objects, and arrays of strings
+// and booleans), so a project that formats JSON on commit leaves generated files unchanged: objects expanded, an
+// array without objects on one line when the whole line (indent, key, trailing comma) fits `width`, otherwise
+// one element per line. Not a general Prettier clone: an overflowing array of numbers is printed one per line,
+// where Prettier packs several numbers per line.
+export function formatJson(value, width = 80) {
+  const scalar = (item) => item === null || typeof item !== 'object';
+  // Arrays holding only scalars and such arrays can sit on one line; anything with an object breaks.
+  const flat = (item) => scalar(item) || (Array.isArray(item) && item.every(flat));
+  const oneLine = (item) => (scalar(item) ? JSON.stringify(item) : `[${item.map(oneLine).join(', ')}]`);
+  const render = (item, indent, lead, trail) => {
+    if (scalar(item)) return JSON.stringify(item);
+    const inner = `${indent}  `;
+    if (Array.isArray(item)) {
+      if (!item.length) return '[]';
+      if (flat(item)) {
+        const inline = oneLine(item);
+        if (lead + inline.length + trail <= width) return inline;
+      }
+      const rows = item.map((entry, index) => {
+        const comma = index < item.length - 1 ? 1 : 0;
+        return `${inner}${render(entry, inner, inner.length, comma)}${comma ? ',' : ''}`;
+      });
+      return `[\n${rows.join('\n')}\n${indent}]`;
+    }
+    const entries = Object.entries(item).filter(([, entry]) => entry !== undefined);
+    if (!entries.length) return '{}';
+    const rows = entries.map(([key, entry], index) => {
+      const comma = index < entries.length - 1 ? 1 : 0;
+      const label = `${JSON.stringify(key)}: `;
+      return `${inner}${label}${render(entry, inner, inner.length + label.length, comma)}${comma ? ',' : ''}`;
+    });
+    return `{\n${rows.join('\n')}\n${indent}}`;
+  };
+  return `${render(value, '', 0, 0)}\n`;
+}
+
+const json = (value, width) => Buffer.from(formatJson(value, width));
+
+// Prettier's printWidth for this project when its config is plain JSON (package.json "prettier",
+// .prettierrc, .prettierrc.json, searched in Prettier's order at the project root); otherwise 80, the
+// Prettier default. YAML/JS configs, parent-directory configs and `overrides` are not read.
+function prettierWidth(root) {
+  const width = (config) => (Number.isInteger(config?.printWidth) && config.printWidth > 0 ? config.printWidth : 80);
+  // A symlinked or unreadable file is treated as absent here; it must never fail installation.
+  const tryRead = (name) => { try { return read(root, name); } catch { return null; } };
+  const pkg = tryRead('package.json');
+  if (pkg) {
+    try {
+      const prettier = JSON.parse(pkg.toString('utf8').replace(/^\uFEFF/, '')).prettier;
+      if (prettier !== undefined) return width(typeof prettier === 'object' ? prettier : null);
+    } catch { /* not readable here: keep searching */ }
+  }
+  for (const name of ['.prettierrc', '.prettierrc.json']) {
+    const content = tryRead(name);
+    if (!content) continue;
+    try { return width(JSON.parse(content.toString('utf8').replace(/^\uFEFF/, ''))); } catch { return 80; }
+  }
+  return 80;
+}
 
 function git(root, args) {
   return spawnSync('git', args, {
@@ -210,6 +271,7 @@ export function installProject(target, { dryRun = false } = {}) {
     root = project(target);
     result.projectRoot = root;
     const previous = loadManifest(root);
+    const width = prettierWidth(root);
     const desired = new Map(walk(templatesRoot));
     for (const [name, content] of [...desired]) {
       const match = name.match(/^\.opencode\/skills\/(.+)$/);
@@ -229,7 +291,7 @@ export function installProject(target, { dryRun = false } = {}) {
           pr: { enabled: true },
           completion: { enabled: true, hosts: ['claude'] },
         },
-      }));
+      }, width));
     }
 
     const next = { schemaVersion: 1, owner: 'dfwsc-stack', version, files: {} };
@@ -316,10 +378,9 @@ export function installProject(target, { dryRun = false } = {}) {
     if (Object.keys(merged).length) next.merged = merged;
     // Kept apart from `merged` (hook files): same { createdFile, created } record for opencode.json.
     if (ocRecord) next.opencode = ocRecord;
-    const manifestContent = json(next);
-    const currentManifest = read(root, manifestName);
-    if (!currentManifest || !currentManifest.equals(manifestContent)) {
-      operations.push({ path: manifestName, content: manifestContent });
+    // Rewrite the manifest only when its content changes, so a project formatter's layout is not undone.
+    if (!previous || !isDeepStrictEqual(previous, next)) {
+      operations.push({ path: manifestName, content: json(next, width) });
     }
     result.warnings.push(CODEX_TRUST_NOTICE);
     result.warnings.push('Commit opencode.json with the other installed files: linked worktrees only get it from Git. OpenCode Code Mode (execute) is disabled by design.');
@@ -572,6 +633,14 @@ export function uninstallProject(target, { dryRun = false } = {}) {
       if (!content) continue;
       if (hash(content) === expected) operations.push({ path: name, content: null });
       else result.warnings.push(`Preserved modified file: ${name}`);
+    }
+    // A preserved, modified plugin entry statically imports plugin.mjs; removing that would leave a plugin that
+    // fails to load. Keep it (the lib is still removed, so the entry falls back to denying git/gh as before).
+    for (const [entry, dependency] of [['.opencode/plugins/dfwsc-safety/index.js', '.opencode/plugins/dfwsc-safety/plugin.mjs']]) {
+      const index = operations.findIndex(({ path }) => path === dependency);
+      if (index === -1 || operations.some(({ path }) => path === entry) || !read(root, entry)) continue;
+      operations.splice(index, 1);
+      result.warnings.push(`Kept ${dependency}: the preserved ${entry} imports it.`);
     }
     const emptyDirectories = [];
     const leftovers = [];
