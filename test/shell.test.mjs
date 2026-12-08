@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { resolve } from 'node:path';
 import { parseShell } from '../templates/.dfwsc/hooks/lib/shell.mjs';
 import { inspectCommand } from '../templates/.dfwsc/hooks/lib/gates/command-rules.mjs';
 import { evaluate } from '../templates/.dfwsc/hooks/lib/core.mjs';
@@ -313,4 +314,16 @@ test('item9: edit gate checks every path, parses Move to, and denies an unresolv
   assert.equal(typeof shellMod.patchPaths, 'function');
   assert.deepEqual(shellMod.patchPaths('*** Begin Patch\n*** Update File: a.txt\n*** Move to: /repo/b.txt\n*** Add File: c.txt\n*** End Patch'), ['a.txt', '/repo/b.txt', 'c.txt']);
   assert.equal(edit({ path: '/dfwsc-no-such-dir/x/a.txt' }, LINKED, nullGit).gate, 'worktree');
+});
+
+test('leading ~ and ~/ expand to the home directory; ~user, quoted ~ and "-" stay unresolved', async () => {
+  const { homedir } = await import('node:os');
+  const home = homedir();
+  assert.equal(gitSegs('git -C ~/wt/x status', '/p')[0].dir, resolve(home, 'wt', 'x'));
+  assert.equal(gitSegs('git -C ~ status', '/p')[0].dir, home);
+  assert.equal(gitSegs('cd ~/repo && git status', '/p')[0].dir, resolve(home, 'repo'));
+  assert.equal(gitSegs('cd ~ && git status', null)[0].dir, home);
+  assert.equal(gitSegs('git -C ~other/x status', '/p')[0].dir, null);
+  assert.equal(gitSegs('git -C "~/x" status', '/p')[0].dir, null);
+  assert.equal(gitSegs('git -C ~/x status', null)[0].dir, resolve(home, 'x'));
 });

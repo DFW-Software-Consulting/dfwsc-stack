@@ -101,7 +101,7 @@ dfwsc-stack verify
 git push
 ```
 
-The plugin also rejects force pushes, hook bypasses, destructive Git commands, direct pushes to `main` or `master`, and configured unsafe database, delegation, public-text, or read-limit operations.
+The plugin also rejects force pushes, hook bypasses, destructive Git commands, direct pushes to the default branch (`main`, `master`, the push remote's default branch, or `safety.protectedBranches`), and configured unsafe database, delegation, public-text, or read-limit operations.
 
 ### Safety gates by host
 
@@ -109,7 +109,7 @@ The same gate library runs in all three hosts: as the OpenCode plugin, and as `s
 
 | Gate | OpenCode | Codex | Claude Code (CLI and desktop) |
 | --- | --- | --- | --- |
-| Destructive Git, force push, hook bypass, push to `main`/`master` | blocks | blocks (Bash) | blocks (Bash) |
+| Destructive Git, force push, hook bypass, push to the default branch (`main`/`master`, the remote's default, `safety.protectedBranches`), `push --all`/`--mirror` | blocks | blocks (Bash) | blocks (Bash) |
 | Verification stamp before push or PR | blocks | blocks (Bash) | blocks (Bash) |
 | Linked-worktree requirement (opt-in) | blocks | blocks (Bash, `apply_patch`) | blocks (Bash, edit tools) |
 | Public Git text, shared database, subagent, read limits (opt-in) | blocks | blocks (Bash, `Agent`, MCP); no read tool | blocks (Bash, `Agent`/`Task`, MCP, `Read`) |
@@ -141,7 +141,10 @@ Gates read `.dfwsc/config.json` under `safety`. A new install writes explicit va
 | `safety.pr.enabled` | `true` | off |
 | `safety.completion.enabled`, `safety.completion.hosts` | `true`, `["claude"]` | off; when enabled with no `hosts`, every host |
 | `safety.requireLinkedWorktree` | not set | off |
+| `safety.protectedBranches` | not set | only `main`, `master` and the remote's default |
 | `safety.publicText`, `safety.sharedDatabase`, `safety.subagents`, `safety.readLimits` | not set | off |
+
+`safety.protectedBranches` is an array of non-empty branch names that direct pushes may not update. It only adds to `main`, `master` and the push remote's default branch; it never removes them, and a malformed value blocks every `git push` until fixed. The remote's default branch is read from the local `refs/remotes/<remote>/HEAD` (for the push remote, falling back to `origin`); pushes by URL or path use only `main`, `master` and the config list. If that ref is unset (a manually added remote) a named push to a non-`main`/`master` default branch is allowed, so run `git remote set-head origin -a` or list the branch in `safety.protectedBranches`. That is different from a probe error (git missing, timeout, or any failure other than "unset"): a push that needs the probe is then denied, naming the cause. Refspecs with a wildcard or other non-literal destination (`refs/heads/*:refs/heads/*`) are denied. If the directory the push runs in cannot be resolved (dynamic `cd`/`-C`, `GIT_DIR`) a push that needs the probe is denied with that cause; a leading `~`/`~/` in `cd`/`-C` is expanded, and URL-remote or tags-only pushes need no directory. `git push --all` and `--mirror` are always blocked because they update the default branch.
 
 Config is found at the git toplevel of the working directory first, then the main worktree root, then the project root. A config that exists but is not valid JSON blocks mutating Git and `gh pr` commands until fixed.
 
