@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -269,5 +270,189 @@ test('uninstall preserves project config and modified files', () => {
     assert.ok(readFileSync(join(root, '.dfwsc/config.json'), 'utf8'));
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Linked-worktree verify: .dfwsc is untracked in the main checkout, so a linked worktree has no config of its own.
+const cli = join(import.meta.dirname, '..', 'bin', 'dfwsc-stack.mjs');
+
+function runVerify(target) {
+  const run = spawnSync(process.execPath, [cli, 'verify', '--target', target], { encoding: 'utf8' });
+  return { status: run.status, result: JSON.parse(run.stdout) };
+}
+
+// Main checkout with an untracked .dfwsc config and one commit, plus a linked worktree of it.
+function worktreeFixture(commands = ['node -e ""']) {
+  const base = mkdtempSync(join(tmpdir(), 'dfwsc-stack-wt-'));
+  const main = join(base, 'main');
+  const linked = join(base, 'linked');
+  mkdirSync(main);
+  writeFileSync(join(main, 'package.json'), '{}\n');
+  writeFileSync(join(main, '.gitignore'), '.dfwsc/\n');
+  git(main, 'init');
+  git(main, 'config', 'user.name', 'DFWSC Stack Test');
+  git(main, 'config', 'user.email', 'test@example.invalid');
+  git(main, 'add', '.');
+  git(main, 'commit', '-m', 'fixture');
+  mkdirSync(join(main, '.dfwsc'));
+  const config = Buffer.from(`${JSON.stringify({ verification: { commands }, safety: { requireVerificationBeforePush: true } }, null, 2)}\n`);
+  writeFileSync(join(main, '.dfwsc/config.json'), config);
+  git(main, 'worktree', 'add', '-b', 'wt', linked);
+  return { base, main, linked, config };
+}
+
+test('verify in a linked worktree uses the main checkout config and the hook accepts the stamp', () => {
+  const { base, main, linked, config } = worktreeFixture();
+  try {
+    const { status, result } = runVerify(linked);
+    assert.equal(result.error, undefined);
+    assert.equal(status, 0);
+    assert.equal(result.ok, true);
+    assert.equal(result.configSource, join(realpathSync.native(main), '.dfwsc/config.json'));
+    const stampPath = git(linked, 'rev-parse', '--path-format=absolute', '--git-path', 'dfwsc-verification.json');
+    assert.equal(result.stamp, stampPath);
+    const stamp = JSON.parse(readFileSync(stampPath, 'utf8'));
+    assert.equal(stamp.head, git(linked, 'rev-parse', 'HEAD'));
+    assert.equal(stamp.configHash, createHash('sha256').update(config).digest('hex'));
+    assert.equal(verificationStatus(linked, config).ok, true);
+    assert.equal(existsSync(join(realpathSync(main), '.git', 'dfwsc-verification.json')), false);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('verify without any config still fails in a plain checkout', () => {
+  const root = fixture();
+  try {
+    commitAll(root);
+    const { status, result } = runVerify(root);
+    assert.equal(status, 1);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /Missing \.dfwsc\/config\.json/);
+    assert.equal(result.stamp, null);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('verify in a linked worktree still refuses a dirty tree', () => {
+  const { base, linked } = worktreeFixture();
+  try {
+    writeFileSync(join(linked, 'changed.txt'), 'dirty\n');
+    const { result } = runVerify(linked);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /working tree is not clean/i);
+    assert.equal(result.stamp, null);
+    assert.equal(existsSync(git(linked, 'rev-parse', '--path-format=absolute', '--git-path', 'dfwsc-verification.json')), false);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('a failing command in a linked worktree removes the stamp', () => {
+  const { base, linked } = worktreeFixture(['node -e "process.exit(1)"']);
+  try {
+    const stampPath = git(linked, 'rev-parse', '--path-format=absolute', '--git-path', 'dfwsc-verification.json');
+    writeFileSync(stampPath, '{}');
+    const { status, result } = runVerify(linked);
+    assert.equal(status, 1);
+    assert.equal(result.ok, false);
+    assert.equal(result.checks[0].ok, false);
+    assert.equal(existsSync(stampPath), false);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('a linked worktree with its own config uses it, not the main checkout', () => {
+  const { base, main, linked } = worktreeFixture(['node -e "process.exit(1)"']);
+  try {
+    mkdirSync(join(linked, '.dfwsc'));
+    const own = Buffer.from(`${JSON.stringify({ verification: { commands: ['node -e ""'] } }, null, 2)}\n`);
+    writeFileSync(join(linked, '.dfwsc/config.json'), own);
+    git(linked, 'add', '-f', '.dfwsc/config.json');
+    git(linked, 'commit', '-m', 'own config');
+    const { result } = runVerify(linked);
+    assert.equal(result.error, undefined);
+    assert.equal(result.ok, true);
+    assert.equal(result.configSource, undefined);
+    assert.deepEqual(result.checks.map(({ command }) => command), ['node -e ""']);
+    const stamp = JSON.parse(readFileSync(result.stamp, 'utf8'));
+    assert.deepEqual(stamp.commands, ['node -e ""']);
+    assert.equal(stamp.configHash, createHash('sha256').update(own).digest('hex'));
+    assert.equal(verificationStatus(linked, own).ok, true);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('verify on a subdirectory of a linked worktree with its own config does not use the main checkout config', () => {
+  const { base, linked } = worktreeFixture(['node -e "process.exit(1)"']);
+  try {
+    writeFileSync(join(linked, '.dfwsc-own'), '');
+    mkdirSync(join(linked, '.dfwsc'));
+    writeFileSync(join(linked, '.dfwsc/config.json'), `${JSON.stringify({ verification: { commands: ['node -e ""'] } })}\n`);
+    git(linked, 'add', '-f', '.dfwsc/config.json', '.dfwsc-own');
+    git(linked, 'commit', '-m', 'own config');
+    mkdirSync(join(linked, 'sub'));
+    const { status, result } = runVerify(join(linked, 'sub'));
+    assert.equal(status, 1);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /Missing \.dfwsc\/config\.json/);
+    assert.equal(result.configSource, undefined);
+    assert.deepEqual(result.checks, []);
+    assert.equal(existsSync(git(linked, 'rev-parse', '--path-format=absolute', '--git-path', 'dfwsc-verification.json')), false);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('verify on a subdirectory of a linked worktree with no config does not fall back', () => {
+  const { base, linked } = worktreeFixture();
+  try {
+    mkdirSync(join(linked, 'sub'));
+    const { status, result } = runVerify(join(linked, 'sub'));
+    assert.equal(status, 1);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /Missing \.dfwsc\/config\.json/);
+    assert.equal(result.configSource, undefined);
+    assert.equal(existsSync(git(linked, 'rev-parse', '--path-format=absolute', '--git-path', 'dfwsc-verification.json')), false);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+// A bare repo's common dir is not `<main>/.git`, so its parent directory must never supply the config.
+function bareWorktreeFixture() {
+  const base = mkdtempSync(join(tmpdir(), 'dfwsc-stack-bare-'));
+  const source = join(base, 'source');
+  const bare = join(base, 'repo.git');
+  const linked = join(base, 'linked');
+  mkdirSync(source);
+  writeFileSync(join(source, 'package.json'), '{}\n');
+  git(source, 'init');
+  git(source, 'config', 'user.name', 'DFWSC Stack Test');
+  git(source, 'config', 'user.email', 'test@example.invalid');
+  git(source, 'add', '.');
+  git(source, 'commit', '-m', 'fixture');
+  git(base, 'clone', '--bare', source, bare);
+  git(bare, 'worktree', 'add', '-b', 'wt', linked);
+  // Unrelated project's config sitting next to the bare repo (dirname of the common dir).
+  mkdirSync(join(base, '.dfwsc'));
+  writeFileSync(join(base, '.dfwsc/config.json'), `${JSON.stringify({ verification: { commands: ['node -e ""'] }, safety: { requireVerificationBeforePush: true } })}\n`);
+  return { base, bare, linked };
+}
+
+test('verify in a linked worktree of a bare repo does not read the config next to the bare repo', () => {
+  const { base, linked } = bareWorktreeFixture();
+  try {
+    const { status, result } = runVerify(linked);
+    assert.equal(status, 1);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /Missing \.dfwsc\/config\.json/);
+    assert.equal(result.configSource, undefined);
+    assert.equal(existsSync(git(linked, 'rev-parse', '--path-format=absolute', '--git-path', 'dfwsc-verification.json')), false);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
   }
 });
