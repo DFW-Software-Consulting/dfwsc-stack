@@ -182,3 +182,120 @@ test('(13) OpenCode plugin denies a push to the remote default branch', async ()
     assert.equal(await run('git push origin feature/x'), null);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+// ---- review round 2 ----
+test('(14) wildcard / non-literal destinations are denied; heads/<b> and @ are normalised', () => {
+  const git = probe({ head: { origin: 'coolify' }, branch: 'coolify' });
+  for (const spec of ["'refs/heads/*:refs/heads/*'", "'*:*'", "'feature/*:refs/heads/*'", "'HEAD:refs/heads/co*'", "'x:refs/heads/[m]ain'", "'x:refs/heads/ma?n'"]) {
+    assert.equal(id(`git push origin ${spec}`, ctxOf(probe({ head: { origin: 'coolify' } }))), 'default-branch-push', spec);
+  }
+  assert.equal(id('git push origin HEAD:heads/main', ctxOf(probe())), 'default-branch-push');
+  assert.equal(id('git push origin x:heads/coolify', ctxOf(git)), 'default-branch-push');
+  assert.equal(id('git push origin @', ctxOf(git)), 'default-branch-push');
+  assert.equal(id('git push origin @', ctxOf(probe({ head: { origin: 'coolify' }, branch: 'feature/x' }))), null);
+  assert.equal(id('git push origin feature/x', ctxOf(git)), null);
+});
+
+test('(15) unresolved dir: ~ and cd ~/repo pushes of feature branches are allowed', () => {
+  const git = probe({ head: { origin: 'coolify' } });
+  assert.equal(id('git -C ~/worktrees/x push origin feat', ctxOf(git)), null);
+  assert.equal(id('cd ~/repo && git push origin feat', ctxOf(git)), null);
+  assert.equal(id('git -C ~/worktrees/x push origin coolify', ctxOf(git)), 'default-branch-push');
+});
+
+test('(16) no probe needed: URL remote, --tags only and static main do not require a resolved dir', () => {
+  const git = probe({ head: { origin: 'coolify' } });
+  assert.equal(id('cd $X && git push https://example.invalid/r.git feat', ctxOf(git)), null);
+  assert.equal(id('cd $X && git push origin --tags', ctxOf(git)), null);
+  assert.equal(id('cd $X && git push origin main', ctxOf(git)), 'default-branch-push');
+  assert.equal(id('cd $X && git push origin feat', ctxOf(git)), 'default-branch-push');
+});
+
+test('(17) unresolved-dir denial names the directory, not "push a literal feature branch"', () => {
+  const hit = inspectCommand('cd $X && git push origin feat', ctxOf(probe()));
+  assert.match(hit.message, /directory .*could not be resolved/i);
+  assert.doesNotMatch(hit.message, /literal feature branch/);
+  const bare = inspectCommand('cd $X && git push', ctxOf(probe()));
+  assert.match(bare.message, /directory .*could not be resolved/i);
+});
+
+// Real git: push remote order
+function remoteRepo() {
+  const root = realRepo();
+  for (const [name, head] of [['up', 'coolify'], ['origin', 'main'], ['pd', 'devel'], ['br', 'trunk']]) {
+    sh(root, 'remote', 'add', name, 'https://example.invalid/r.git');
+    sh(root, 'update-ref', `refs/remotes/${name}/${head}`, 'HEAD');
+    sh(root, 'remote', 'set-head', name, head);
+  }
+  return root;
+}
+test('(18) real git: probed remote follows branch.pushRemote, remote.pushDefault, branch.remote, origin', () => {
+  const root = remoteRepo();
+  const run = (cmd) => evaluate(
+    { kind: 'shell', tool: 'bash', input: { command: cmd }, cwd: root, directory: root },
+    { config: { content: '{}', value: { safety: {} } } },
+  ).gate ?? null;
+  try {
+    sh(root, 'checkout', '-q', '-B', 'devel');
+    sh(root, 'checkout', '-q', '-B', 'work');
+    const bare = () => run('git push');
+    // pure fallback: origin, HEAD=main; branch 'work' is not protected
+    assert.equal(bare(), null);
+    // probing proven through a branch named like each remote's HEAD
+    const onBranch = (b) => { sh(root, 'checkout', '-q', '-B', b); return bare(); };
+    // origin only: branches coolify/devel/trunk unprotected, main protected
+    assert.equal(onBranch('coolify'), null);
+    assert.equal(onBranch('main'), 'default-branch-push');
+    // branch.<b>.remote = up
+    sh(root, 'config', 'branch.coolify.remote', 'up');
+    assert.equal(onBranch('coolify'), 'default-branch-push');
+    // remote.pushDefault = pd beats branch.remote
+    sh(root, 'config', 'remote.pushDefault', 'pd');
+    assert.equal(onBranch('coolify'), null);
+    assert.equal(onBranch('devel'), 'default-branch-push');
+    // branch.<b>.pushRemote = br beats pushDefault
+    sh(root, 'config', 'branch.devel.pushRemote', 'br');
+    assert.equal(onBranch('devel'), null);
+    sh(root, 'config', 'branch.trunk.pushRemote', 'br');
+    assert.equal(onBranch('trunk'), 'default-branch-push');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('(19) real git: an ambiguous short name (local branch origin/coolify) still resolves the default', () => {
+  const root = realRepo();
+  try {
+    sh(root, 'remote', 'add', 'origin', 'https://example.invalid/r.git');
+    sh(root, 'update-ref', 'refs/remotes/origin/coolify', 'HEAD');
+    sh(root, 'remote', 'set-head', 'origin', 'coolify');
+    sh(root, 'branch', 'origin/coolify');
+    assert.equal(defaultGit.defaultBranch(root, 'origin'), 'coolify');
+    const out = evaluate(
+      { kind: 'shell', tool: 'bash', input: { command: 'git push origin coolify' }, cwd: root, directory: root },
+      { config: { content: '{}', value: { safety: {} } } },
+    );
+    assert.equal(out.gate, 'default-branch-push');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('(20) probe error denies pushes that need the probe, naming the cause; unset HEAD stays allowed', () => {
+  const boom = { currentBranch: () => 'feature/x', pushRemote: undefined, defaultBranch: () => { throw new Error('git timed out'); } };
+  for (const command of ['git push origin feat', 'git push', 'git push origin HEAD']) {
+    const hit = inspectCommand(command, ctxOf(boom));
+    assert.equal(hit?.id, 'default-branch-push', command);
+    assert.match(hit.message, /git timed out/, command);
+    assert.doesNotMatch(hit.message, /literal feature branch/, command);
+  }
+  assert.equal(id('git push origin main', ctxOf(boom)), 'default-branch-push');
+  assert.equal(id('git push https://example.invalid/r.git feat', ctxOf(boom)), null);
+  assert.equal(id('git push origin --tags', ctxOf(boom)), null);
+  assert.equal(id('git push origin feat', ctxOf(probe({ head: {} }))), null);
+});
+
+test('(21) real git: a missing directory (probe spawn error) is denied, not silently allowed', () => {
+  assert.throws(() => defaultGit.defaultBranch('/definitely/not/a/dir', 'origin'));
+  const out = evaluate(
+    { kind: 'shell', tool: 'bash', input: { command: 'git push origin feat' }, cwd: '/definitely/not/a/dir', directory: '/definitely/not/a/dir' },
+    { config: { content: '{}', value: { safety: {} } } },
+  );
+  assert.equal(out.gate, 'default-branch-push');
+});

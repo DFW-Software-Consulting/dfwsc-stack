@@ -57,11 +57,18 @@ export function isInsideRepo(directory) {
   return /not a git repository/i.test(r.stderr ?? '') ? false : null
 }
 
-/** Default branch of a remote (the target of refs/remotes/<remote>/HEAD); null when unset or git fails. */
+/**
+ * Default branch of a remote (the target of refs/remotes/<remote>/HEAD).
+ * Returns null when the ref is unset; throws when git itself fails (spawn error, timeout, other failure).
+ */
 export function defaultBranch(directory, remote) {
-  const r = git(directory, ['symbolic-ref', '--short', '-q', `refs/remotes/${remote}/HEAD`])
-  if (r.status !== 0) return null
-  const prefix = `${remote}/`
+  const r = git(directory, ['symbolic-ref', '-q', `refs/remotes/${remote}/HEAD`])
+  if (r.error) throw new Error(`git could not run (${r.error.code ?? r.error.message})`)
+  if (r.status === null) throw new Error(`git was terminated (${r.signal ?? 'unknown signal'})`)
+  // 1: ref unset; 128 "not a git repository": nothing to push from, git push itself will fail.
+  if (r.status === 1 || (r.status === 128 && /not a git repository/i.test(r.stderr ?? ''))) return null
+  if (r.status !== 0) throw new Error(`git exited ${r.status}: ${(r.stderr ?? '').trim().split('\n')[0]}`)
+  const prefix = `refs/remotes/${remote}/`
   const name = r.stdout.trim()
   return name.startsWith(prefix) && name.length > prefix.length ? name.slice(prefix.length) : null
 }

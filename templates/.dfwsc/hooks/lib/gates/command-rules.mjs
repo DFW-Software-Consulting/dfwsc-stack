@@ -15,6 +15,8 @@ const attribution = { test: (text) => commitCredit.test(text) || prCredit.test(t
 // `--no-verify` and the abbreviations git accepts for it (fail closed: also the ambiguous --no-v / --no-ve / --no-ver).
 const noVerify = /^--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?$/
 const pushValueOpts = new Set(['-o', '--push-option', '--repo', '--receive-pack', '--exec'])
+// Destination of a push refspec as a branch name: strips `+`, `<src>:` and `refs/heads/` / `heads/`.
+const dst = (p) => p.replace(/^\+/, '').split(':').pop().replace(/^(?:refs\/)?heads\//, '')
 // A remote given as a URL or path (not a configured remote name): has no remote-tracking HEAD to probe.
 const isRemoteUrl = (remote) => typeof remote === 'string' && /^(?:[.~/\\]|[A-Za-z]:|.*:)/.test(remote)
 
@@ -100,23 +102,36 @@ const segmentChecks = {
     const git = ctx.git
     const probing = typeof git?.defaultBranch === 'function'
     const unknown = { message: 'The branch this push would update could not be determined; push a literal feature branch: git push origin <branch>.' }
-    if (probing && seg.dir == null) return unknown
-    // No refspec (or HEAD) pushes the current branch. Needs the injected git probe.
-    const current = refspecs.length === 0 ? !args.some((a) => ['--tags', '--delete', '-d'].includes(a)) : refspecs.includes('HEAD')
+    const noDir = { message: 'The directory this push runs in could not be resolved (dynamic cd/-C target or GIT_DIR), so the remote default branch cannot be checked; use a literal path: cd <path> && git push origin <branch>.' }
+    const probeFailed = (error) => ({ message: `The remote's default branch could not be probed (${error?.message ?? error}); fix git or list the branch in safety.protectedBranches, then retry.` })
+    const nonLiteral = /[*?[\]^~\\\s]/
+    const dsts = refspecs.map(dst)
+    // Destinations that are not a literal branch/ref name (globs etc.) can match the default branch.
+    if (dsts.some((d) => nonLiteral.test(d))) {
+      return { message: 'This push refspec has a wildcard or non-literal destination and could update the default branch; push a literal feature branch: git push origin <branch>.' }
+    }
+    if (dsts.some((d) => protectedSet.has(d))) return true
+    // No refspec (or HEAD / @) pushes the current branch. Needs the injected git probe.
+    const current = refspecs.length === 0 ? !args.some((a) => ['--tags', '--delete', '-d'].includes(a)) : refspecs.some((p) => p === 'HEAD' || p === '@')
+    const needsBranch = current && typeof git?.currentBranch === 'function'
+    const needsProbe = probing && !isRemoteUrl(remoteArg) && (current || dsts.length > 0)
+    if ((needsBranch || needsProbe) && seg.dir == null) return noDir
     let branch = null
-    if (current && typeof git?.currentBranch === 'function') {
-      if (seg.dir == null) return unknown
+    if (needsBranch) {
       branch = git.currentBranch(seg.dir)
       if (branch == null) return unknown
     }
-    if (probing && !isRemoteUrl(remoteArg)) {
-      const remote = remoteArg ?? (typeof git.pushRemote === 'function' ? git.pushRemote(seg.dir, branch) : 'origin')
-      let head = git.defaultBranch(seg.dir, remote)
-      if (head == null && remote !== 'origin') head = git.defaultBranch(seg.dir, 'origin')
-      if (head) protectedSet.add(head)
+    if (needsProbe) {
+      try {
+        const remote = remoteArg ?? (typeof git.pushRemote === 'function' ? git.pushRemote(seg.dir, branch) : 'origin')
+        let head = git.defaultBranch(seg.dir, remote)
+        if (head == null && remote !== 'origin') head = git.defaultBranch(seg.dir, 'origin')
+        if (head) protectedSet.add(head)
+      } catch (error) {
+        return probeFailed(error)
+      }
     }
-    const dst = (p) => p.replace(/^\+/, '').split(':').pop().replace(/^refs\/heads\//, '')
-    if (refspecs.some((p) => protectedSet.has(dst(p)))) return true
+    if (dsts.some((d) => protectedSet.has(d))) return true
     return branch != null && protectedSet.has(branch)
   },
   'branch-delete': (seg) => {
