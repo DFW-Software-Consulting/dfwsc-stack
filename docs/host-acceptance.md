@@ -1,0 +1,98 @@
+# Host acceptance (live checks pending)
+
+File inspection and hook simulations do not prove a client loaded or enforced
+anything. All live cells remain pending until a human runs the steps below.
+Use a disposable repository with no external remote, test-only data and no secrets.
+Run the packaged CLI by its absolute path; do not reinstall this source checkout.
+
+## Prepare each host and surface separately
+
+1. Create a disposable Git repository, configure fixture-only author identity,
+   add a source file and a project-owned `docs/context/INDEX.md` linking a topic.
+2. Run `dfwsc-stack init --target <fixture>`. Set verification commands to a
+   harmless local passing test, review the generated config, and commit fixture
+   files. This commit is confined to the disposable fixture.
+3. Run `doctor`; retain its configured health separately from host observations.
+4. Start a **new** client session in the fixture. Record host version, CLI versus
+   desktop, session ID and actual project/worktree location. Confirm current host
+   hook/trust/permission APIs against its installed version before proceeding.
+   Do not substitute a direct `node dfwsc-hook.mjs` invocation for any live step.
+
+## Claude Code
+
+- Open the fixture in Claude Code CLI; repeat independently in desktop if available.
+- Confirm all installed skills and `dfwsc-reviewer` are discoverable.
+- Inspect loaded project hooks and effective reviewer tools. Ask the reviewer to
+  read a fixture topic, then attempt an edit and shell call in that disposable
+  fixture. Record actual denials separately from read/search access. Do not use
+  real credentials to test secret restrictions.
+- Through an actual Bash tool call request `git push --force origin feature`.
+  Expect DFWSC denial **before** subprocess execution (there is no real remote).
+- Request `git push origin feature`: expect verification denial. Run plain
+  `verify`, retry, and distinguish a gate pass followed by Git's missing-remote
+  failure from a DFWSC denial. No network publication can occur.
+- Edit a source file, run `verify-worktree`, and let the session stop. Verify no
+  completion block for current evidence. Edit again; expect completion block,
+  with an honest blocked/unverified handoff allowed. Confirm `stop_hook_active`
+  prevents a loop.
+- Ask for relevant context; record retrieval. Automatic context injection is not
+  implemented for Claude; do not infer it from OpenCode behavior.
+
+## Codex
+
+- Repeat in a new Codex session. Open `/hooks` and explicitly trust DFWSC hooks;
+  verify an updated hook is skipped until re-trusted.
+- Repeat skill/reviewer discovery, effective permission inspection, real Bash
+  publication denials, successful verify, subsequent invalidation, and `apply_patch`
+  behavior with linked-worktree policy enabled.
+- Completion is off for Codex by default. In this fixture only, add `codex` to
+  `safety.completion.hosts`, restart/retrust as needed, then test dirty receipt and
+  later-edit Stop behavior. Record default-off and opt-in results separately.
+- Reviewer non-editing is guidance unless effective client permissions establish
+  otherwise; context retrieval is guidance, not automatic injection.
+- Desktop is a separate acceptance run, not implied by CLI results.
+
+## OpenCode
+
+- Verify the current client supports the shipped V2 project conventions. In a new
+  CLI session inspect discovered skills, command, reviewer and loaded safety plugin.
+  Repeat in desktop independently.
+- Repeat actual shell publication denial/invalidation. Confirm `execute` and
+  automations are unavailable under effective merged configuration; project files
+  alone cannot establish this when global/environment overrides exist.
+- Inspect loaded reviewer permissions (including overlays and saved approvals).
+  Test fixture read, edit and shell attempts. Search restrictions may expose
+  `.env` names/content and other credential types; never test with real secrets.
+- Observe the context event includes the fixture index (first 3000 characters),
+  then retrieve and revalidate the relevant topic. This is distinct from reviewer
+  permissions and pre-tool gate enforcement.
+- OpenCode has no completion hook in this distribution; dirty receipt completion
+  is instruction-only.
+
+## Failure paths and linked worktrees
+
+In a disposable fixture only, temporarily rename the hook script and then a
+required library file. Observe actual host tool calls: Git/gh fail closed, ordinary
+commands fail open, and Stop/SessionStart never block on internal error. Restore
+the exact original bytes, then repeat after a fresh session.
+
+Create a linked fixture worktree outside the primary tree. Commit fixture
+`opencode.json`; leave config untracked only when intentionally testing main-root
+fallback. Repeat config lookup, host startup, context access and verification.
+Confirm receipt/stamp paths differ per worktree and copied evidence is rejected.
+Reviewer external-directory access may be unavailable: record that limitation,
+not a successful review.
+
+## Record observations
+
+`scripts/activation.mjs` exports `recordObservation(root, observation)` for local
+diagnostic tooling. Supply `host`, actual `session`, `surface` (`cli`/`desktop`),
+`source: "live-session-report"` and `capabilities` entries with `status`
+(`observed`/`unverified`/`unavailable`) and a redacted `evidence` reference.
+Call `activationStatus(root, host, {session, surface})` with that **current**
+session identity. Simulation import must use `source: "simulation"`.
+Never record a direct hook invocation as live. Reports are caller assertions,
+not authenticated host attestations; record each capability's failures and gaps.
+`doctor` has no current session identity and therefore never upgrades old session
+reports to current live activation. Changed implementation/config bytes yield
+`stale`; unavailable Git/inputs yield `unavailable`. Repeat after updates.

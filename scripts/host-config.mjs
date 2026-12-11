@@ -356,9 +356,12 @@ export function scanLeftovers(text) {
 export function inspectHostFile(host, text) {
   const value = parse(text);
   if (!value) return { status: 'invalid', detail: 'not strict JSON' };
+  const duplicate = duplicateKey(parseTree(text));
+  if (duplicate !== null) return { status: 'invalid', detail: `duplicate JSON key "${duplicate}"` };
   const problems = [];
   for (const event of EVENTS) {
-    const hooks = (Array.isArray(value.hooks?.[event]) ? value.hooks[event] : []).flatMap((group) => (Array.isArray(group?.hooks) ? group.hooks : []));
+    const groups = Array.isArray(value.hooks?.[event]) ? value.hooks[event] : [];
+    const hooks = groups.flatMap((group) => (Array.isArray(group?.hooks) ? group.hooks : []));
     const want = desiredGroup(host, event);
     const match = hooks.find((hook) => hook?.command === want.hooks[0].command);
     if (!match) {
@@ -367,10 +370,79 @@ export function inspectHostFile(host, text) {
     } else if (!(typeof match.timeout === 'number' && match.timeout > 0) || match.type !== 'command' || Object.keys(match).length !== 3) {
       problems.push(`${event} entry modified`);
     }
+    const group = groups.find((g) => Array.isArray(g?.hooks) && g.hooks.includes(match));
+    if (match && event === 'PreToolUse' && ![HOSTS[host].preToolMatcher, '*', '.*'].includes(group?.matcher)) {
+      problems.push(`${event} matcher modified or missing`);
+    }
+    if (match && event !== 'PreToolUse' && group?.matcher !== undefined) {
+      problems.push(`${event} matcher modified; expected no matcher`);
+    }
   }
   return problems.length
     ? { status: problems.some((p) => p.includes('modified')) ? 'modified' : 'missing', detail: problems.join('; ') }
     : { status: 'ok', detail: 'present' };
+}
+
+/** Reverse owned changes at their JSON paths, never by searching an arbitrary byte fragment.
+ * Changed arrays must still match the recorded output, except for pure additions
+ * whose exact entries can be removed uniquely. Unrelated object members survive.
+ */
+export function reverseHostFile(before, after, current) {
+  for (const text of [before, after, current]) {
+    if (!parse(text) || duplicateKey(parseTree(text)) !== null) throw new Error('Rollback requires unambiguous strict JSON.');
+  }
+  const oldTree = parseTree(before), newTree = parseTree(after);
+  let next = current;
+  const raw = (text, node) => node ? text.slice(node.start, node.end) : undefined;
+  const value = (text, node) => node ? JSON.stringify(JSON.parse(raw(text, node))) : undefined;
+  const at = (path) => path.reduce((node, key) => member(node, key)?.node, parseTree(next));
+  const remove = path => {
+    const parent = at(path.slice(0, -1)), key = path.at(-1);
+    next = removeChild(next, parent, parent.children.findIndex(c => c.key === key));
+  };
+  function undo(path, old, added) {
+    if (value(before, old) === value(after, added)) return;
+    const now = at(path);
+    if (value(next, now) === value(before, old)) return; // already restored
+    if (!old && now && value(next, now) === value(after, added)) { remove(path); return; }
+    if (old && !added && !now) {
+      const parent = at(path.slice(0, -1));
+      if (parent?.t !== 'object') throw new Error('Rollback object path changed.');
+      next = insertChild(next, parent, path.at(-1), JSON.parse(raw(before, old)), detectStyle(next));
+      const inserted = at(path);
+      next = splice(next, inserted.start, inserted.end, raw(before, old));
+      return;
+    }
+    if ((!old || old.t === 'object') && added?.t === 'object' && now?.t === 'object') {
+      const keys = new Set([...(old?.children ?? []).map(c => c.key), ...added.children.map(c => c.key)]);
+      for (const key of keys) undo([...path, key], member(old, key)?.node, member(added, key)?.node);
+      if (!old && at(path)?.children.length === 0) remove(path);
+      return;
+    }
+    if (old && added && now && raw(next, now) === raw(after, added)) {
+      next = splice(next, now.start, now.end, raw(before, old));
+      return;
+    }
+    if ((!old || old.t === 'array') && added?.t === 'array' && now?.t === 'array') {
+      const remaining = added.children.map(c => c.node);
+      for (const child of old?.children ?? []) {
+        const index = remaining.findIndex(n => value(after, n) === value(before, child.node));
+        if (index < 0) throw new Error('Rollback array update conflicts with later changes.');
+        remaining.splice(index, 1);
+      }
+      for (const child of remaining) {
+        const array = at(path);
+        const matches = array.children.map((c, i) => value(next, c.node) === value(after, child) ? i : -1).filter(i => i >= 0);
+        if (matches.length !== 1) throw new Error('Rollback array entry changed or ambiguous.');
+        next = removeChild(next, array, matches[0]);
+      }
+      if (!old && at(path).children.length === 0) remove(path);
+      return;
+    }
+    throw new Error(`Rollback JSON path changed: ${path.join('.')}`);
+  }
+  undo([], oldTree, newTree);
+  return next;
 }
 
 export const CODEX_TRUST_NOTICE = 'Codex: open /hooks and trust the new DFWSC hooks (changed hooks are skipped until re-trusted).';
