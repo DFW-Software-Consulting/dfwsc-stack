@@ -102,8 +102,13 @@ dfwsc-stack uninstall [--target PATH] [--dry-run]
 `verify-worktree` runs the same checks on dirty implementation work and writes a
 separate receipt. Completion hooks can recognize it; push/PR gates cannot.
 No commit is needed for a verified handoff. A later edit invalidates new evidence.
-New schema-2 evidence compares source, HEAD, index, and config before/after checks;
-legacy schema-1 publication stamps remain readable with their original guarantees.
+New evidence compares source, HEAD, index, and config before/after checks.
+Publication stamps retain schema 1 with additive evidence fields so already-installed
+readers remain compatible. New readers strictly validate those fields when
+`mode` is `publication`; legacy stamps without `mode` retain their original
+guarantees. Dirty receipts use schema 2, and earlier schema-2 publication receipts
+remain readable by the new runtime. Older installed readers check only the
+legacy HEAD/config contract, not the additive evidence fields.
 Failed attempts invalidate the corresponding prior evidence before running.
 
 Commands may be legacy shell strings or direct checks such as
@@ -296,6 +301,9 @@ and ownership, and refuses later user edits (including permission changes).
 Shared host files reverse changes at validated JSON paths with byte splices,
 preserving unrelated object members; changed/ambiguous arrays or owned values
 require manual recovery. Rolled-back operations cannot be replayed to undo a reinstall.
+Output permissions are observed after each write rather than predicted from a
+POSIX umask. If interrupted before that observation is persisted, recovery checks
+content hashes without claiming to detect later output-permission changes.
 This is conservative local recovery,
 not a tamper-proof transaction or filesystem snapshot. It does not undo directory
 creation, external formatter side effects, or a hostile concurrent editor.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -114,6 +114,40 @@ test('rollback refuses later permission changes even with matching content', t =
   chmodSync(path, 0o400);
   assert.equal(rollbackProject(root, journal(root).id).ok, false);
   assert.equal(readFileSync(path, 'utf8'), 'installed');
+});
+test('rollback records observed output modes instead of predicting filesystem permissions', t => {
+  const root = fixture(t), lock = acquireInstallerLock(root);
+  try {
+    applyTransaction(root, [{ path: '.dfwsc/config.json', content: Buffer.from('installed') }], {
+      writeEntry(path, bytes) {
+        const intent = JSON.parse(readFileSync(journal(root).path));
+        assert.equal(intent.entries[0].afterMode, undefined);
+        mkdirSync(join(root, '.dfwsc'));
+        writeFileSync(path, bytes);
+        // Simulate writable Windows/default-ACL output on the Linux fixture.
+        chmodSync(path, 0o666);
+      },
+    });
+  } finally { lock.release(); }
+  const path = join(root, '.dfwsc/config.json'), j = journal(root);
+  assert.equal(JSON.parse(readFileSync(j.path)).entries[0].afterMode, lstatSync(path).mode & 0o777);
+  assert.equal(lstatSync(path).mode & 0o777, 0o666);
+  assert.equal(rollbackProject(root, j.id).ok, true);
+  assert.equal(existsSync(path), false);
+});
+test('interrupted creation without an observed mode recovers by content hash', t => {
+  const root = fixture(t), lock = acquireInstallerLock(root);
+  applyTransaction(root, [{ path: '.dfwsc/config.json', content: Buffer.from('installed') }]);
+  lock.release();
+  const path = join(root, '.dfwsc/config.json'), j = journal(root);
+  const value = JSON.parse(readFileSync(j.path));
+  value.status = 'pending';
+  value.entries[0].state = 'pending';
+  delete value.entries[0].afterMode;
+  writeFileSync(j.path, JSON.stringify(value));
+  chmodSync(path, 0o666);
+  assert.equal(rollbackProject(root, j.id).ok, true);
+  assert.equal(existsSync(path), false);
 });
 test('activation: simulations, session/surface mismatch and changed bytes never certify current live activation', t => {
   const root = fixture(t);

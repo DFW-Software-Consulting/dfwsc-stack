@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -45,6 +46,29 @@ test('publication verification preserves support for large clean tracked files',
   assert.equal(verificationStatus(f.root, f.config()).ok, true);
   writeFileSync(join(f.root, 'source'), 'dirty');
   assert.equal(verificationStatus(f.root, f.config()).ok, false);
+});
+
+test('publication stamps retain the baseline reader contract and strict new-reader checks', t => {
+  const f = fixture(t);
+  assert.equal(verifyProject(f.root).ok, true);
+  const path = evidencePath(f.root, 'publication');
+  const stamp = JSON.parse(readFileSync(path, 'utf8'));
+  // These are the baseline v0.2.0 reader's compatibility requirements.
+  assert.equal(stamp.schemaVersion, 1);
+  assert.equal(stamp.head, f.git('rev-parse', 'HEAD'));
+  assert.equal(stamp.configHash, createHash('sha256').update(f.config()).digest('hex'));
+  assert.equal(stamp.mode, 'publication');
+  assert.equal(verificationStatus(f.root, f.config()).ok, true);
+  assert.equal(receiptStatus(f.root, f.config(), 'publication').ok, true);
+  writeFileSync(path, JSON.stringify({ ...stamp, sourceHash: 'stale' }));
+  assert.equal(verificationStatus(f.root, f.config()).ok, false);
+  writeFileSync(path, JSON.stringify({ ...stamp, checks: [] }));
+  assert.equal(verificationStatus(f.root, f.config()).ok, false);
+  writeFileSync(path, JSON.stringify({ ...stamp, mode: 'worktree' }));
+  assert.equal(verificationStatus(f.root, f.config()).ok, false);
+  // Previously produced schema-2 publication receipts remain strictly readable.
+  writeFileSync(path, JSON.stringify({ ...stamp, schemaVersion: 2 }));
+  assert.equal(verificationStatus(f.root, f.config()).ok, true);
 });
 
 test('publication verification supports clean gitlinks but rejects dirty submodules', t => {

@@ -73,7 +73,8 @@ export function receiptStatus(cwd, configContent, mode = 'worktree') {
     const path = evidencePath(cwd, mode)
     if (!existsSync(path)) throw new Error(`No ${mode} verification receipt exists.`)
     const receipt = JSON.parse(readFileSync(path, 'utf8'))
-    if (receipt.schemaVersion !== 2 || receipt.mode !== mode || !Array.isArray(receipt.checks) || !receipt.checks.length || receipt.checks.some(c => c.ok !== true) || !Number.isFinite(Date.parse(receipt.verifiedAt))) throw new Error('Verification receipt is incomplete or incompatible.')
+    const compatibleSchema = receipt.schemaVersion === 2 || (mode === 'publication' && receipt.schemaVersion === 1)
+    if (!compatibleSchema || receipt.mode !== mode || !Array.isArray(receipt.checks) || !receipt.checks.length || receipt.checks.some(c => c.ok !== true) || !Number.isFinite(Date.parse(receipt.verifiedAt))) throw new Error('Verification receipt is incomplete or incompatible.')
     const commands = JSON.parse(configContent.toString().replace(/^\uFEFF/, '')).verification?.commands
     if (JSON.stringify(receipt.commands) !== JSON.stringify(commands) || receipt.checks.length !== commands?.length || receipt.checks.some((c, i) => c.status !== 0 || c.error || c.signal || c.timedOut || JSON.stringify(c.command) !== JSON.stringify(commands[i]))) throw new Error('Verification receipt check evidence is incomplete.')
     const identity = sourceIdentity(cwd, configContent, { mode })

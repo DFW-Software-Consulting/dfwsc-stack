@@ -38,10 +38,10 @@ export function verificationStatus(directory, configContent) {
   try {
     const stamp = JSON.parse(readFileSync(path.stdout.trim(), 'utf8'))
     if (![1, 2].includes(stamp.schemaVersion)) return { ok: false, reason: 'The verification stamp is incompatible.' }
-    if (stamp.schemaVersion === 2 && stamp.mode !== 'publication') return { ok: false, reason: 'The verification stamp is incompatible.' }
+    if ((stamp.schemaVersion === 2 || stamp.mode !== undefined) && stamp.mode !== 'publication') return { ok: false, reason: 'The verification stamp is incompatible.' }
     if (stamp.head !== head.stdout.trim()) return { ok: false, reason: 'The current commit has not been verified.' }
     if (stamp.configHash !== hash(configContent)) return { ok: false, reason: 'Verification configuration changed after the last check.' }
-    if (stamp.schemaVersion === 2) return receiptStatus(directory, configContent, 'publication')
+    if (stamp.schemaVersion === 2 || stamp.mode === 'publication') return receiptStatus(directory, configContent, 'publication')
     return { ok: true, reason: `Verified at ${stamp.verifiedAt}.` }
   } catch {
     return { ok: false, reason: 'The verification stamp is invalid.' }

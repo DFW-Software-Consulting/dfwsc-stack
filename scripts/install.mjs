@@ -595,7 +595,9 @@ export function verifyProject(target, { worktree = false } = {}) {
     }
 
     const stamp = {
-      schemaVersion: 2,
+      // Baseline installed readers accept schema 1 and ignore additive fields.
+      // Keep publication compatible; dirty receipts retain their separate schema.
+      schemaVersion: worktree ? 2 : 1,
       mode,
       ...before,
       verifiedAt: new Date().toISOString(),

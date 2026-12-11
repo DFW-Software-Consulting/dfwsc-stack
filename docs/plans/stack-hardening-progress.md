@@ -250,3 +250,21 @@ runtime out of the implementation commit; distributed templates remain tracked.
 Publication still requires independent committed-diff review and successful trusted
 CLI verification on the clean committed HEAD. This record does not claim those
 later shipping steps have completed.
+
+### Additional shipping review round
+
+The maintainer authorized one further bounded fix-and-review round after committed
+review identified publication-reader compatibility and filesystem mode prediction.
+New publication stamps now retain schema 1 with additive source-bound fields;
+new readers strictly validate them, while baseline readers retain their original
+HEAD/config guarantees. Dirty receipts remain schema 2.
+Recovery records observed output permissions after writes, not a POSIX prediction.
+An interrupted write without a persisted observation relies on content hashes and
+cannot establish whether output permissions later changed.
+
+The publication schema regression and simulated non-POSIX output-mode regression
+both failed before the fixes. The focused evidence/recovery/review-regression
+suites then passed all 46 tests. This does not constitute execution on Windows or
+live host qualification. The three nonblocking CONSIDER findings (empty
+verification object defaults, returning recovery IDs, and preflight missing-base
+diagnostics) remain deferred rather than expanding this fix round.

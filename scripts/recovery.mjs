@@ -90,7 +90,9 @@ function rollback(root, journal, path) {
     const decode = value => value === null ? null : Buffer.from(value, 'base64');
     const before = decode(entry.before), after = decode(entry.after);
     if (hash(before) !== entry.beforeHash || hash(after) !== entry.afterHash) throw new Error('Invalid recovery backup hash.');
-    if (entry.mode !== undefined && (!Number.isInteger(entry.mode) || entry.mode < 0 || entry.mode > 0o777)) throw new Error('Unsafe recovery mode.');
+    for (const mode of [entry.mode, entry.afterMode]) {
+      if (mode !== undefined && (!Number.isInteger(mode) || mode < 0 || mode > 0o777)) throw new Error('Unsafe recovery mode.');
+    }
     const current = read(name);
     const currentMode = current === null ? undefined : lstatSync(name).mode & 0o777;
     const expectedMode = hash(current) === entry.beforeHash ? entry.mode : entry.afterMode;
@@ -106,7 +108,7 @@ function rollback(root, journal, path) {
   }
   journal.status = 'rolled-back'; journal.finishedAt = new Date().toISOString(); persist(path, journal);
 }
-export function applyTransaction(root, operations, { failAfter, removeJournal = unlinkSync } = {}) {
+export function applyTransaction(root, operations, { failAfter, removeJournal = unlinkSync, writeEntry = write } = {}) {
   if (!operations.length) return { warnings: [] };
   const directory = storage(root);
   privateDirectory(directory);
@@ -117,7 +119,7 @@ export function applyTransaction(root, operations, { failAfter, removeJournal = 
       const name = guardedPath(root, operation.path), before = read(name), after = operation.content;
       const mode = before === null ? undefined : lstatSync(name).mode & 0o777;
       return { path: operation.path, before: before?.toString('base64') ?? null, after: after?.toString('base64') ?? null,
-        beforeHash: hash(before), afterHash: hash(after), mode, afterMode: after === null ? undefined : mode ?? (0o644 & ~process.umask()), state: 'pending' };
+        beforeHash: hash(before), afterHash: hash(after), mode, state: 'pending' };
     }),
   };
   persist(path, journal); // backups and intended output durable before any source mutation
@@ -126,7 +128,10 @@ export function applyTransaction(root, operations, { failAfter, removeJournal = 
       if (i === failAfter) throw new Error('Injected write failure.');
       const operation = operations[i], entry = journal.entries[i], name = guardedPath(root, operation.path);
       if (hash(read(name)) !== entry.beforeHash) throw new Error(`Concurrent project edit: ${operation.path}`);
-      write(name, operation.content, entry.mode);
+      writeEntry(name, operation.content, entry.mode);
+      // Record what this filesystem actually reports (not a POSIX umask guess).
+      // An interruption before this observation relies on content hashes only.
+      entry.afterMode = operation.content === null ? undefined : lstatSync(name).mode & 0o777;
       entry.state = 'written'; persist(path, journal);
     }
     journal.status = 'completed'; journal.finishedAt = new Date().toISOString(); persist(path, journal);
