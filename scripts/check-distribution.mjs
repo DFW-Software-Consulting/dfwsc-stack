@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { agentPermissions, reviewerFrontmatterProblems, reviewerPolicyProblems } from './opencode-permissions.mjs';
 
-const root = resolve(import.meta.dirname, '..');
+const root = fileURLToPath(new URL('../', import.meta.url));
 const required = [
   'bin/dfwsc-stack.mjs',
   'templates/.claude/agents/dfwsc-reviewer.md',
@@ -29,6 +30,12 @@ const required = [
   'templates/.opencode/skills/dfwsc-review/SKILL.md',
   'templates/.opencode/skills/dfwsc-ship/SKILL.md',
   'templates/.opencode/skills/dfwsc-verify/SKILL.md',
+  'templates/.opencode/skills/dfwsc-impact/SKILL.md',
+  'templates/.opencode/skills/dfwsc-diagnose/SKILL.md',
+  'templates/.opencode/skills/dfwsc-preflight/SKILL.md',
+  'templates/.opencode/skills/dfwsc-review-fixes/SKILL.md',
+  'templates/.opencode/skills/dfwsc-local-ci/SKILL.md',
+  'templates/.dfwsc/THIRD-PARTY-NOTICES.md',
 ];
 
 const missing = required.filter((name) => !existsSync(join(root, name)));

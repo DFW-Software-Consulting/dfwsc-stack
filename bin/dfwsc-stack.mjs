@@ -2,6 +2,8 @@
 
 import process from 'node:process';
 import { doctorProject, installProject, uninstallProject, verifyProject } from '../scripts/install.mjs';
+import { preflightProject } from '../scripts/preflight.mjs';
+import { rollbackProject } from '../scripts/recovery.mjs';
 
 function usage() {
   return `DFWSC Stack
@@ -10,6 +12,9 @@ Usage:
   dfwsc-stack init [--target PATH] [--dry-run]
   dfwsc-stack doctor [--target PATH]
   dfwsc-stack verify [--target PATH]
+  dfwsc-stack verify-worktree [--target PATH]
+  dfwsc-stack preflight [--target PATH] [--base REF]
+  dfwsc-stack rollback --operation UUID [--target PATH]
   dfwsc-stack uninstall [--target PATH] [--dry-run]`;
 }
 
@@ -20,6 +25,14 @@ function parse(argv) {
   for (let index = 0; index < rest.length; index += 1) {
     const argument = rest[index];
     if (argument === '--dry-run') options.dryRun = true;
+    else if (argument === '--base') {
+      if (!rest[index + 1]) throw new Error('--base requires a ref.');
+      options.base = rest[++index];
+    }
+    else if (argument === '--operation') {
+      if (!rest[index + 1]) throw new Error('--operation requires a UUID.');
+      options.operation = rest[++index];
+    }
     else if (argument === '--target') {
       if (!rest[index + 1]) throw new Error('--target requires a path.');
       options.target = rest[index + 1];
@@ -42,6 +55,9 @@ try {
   if (command === 'init') print(installProject(options.target, options));
   else if (command === 'doctor') print(doctorProject(options.target));
   else if (command === 'verify') print(verifyProject(options.target));
+  else if (command === 'verify-worktree') print(verifyProject(options.target, { worktree: true }));
+  else if (command === 'preflight') print(preflightProject(options.target, options));
+  else if (command === 'rollback') print(rollbackProject(options.target, options.operation));
   else if (command === 'uninstall') print(uninstallProject(options.target, options));
   else {
     console.log(usage());

@@ -5,6 +5,9 @@ description: Use when the user asks to ship, open a PR for, or get a finished DF
 
 # DFWSC Ship
 
+Working-tree receipts (`dfwsc-stack verify-worktree`) are pre-commit evidence only.
+They never replace the clean-HEAD publication stamp from plain `verify`.
+
 Take committed work on a branch to a reviewed, verified, pushed pull request. Invoking this skill is the user's explicit request to push and open or update a PR; the `dfwsc` rule against commit and push does not apply to the steps below, and nothing beyond them.
 
 ## Steps

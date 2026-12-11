@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "owner": "dfwsc-stack",
+  "version": "0.1.0",
+  "files": {
+    ".opencode/agents/dfwsc-reviewer.md": "f3072f42cf5331129e4bb67c116767160145b06d5c837c013747317fa227953a",
+    ".opencode/commands/dfwsc.md": "515dcb0888078d459e4885ff24ff0e1412ed80a56b09a9235334c4b253154b1f",
+    ".opencode/plugins/dfwsc-safety/index.js": "c38748dae20d4cd5b5d0b67efd47edf9728d4982f3fc67e1b65306472f0cd25a",
+    ".opencode/skills/dfwsc/SKILL.md": "505b54db4e306a2da0c3f4b66a49e0e34e7a507a42f2f3367ed8524c5e6d3363",
+    ".opencode/skills/dfwsc-context/SKILL.md": "abc7843f0ad6059c2f7be75bc546f4735fb138d1c5a7f3fe8e79d44270fa282b",
+    ".opencode/skills/dfwsc-review/SKILL.md": "35d6a17ba08acfbbd8aaf1fc6f64ecbcb3c84a5b8240891bee1508c50c8cc384",
+    ".opencode/skills/dfwsc-verify/SKILL.md": "81255c84edb32d45b41660f81095c193df7fdd89f18796c16ee02e1daaddd0b3",
+    ".dfwsc/config.json": "11df51ea1c003a69594f1719044537875501dc803cce234bddf02542fa5a8fdd"
+  }
+}

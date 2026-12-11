@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { validateConfig } from './validate-config.mjs'
 
 export const hash = (content) => createHash('sha256').update(content).digest('hex')
 
@@ -31,8 +32,10 @@ function mainWorktreeRoot(cwd) {
 function readConfig(directory) {
   const content = readFileSync(join(directory, '.dfwsc/config.json'))
   const path = join(directory, '.dfwsc/config.json')
-  const value = JSON.parse(content.toString('utf8'))
+  const value = JSON.parse(content.toString('utf8').replace(/^\uFEFF/, ''))
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('config root is not an object')
+  const validation = validateConfig(value)
+  if (!validation.valid) return { content, value, path, malformed: true, errors: validation.errors }
   return { content, value, path }
 }
 

@@ -42,6 +42,12 @@ Project-local engineering workflows for DFW Software Consulting across Claude Co
 
 The skill bodies are identical across all three hosts and use portable `name` and `description` frontmatter. Platform-specific agent metadata stays in its native directory.
 
+Additional portable methods include `dfwsc-impact`, `dfwsc-diagnose`,
+`dfwsc-preflight`, `dfwsc-review-fixes`, optional `dfwsc-local-ci` and context templates
+inside `dfwsc-context/references/`. They never auto-create project documentation.
+Selected method adaptations and MIT notices ship in
+`.dfwsc/THIRD-PARTY-NOTICES.md` (also included under `templates/` in the package).
+
 No provider, model, MCP, credential, or global client setting is installed. `.claude/settings.local.json` and `.codex/config.toml` are never read or written.
 
 ## Requirements
@@ -83,12 +89,57 @@ Each host can delegate review work to `dfwsc-reviewer`, which is restricted or i
 dfwsc-stack init [--target PATH] [--dry-run]
 dfwsc-stack doctor [--target PATH]
 dfwsc-stack verify [--target PATH]
+dfwsc-stack verify-worktree [--target PATH]
+dfwsc-stack preflight [--target PATH] [--base REF]
+dfwsc-stack rollback --operation UUID [--target PATH]
 dfwsc-stack uninstall [--target PATH] [--dry-run]
 ```
 
 ### Verification stamps
 
 `verify` runs every command in `.dfwsc/config.json`. If all checks pass and the Git working tree is clean, it records a stamp for the current commit under Git's private metadata directory.
+
+`verify-worktree` runs the same checks on dirty implementation work and writes a
+separate receipt. Completion hooks can recognize it; push/PR gates cannot.
+No commit is needed for a verified handoff. A later edit invalidates new evidence.
+New schema-2 evidence compares source, HEAD, index, and config before/after checks;
+legacy schema-1 publication stamps remain readable with their original guarantees.
+Failed attempts invalidate the corresponding prior evidence before running.
+
+Commands may be legacy shell strings or direct checks such as
+`{"id":"unit","executable":"node","args":["--test"],"timeoutMs":120000}`.
+Structured argv is not shell-interpolated. Output spools to temporary files,
+returning the final 64 KiB per stream with truncation disclosed; exit, signal,
+spawn error and timeout are distinct. Legacy strings retain shell semantics and
+a 30-minute timeout. Check output is returned to the caller but is not persisted
+in receipts. Autodetection prefers Make for same-named targets, retains independent
+npm checks, and collapses only literal Make `check` prerequisites or explicit npm
+check chains. An opaque script named `check` never silently substitutes for tests.
+
+Working-tree snapshots include tracked and nonignored untracked files, file modes, index state,
+and symlink targets, not symlink referents. Declared extra inputs cannot themselves
+be symlinks (name a real local file instead). Submodules, special files, symlinked
+input parents, more than 20000 files, files over 32 MiB, or totals over 256 MiB
+fail closed for dirty snapshots. Git-reported opaque untracked nested repositories
+are separate projects: their path is covered, but their inner content is excluded
+and must be verified in that project's own repository. The isolation regression
+uses a sibling linked worktree, not an opaque directory inside the source root.
+
+Plain publication verification preserves support for clean repositories with large
+tracked files and submodules: HEAD and index bind committed content and gitlink
+SHAs, and Git must report a clean tree before and after checks, including all
+nonignored untracked files. Submodule cleanliness honors the project's Git ignore
+policy for backward compatibility: explicitly excluded submodule working-tree
+content is not attested. Default dirty-submodule state still blocks publication.
+Only explicit extra inputs are
+content-hashed in that mode; dirty snapshot limits do not apply to clean tracked
+content. `verification.inputs` lists additional repository-root-relative
+files (including ignored inputs); missing declared files fail. Ignored dependencies
+and environment files are otherwise excluded. Environment variables, external
+services, dependency state, freshness/expiry, and transient changes reverted before
+the final snapshot are not proven. Receipts use atomic replacement under per-worktree
+Git metadata and are local guardrails, not signed attestations. Pre-tool publication
+checks reject dirty trees even with a valid working receipt.
 
 When the target is the root of a linked Git worktree that has no `.dfwsc/config.json` of its own (the directory is usually untracked, so worktrees do not carry it), `verify` uses the main checkout's config, as the hooks do, and reports it as `configSource`. The stamp is still written for the worktree. A worktree with its own config uses that one. Targets that are subdirectories get no fallback.
 
@@ -104,6 +155,11 @@ git push
 The plugin also rejects force pushes, hook bypasses, destructive Git commands, direct pushes to the default branch (`main`, `master`, the push remote's default branch, or `safety.protectedBranches`), and configured unsafe database, delegation, public-text, or read-limit operations.
 
 ### Safety gates by host
+
+The table below describes implemented gate paths, exercised in disposable
+simulations—not live client certification. See the [qualified capability matrix](docs/host-capabilities.md)
+and [manual acceptance](docs/host-acceptance.md). All live client/surface trials
+remain pending; workflow intent is portable, enforcement is host-specific.
 
 The same gate library runs in all three hosts: as the OpenCode plugin, and as `sh -c` hooks registered for `PreToolUse`, `Stop`, and `SessionStart` in `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex). Existing entries in those files are preserved; only DFWSC entries are added, updated, or removed.
 
@@ -148,6 +204,24 @@ Gates read `.dfwsc/config.json` under `safety`. A new install writes explicit va
 
 Config is found at the git toplevel of the working directory first, then the main worktree root, then the project root. A config that exists but is not valid JSON blocks mutating Git and `gh pr` commands until fixed.
 
+Explicit malformed policy values also use that failure behavior; missing optional
+keys keep legacy defaults. Diagnostics name invalid fields and warn on unknown
+policy keys. Empty commands are unconfigured, not verification-ready.
+Hook inspection accepts the generated matcher or universal `*`/`.*`, not arbitrary
+regex equivalents. File inspection establishes configuration, never live activation.
+
+The optional SQL guard accepts a bounded subset, rejecting multi-statement writes,
+CTEs, subquery writes, unknown read-side function calls and indirect procedures/dynamic SQL.
+Basic read predicates and the standard `count`, `sum`, `avg`, `min`, `max`
+aggregates are supported. This assumes their ordinary read-only SQL semantics.
+Unsupported dollar quotes, executable/dialect comments, aliases and non-simple
+write targets, backslash-escaped quoted tokens, complex/escaped bracket tokens,
+nested comments, lone carriage returns and ambiguous `--` boundaries are rejected
+rather than interpreted. Literals/comments cannot
+supply a write's `WHERE`. Schema keyword detection remains conservative (including
+quoted text). Unsupported dialect constructs may be denied; this does not prove
+row-level authorization, bounded row counts, or safe query semantics.
+
 ### Failure behavior
 
 - Commands that mention `git` or `gh` fail closed: if the hook script or Node.js is missing, or the gate itself errors, the command is blocked with a message on stderr.
@@ -171,7 +245,7 @@ The gates guard against agent mistakes and common wrappers, not deliberate obfus
 - Git-config aliases, `gh` aliases and `$G commit` style indirection are not seen.
 - The parser assumes each command succeeds: `false && cd X; git ...` is judged at `X`.
 - `echo`, `printf`, `grep`, `rg`, `cat`, `ls`, `wc`, `head`, `tail` and `test` are treated as not running their arguments.
-- `git push --all`, `git push --mirror` and `push.default=upstream` are not checked against main.
+- `git push --all` and `--mirror` are blocked. `push.default=upstream` is not fully modeled.
 - The secrets gate does not deny unresolved segments.
 - The completion gate does not see uncommitted content inside a submodule, hashes only the first 5000 untracked files (sorted), fingerprints untracked files over 5 MB by path and size only, and marks a diff over 32 MB as failed rather than hashing it.
 - The pull request gate compares against the local remote-tracking ref; if the branch was pushed from elsewhere, run `git fetch` first or the gate reports it as not pushed.
@@ -206,6 +280,35 @@ Codex skips hooks it has not been told to trust. After `init` or any update, ope
 
 The manifest records hashes for stack-owned files. Re-running `init` updates unmodified managed files. If a managed file was customized, installation stops and reports the conflict instead of overwriting it. `.dfwsc/config.json` is project-owned after creation and is never replaced during updates.
 
+Init, update-by-init, uninstall and `rollback --operation UUID` share a per-project
+exclusive lock and recompute plans while locked. Dry runs take no lock and write
+nothing. Recovery journals are private in `<git-dir>/dfwsc-installer` (per linked
+worktree), or `.dfwsc/recovery` outside Git, with an ignore-all file. They contain
+original bytes, hashes and intended outputs before mutation; keep them private.
+The ten most recent terminal operations are retained; pending journals are not
+pruned. Pending/completed/rolled-back status distinguishes interrupted work.
+An existing lock is never removed merely because it is old: inspect its owner and
+confirm no installer is running before manually clearing the exact lock.
+
+On failure the installer attempts rollback and reports any recovery failure with
+the journal path. Explicit rollback uses an exact operation UUID, validates paths
+and ownership, and refuses later user edits (including permission changes).
+Shared host files reverse changes at validated JSON paths with byte splices,
+preserving unrelated object members; changed/ambiguous arrays or owned values
+require manual recovery. Rolled-back operations cannot be replayed to undo a reinstall.
+This is conservative local recovery,
+not a tamper-proof transaction or filesystem snapshot. It does not undo directory
+creation, external formatter side effects, or a hostile concurrent editor.
+
+### Configured health versus activation
+
+`doctor` reports installed/configured health and separate activation diagnostics.
+No installed file, simulation, direct hook invocation or old session record proves
+current host activation. Session-bound caller reports are diagnostic only; changed
+hook/config bytes invalidate them. See [live acceptance procedures](docs/host-acceptance.md)
+for each host, desktop/CLI, failure paths and linked worktrees. Live verification
+remains pending until those procedures are actually executed.
+
 ### Uninstall
 
 `uninstall` removes only unmodified files owned by the manifest and cuts only the DFWSC entries out of `.claude/settings.json` and `.codex/hooks.json`, and only the `opencode.json` keys install added. Modified files and `.dfwsc/config.json` are preserved.
@@ -227,12 +330,15 @@ The local plugin loads automatically; a project `opencode.json` is not required.
 
 OpenCode Desktop uses the same location-scoped server runtime as the terminal client. When an installed project is opened in Desktop:
 
-- the five `.opencode/skills` entries are available to the session;
+- the ten `.opencode/skills` entries are intended to be available to the session;
 - `/dfwsc` is available in the composer;
 - `dfwsc-reviewer` is available for delegation; and
 - `dfwsc.safety` runs before server-side tool execution.
 
-The stack intentionally has no `gui-experimental` bundle. That bundle is needed only when a plugin adds Desktop-specific panels, settings pages, native integrations, or window commands. The DFWSC stack changes agent behavior rather than the Desktop interface, so its server plugin works in both Desktop and terminal clients.
+The stack intentionally has no `gui-experimental` bundle. Its integration targets
+the shared server rather than Desktop UI panels. Actual Desktop discovery,
+permissions and enforcement require the separate live acceptance run; shared
+architecture alone is not parity evidence.
 
 ### Other desktop clients
 

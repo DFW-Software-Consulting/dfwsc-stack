@@ -1,22 +1,22 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
-  chmodSync,
   existsSync,
   lstatSync,
-  mkdirSync,
   readFileSync,
   readdirSync,
   realpathSync,
-  renameSync,
   rmdirSync,
-  statSync,
   unlinkSync,
-  writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { validateConfig } from '../templates/.dfwsc/hooks/lib/validate-config.mjs';
+import { atomicEvidence, evidencePath, sourceIdentity } from '../templates/.dfwsc/hooks/lib/evidence.mjs';
+import { runCheck } from './check-runner.mjs';
+import { applyTransaction, managedName, withInstallerLock } from './recovery.mjs';
+import { activationStatus } from './activation.mjs';
 import {
   CODEX_TRUST_NOTICE,
   HOSTS,
@@ -192,78 +192,62 @@ function loadManifest(root) {
   if (manifest.schemaVersion !== 1 || manifest.owner !== 'dfwsc-stack' || !manifest.files) {
     throw new Error('Invalid DFWSC Stack installation manifest.');
   }
+  if (typeof manifest.files !== 'object' || Array.isArray(manifest.files) || Object.entries(manifest.files).some(([name, digest]) => !managedName(name) || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest))) {
+    throw new Error('Invalid or unsafe managed ownership paths/hashes.');
+  }
+  for (const [path, record] of Object.entries(manifest.merged ?? {})) {
+    if (!Object.values(HOSTS).some(host => host.path === path) || !record || typeof record !== 'object' || (record.created !== undefined && (!Array.isArray(record.created) || record.created.some(key => !['hooks', 'hooks.PreToolUse', 'hooks.Stop', 'hooks.SessionStart'].includes(key))))) throw new Error('Invalid host merge ownership metadata.');
+  }
+  if (manifest.opencode?.created !== undefined && (!Array.isArray(manifest.opencode.created) || manifest.opencode.created.some(key => !['automations', 'tools', 'tools.execute'].includes(key)))) throw new Error('Invalid OpenCode ownership metadata.');
   return manifest;
 }
 
 function detectChecks(root) {
-  const checks = [];
+  const checks = new Map();
+  let scripts = {};
   const packageContent = read(root, 'package.json');
   if (packageContent) {
-    const scripts = parseJson(packageContent, 'package.json').scripts ?? {};
+    scripts = parseJson(packageContent, 'package.json').scripts ?? {};
     for (const name of ['typecheck', 'type-check', 'lint', 'test', 'check', 'build']) {
-      if (typeof scripts[name] === 'string') checks.push(`npm run ${name}`);
+      if (typeof scripts[name] === 'string') checks.set(name, { key: `npm:${name}`, command: `npm run ${name}` });
     }
   }
 
+  let makeContent = '';
   const makefile = ['Makefile', 'makefile'].find((name) => existsSync(join(root, name)));
   if (makefile) {
-    const content = readFileSync(join(root, makefile), 'utf8');
+    makeContent = readFileSync(join(root, makefile), 'utf8');
     for (const target of ['check', 'lint', 'test', 'typecheck', 'build']) {
-      if (new RegExp(`^${target}:`, 'm').test(content)) checks.push(`make ${target}`);
+      if (new RegExp(`^${target}:`, 'm').test(makeContent)) checks.set(target, { key: `make:${target}`, command: `make ${target}` });
     }
   }
 
-  return [...new Set(checks)];
+  // Only collapse demonstrable, literal aggregator dependencies. An opaque
+  // script called "check" is not evidence that tests or lint are included.
+  const covered = new Set();
+  const aggregate = checks.get('check');
+  if (aggregate?.key === 'make:check') {
+    const dependencies = /^check:[ \t]*([^\r\n]*)/m.exec(makeContent)?.[1]?.trim() ?? '';
+    if (/^[\w .-]*$/.test(dependencies)) {
+      for (const name of dependencies.split(/\s+/).filter(Boolean)) covered.add(`make:${name}`);
+    }
+  } else if (aggregate?.key === 'npm:check') {
+    const commands = scripts.check.split('&&').map(command => command.trim());
+    const names = commands.map(command => /^npm (?:run ([\w:-]+)|(test|build|lint))$/.exec(command));
+    if (names.every(Boolean)) for (const match of names) covered.add(`npm:${match[1] ?? match[2]}`);
+  }
+  return [...checks.values()].filter(check => check === aggregate || !covered.has(check.key)).map(check => check.command);
 }
 
 function apply(root, operations) {
-  const originals = new Map();
-  const createdDirectories = [];
-  const applied = [];
-
-  try {
-    for (const operation of operations) {
-      const path = safePath(root, operation.path);
-      originals.set(operation.path, read(root, operation.path));
-      let parent = dirname(path);
-      const missing = [];
-      while (parent !== root && !existsSync(parent)) {
-        missing.push(parent);
-        parent = dirname(parent);
-      }
-      for (const directory of missing.reverse()) {
-        mkdirSync(directory);
-        createdDirectories.push(directory);
-      }
-
-      if (operation.content === null) unlinkSync(path);
-      else {
-        const temporary = `${path}.${randomUUID()}.tmp`;
-        writeFileSync(temporary, operation.content);
-        if (originals.get(operation.path)) chmodSync(temporary, statSync(path).mode & 0o7777);
-        renameSync(temporary, path);
-      }
-      applied.push(operation.path);
-    }
-  } catch (error) {
-    for (const name of applied.reverse()) {
-      const original = originals.get(name);
-      const path = safePath(root, name);
-      try {
-        if (original === null && existsSync(path)) unlinkSync(path);
-        else if (original !== null) writeFileSync(path, original);
-      } catch {
-        // Keep the original error as the actionable failure.
-      }
-    }
-    for (const directory of createdDirectories.reverse()) {
-      try { rmdirSync(directory); } catch { /* directory is not empty */ }
-    }
-    throw error;
-  }
+  return applyTransaction(root, operations);
 }
 
 export function installProject(target, { dryRun = false } = {}) {
+  if (dryRun) return installUnlocked(target, { dryRun });
+  return withInstallerLock(target, () => installUnlocked(target, { dryRun }));
+}
+function installUnlocked(target, { dryRun = false } = {}) {
   let root = resolve(target);
   const result = { ok: true, action: 'init', dryRun, projectRoot: root, changes: [], conflicts: [], warnings: [] };
 
@@ -272,6 +256,16 @@ export function installProject(target, { dryRun = false } = {}) {
     result.projectRoot = root;
     const previous = loadManifest(root);
     const width = prettierWidth(root);
+    const existingConfig = read(root, configName);
+    if (existingConfig) {
+      try {
+        result.config = validateConfig(parseJson(existingConfig, configName));
+      } catch (error) {
+        result.config = { valid: false, ready: false, errors: [error.message], warnings: [] };
+      }
+      result.warnings.push(...result.config.errors, ...result.config.warnings);
+      if (!result.config.ready) result.warnings.push('Existing config preserved; verification is unconfigured or invalid. Run doctor and correct it manually.');
+    }
     const desired = new Map(walk(templatesRoot));
     for (const [name, content] of [...desired]) {
       const match = name.match(/^\.opencode\/skills\/(.+)$/);
@@ -392,7 +386,7 @@ export function installProject(target, { dryRun = false } = {}) {
     const fileConflicts = result.conflicts.filter((conflict) => !conflict.host);
     result.ok = result.conflicts.length === 0;
     if (hostErrors.length) result.error = hostErrors.join(' ');
-    if (fileConflicts.length === 0 && !dryRun) apply(root, operations);
+    if (fileConflicts.length === 0 && !dryRun) result.warnings.push(...apply(root, operations).warnings);
     result.warnings.push('Review .dfwsc/config.json and confirm every verification command is valid for this project.');
   } catch (error) {
     result.ok = false;
@@ -418,10 +412,11 @@ export function doctorProject(target) {
     check('manifest', Boolean(manifest), manifestName);
     const config = read(root, configName);
     const parsedConfig = config ? parseJson(config, configName) : null;
+    const validation = validateConfig(parsedConfig);
     check(
       'verification config',
-      Boolean(parsedConfig?.verification && Array.isArray(parsedConfig.verification.commands)),
-      configName,
+      validation.ready,
+      [...validation.errors, ...validation.warnings, validation.ready ? configName : 'Verification is unconfigured or invalid.'].join('; '),
     );
     if (manifest) {
       const changed = Object.entries(manifest.files)
@@ -502,6 +497,7 @@ export function doctorProject(target) {
     check('dead hooks', dead.length === 0, dead.length
       ? `${dead.join(', ')} still reference .dfwsc/hooks/dfwsc-hook.mjs, which is missing; delete those hook entries or re-run init`
       : 'No host hook points at a missing script.');
+    result.activation = Object.fromEntries(['claude', 'codex', 'opencode'].map(host => [host, activationStatus(root, host)]));
   } catch (error) {
     check('inspection', false, error.message);
   }
@@ -531,7 +527,7 @@ function linkedWorktreeMainRoot(root) {
   return basename(common) === '.git' ? dirname(common) : null;
 }
 
-export function verifyProject(target) {
+export function verifyProject(target, { worktree = false } = {}) {
   let root = resolve(target);
   const result = {
     ok: true,
@@ -540,10 +536,15 @@ export function verifyProject(target) {
     checks: [],
     stamp: null,
   };
+  let stampPath;
 
   try {
     root = project(target);
     result.projectRoot = root;
+    const mode = worktree ? 'worktree' : 'publication';
+    stampPath = evidencePath(root, mode);
+    // Invalidate before validation/execution, including exception and failed-command paths.
+    if (existsSync(stampPath)) unlinkSync(stampPath);
     let configContent = read(root, configName);
     if (!configContent) {
       // Same fallback as the hooks' loadConfig: a linked worktree does not carry the untracked
@@ -556,31 +557,22 @@ export function verifyProject(target) {
     }
     if (!configContent) throw new Error(`Missing ${configName}. Run "dfwsc-stack init" first.`);
     const config = parseJson(configContent, configName);
+    const validation = validateConfig(config);
+    if (!validation.valid) throw new Error(validation.errors.join('; '));
     const commands = config.verification?.commands;
-    if (!Array.isArray(commands) || commands.some((command) => typeof command !== 'string' || !command.trim())) {
+    if (!Array.isArray(commands)) {
       throw new Error(`Invalid verification commands in ${configName}.`);
     }
     if (commands.length === 0) {
       throw new Error(`No verification commands are configured in ${configName}.`);
     }
 
+    const before = sourceIdentity(root, configContent, { mode });
+    const initialStatus = git(root, ['status', '--porcelain', '--untracked-files=all']);
+    if (initialStatus.status !== 0) throw new Error('Could not inspect the Git working tree.');
+    if (!worktree && initialStatus.stdout.trim()) throw new Error('The working tree is not clean. Use verify-worktree for implementation checks.');
     for (const command of commands) {
-      const execution = spawnSync(command, {
-        cwd: root,
-        encoding: 'utf8',
-        shell: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 30 * 60 * 1_000,
-        windowsHide: true,
-      });
-      const check = {
-        command,
-        ok: execution.status === 0 && !execution.error,
-        status: execution.status,
-      };
-      if (execution.error) check.error = execution.error.message;
-      if (execution.stdout?.trim()) check.stdout = execution.stdout.trim();
-      if (execution.stderr?.trim()) check.stderr = execution.stderr.trim();
+      const check = runCheck(root, command);
       result.checks.push(check);
       if (!check.ok) {
         result.ok = false;
@@ -588,30 +580,32 @@ export function verifyProject(target) {
       }
     }
 
-    const stampPathResult = git(root, ['rev-parse', '--path-format=absolute', '--git-path', 'dfwsc-verification.json']);
-    if (stampPathResult.status !== 0) throw new Error('Could not locate the Git verification stamp path.');
-    const stampPath = stampPathResult.stdout.trim();
     if (!result.ok) {
       if (existsSync(stampPath)) unlinkSync(stampPath);
       return result;
     }
 
-    const head = git(root, ['rev-parse', 'HEAD']);
-    const status = git(root, ['status', '--porcelain']);
-    if (head.status !== 0 || status.status !== 0) throw new Error('Could not inspect the Git working tree.');
-    if (status.stdout.trim()) {
+    const latestConfig = readFileSync(result.configSource ?? join(root, configName));
+    const after = sourceIdentity(root, latestConfig, { mode });
+    if (!isDeepStrictEqual(before, after)) throw new Error('Verification inputs changed during checks; no evidence was written.');
+    const status = git(root, ['status', '--porcelain', '--untracked-files=all']);
+    if (status.status !== 0) throw new Error('Could not inspect the Git working tree.');
+    if (!worktree && status.stdout.trim()) {
       throw new Error('Verification passed, but the working tree is not clean. Commit the verified changes, then run verify again.');
     }
 
     const stamp = {
-      schemaVersion: 1,
-      head: head.stdout.trim(),
-      configHash: hash(configContent),
+      schemaVersion: 2,
+      mode,
+      ...before,
       verifiedAt: new Date().toISOString(),
       commands,
+      // Diagnostics remain in the command response, never in durable receipts.
+      checks: result.checks.map(({ command, ok, status, signal, timedOut }) => ({ command, ok, status, signal, timedOut })),
     };
-    writeFileSync(stampPath, json(stamp));
-    result.stamp = stampPath;
+    atomicEvidence(stampPath, stamp);
+    if (worktree) result.receipt = stampPath;
+    else result.stamp = stampPath;
   } catch (error) {
     result.ok = false;
     result.error = error.message;
@@ -621,6 +615,10 @@ export function verifyProject(target) {
 }
 
 export function uninstallProject(target, { dryRun = false } = {}) {
+  if (dryRun) return uninstallUnlocked(target, { dryRun });
+  return withInstallerLock(target, () => uninstallUnlocked(target, { dryRun }));
+}
+function uninstallUnlocked(target, { dryRun = false } = {}) {
   let root = resolve(target);
   const result = { ok: true, action: 'uninstall', dryRun, projectRoot: root, changes: [], warnings: [] };
 
@@ -704,7 +702,7 @@ export function uninstallProject(target, { dryRun = false } = {}) {
     }
     result.changes = operations.map(({ path, content }) => ({ path, action: content === null ? 'remove' : 'update' }));
     if (!dryRun) {
-      apply(root, operations);
+      result.warnings.push(...apply(root, operations).warnings);
       for (const directory of emptyDirectories) {
         try { rmdirSync(directory); } catch { /* not empty: keep user content */ }
       }
