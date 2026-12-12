@@ -215,35 +215,20 @@ export function refreshUpdates({ home = defaultHome(), force = false, request } 
   });
 }
 
-export function projectRoot(cwd) {
-  const result = spawnSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: 5000 });
-  if (result.status !== 0) return null;
-  const root = result.stdout.trim();
-  const manifest = join(root, '.dfwsc', 'install-manifest.json');
-  if (!existsSync(manifest)) return null;
-  const value = readJson(manifest);
-  return value.owner === 'dfwsc-stack' && value.schemaVersion === 1 ? root : null;
-}
-
-export function updateProject(home, current, cwd, { timeout = 30_000 } = {}) {
-  const root = projectRoot(cwd);
-  if (!root) return { skipped: true };
-  const records = join(home, 'projects');
-  mkdirSync(records, { recursive: true });
-  const record = join(records, `${digest(realpathSync(root))}.json`);
-  const manifest = join(root, '.dfwsc', 'install-manifest.json');
-  if (newerVersion(readJson(manifest).version, current.version)) return { skipped: true, reason: 'Project stack is newer than this CLI.' };
-  const previous = existsSync(record) ? readJson(record) : null;
-  if (previous?.identity === current.identity && previous.manifest === digest(readFileSync(manifest))) return { cached: true };
-  const result = spawnSync(process.execPath, [join(current.directory, 'bin', 'dfwsc-stack.mjs'), 'init', '--target', root], {
-    encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, timeout, killSignal: 'SIGKILL',
-  });
-  if (result.error?.code === 'ETIMEDOUT') throw new Error('Project update timed out. Inspect its installer lock and pending recovery journal before retrying; run doctor and rollback as documented.');
-  if (result.status !== 0) throw new Error('Project stack update refused; run dfwsc-stack init to inspect conflicts. Existing customizations were preserved.');
-  atomicJson(record, { identity: current.identity, manifest: digest(readFileSync(manifest)) });
-  // Keep host trust notices visible instead of swallowing the installer output.
-  console.error('[dfwsc-stack] Project stack updated. Codex: use /hooks to re-trust changed hooks if prompted.');
-  return { updated: true };
+// Read-only: returns a one-line notice when the project's recorded stack version is older
+// than the installed one. Never writes, locks or runs the installer; any fault means no notice.
+export function projectNotice(cwd, installedVersion) {
+  try {
+    const result = spawnSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: 2000 });
+    if (result.status !== 0) return null;
+    const manifest = join(result.stdout.trim(), '.dfwsc', 'install-manifest.json');
+    if (!existsSync(manifest)) return null;
+    const value = readJson(manifest);
+    if (value.owner !== 'dfwsc-stack' || value.schemaVersion !== 1) return null;
+    if (!newerVersion(installedVersion, value.version)) return null;
+    return `[dfwsc-stack] This project uses stack ${value.version}; ${installedVersion} is installed. `
+      + 'To apply it, run dfwsc-stack init in a worktree or branch and commit the result.';
+  } catch { return null; }
 }
 
 export async function launchHost(host, args, { home = defaultHome(), cwd = process.cwd() } = {}) {
@@ -251,13 +236,12 @@ export async function launchHost(host, args, { home = defaultHome(), cwd = proce
   const config = readJson(join(home, 'config.json'));
   const binary = config.hosts?.[host];
   if (!isAbsolute(binary ?? '') || realpathSync(binary) === realpathSync(join(home, 'bin', host))) throw new Error('Host binary missing or recursive; reconfigure launch setup.');
-  try {
-    if (process.env.DFWSC_NO_UPDATE !== '1') {
-      try { refreshUpdates({ home }); } catch (error) { console.error(`[dfwsc-stack] ${error.message}`); }
-      withUpdateLock(home, () => updateProject(home, readJson(join(home, 'current.json')), cwd));
-    }
-  } catch (error) {
-    console.error(`[dfwsc-stack] ${error.message} Launching the host; project update was not confirmed complete.`);
+  if (process.env.DFWSC_NO_UPDATE !== '1') {
+    try { refreshUpdates({ home }); } catch (error) { console.error(`[dfwsc-stack] ${error.message}`); }
+    try {
+      const notice = projectNotice(cwd, readJson(join(home, 'current.json')).version);
+      if (notice) console.error(notice);
+    } catch { /* a notice fault must never delay the host */ }
   }
   const child = spawn(binary, args, { cwd, env: process.env, stdio: 'inherit' });
   child.once('spawn', () => { if (process.send) process.send({ type: 'dfwsc-host-started' }); });

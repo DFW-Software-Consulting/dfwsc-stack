@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { buildBundle, digest, RELEASE_ASSET, validateBundle } from '../scripts/release-bundle.mjs';
 import {
-  downloadLatest, newerVersion, projectRoot, refreshUpdates, setupUpdates, stageBundle,
-  updateProject, withUpdateLock,
+  downloadLatest, newerVersion, projectNotice, refreshUpdates, setupUpdates, stageBundle,
+  withUpdateLock,
 } from '../scripts/updates.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -135,45 +135,6 @@ test('corrupt and future check caches do not suppress checks', t => {
     refreshUpdates({ home, request: requestFor(original, calls) });
     assert.equal(calls.length, 1);
   }
-});
-
-test('project refresh updates only managed git roots and preserves customizations', t => {
-  const home = scratch(t);
-  const project = join(home, 'project');
-  mkdirSync(project);
-  assert.equal(projectRoot(project), null);
-  assert.equal(spawnSync('git', ['init', project]).status, 0);
-  assert.equal(projectRoot(project), null);
-  const current = stageBundle(home, original);
-  const init = spawnSync(process.execPath, [join(root, 'bin/dfwsc-stack.mjs'), 'init', '--target', project], { encoding: 'utf8' });
-  assert.equal(init.status, 0, init.stdout + init.stderr);
-  assert.equal(projectRoot(project), project);
-  const managed = join(project, '.opencode/skills/dfwsc/SKILL.md');
-  writeFileSync(managed, 'project customization');
-  assert.throws(() => updateProject(home, current, project), /refused/);
-  assert.equal(readFileSync(managed, 'utf8'), 'project customization');
-});
-
-test('project refresh applies and caches releases, refuses downgrade and bounds installer waits', t => {
-  const home = scratch(t);
-  const project = join(home, 'project');
-  mkdirSync(project);
-  spawnSync('git', ['init', project]);
-  const init = spawnSync(process.execPath, [join(root, 'bin/dfwsc-stack.mjs'), 'init', '--target', project]);
-  assert.equal(init.status, 0);
-  const bundle = versionBundle();
-  const name = 'templates/.opencode/skills/dfwsc/SKILL.md';
-  const text = Buffer.from(bundle.files[name].content, 'base64').toString() + '\nRelease marker\n';
-  changeFile(bundle, name, text);
-  const current = stageBundle(home, bundle);
-  assert.equal(updateProject(home, current, project).updated, true);
-  assert.equal(readFileSync(join(project, '.opencode/skills/dfwsc/SKILL.md'), 'utf8'), text);
-  assert.equal(updateProject(home, current, project).cached, true);
-  assert.equal(updateProject(home, stageBundle(home, original), project).skipped, true);
-  const hanging = versionBundle('10.0.0');
-  changeFile(hanging, 'bin/dfwsc-stack.mjs',
-    'if (process.argv.includes("--help")) console.log("DFWSC Stack"); else setInterval(()=>{},1000);');
-  assert.throws(() => updateProject(home, stageBundle(home, hanging), project, { timeout: 100 }), /timed out/);
 });
 
 test('setup wrappers preserve host argv, cwd and exit status, and refuse unknown launchers', t => {
@@ -323,4 +284,109 @@ test('a bundle built from the current tree runs status from its staged copy', t 
   assert.equal(report.command, 'status');
   assert.equal(report.installed, false);
   assert.equal(report.stackVersion, original.version);
+});
+
+// Launch notices: launching only reads a project's manifest and never writes inside it.
+function launchSetup(t) {
+  const home = scratch(t);
+  const bin = join(home, 'original');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'claude'),
+    '#!/bin/sh\nnode -e \'console.log(JSON.stringify({args:process.argv.slice(1),cwd:process.cwd()}));process.exit(5)\' -- "$@"\n',
+    { mode: 0o700 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try { setupUpdates({ home, root }); } finally { process.env.PATH = oldPath; }
+  writeFileSync(join(home, 'checked.json'), JSON.stringify({ time: Date.now() })); // no release check
+  return home;
+}
+function gitIn(dir, ...args) {
+  return spawnSync('git', ['-C', dir, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], { encoding: 'utf8' });
+}
+function snapshot(dir, prefix = '') {
+  const out = {};
+  for (const name of readdirSync(dir).sort()) {
+    if (name === '.git') continue;
+    const path = join(dir, name);
+    const stat = lstatSync(path);
+    if (stat.isDirectory()) Object.assign(out, snapshot(path, `${prefix}${name}/`));
+    else out[`${prefix}${name}`] = [stat.mtimeMs, stat.size, digest(readFileSync(path))];
+  }
+  return out;
+}
+function managedProject(home, name, version) {
+  const project = join(home, name);
+  mkdirSync(project);
+  assert.equal(gitIn(project, 'init').status, 0);
+  const init = spawnSync(process.execPath, [join(root, 'bin/dfwsc-stack.mjs'), 'init', '--target', project], { encoding: 'utf8' });
+  assert.equal(init.status, 0, init.stdout + init.stderr);
+  if (version) {
+    const path = join(project, '.dfwsc/install-manifest.json');
+    const manifest = JSON.parse(readFileSync(path, 'utf8'));
+    manifest.version = version;
+    writeFileSync(path, JSON.stringify(manifest, null, 2));
+  }
+  gitIn(project, 'add', '-A');
+  gitIn(project, 'commit', '-m', 'init');
+  return project;
+}
+function launchIn(home, cwd, env = {}) {
+  return spawnSync(join(home, 'bin', 'claude'), ['with spaces', '--flag'], {
+    cwd, encoding: 'utf8', env: { ...process.env, ...env },
+  });
+}
+function assertHostRan(result, cwd) {
+  assert.equal(result.status, 5, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { args: ['with spaces', '--flag'], cwd });
+}
+
+test('launch in a project on an older stack version prints one stderr notice and writes nothing', t => {
+  const home = launchSetup(t);
+  const project = managedProject(home, 'project', '0.1.0');
+  const before = snapshot(project);
+  const status = gitIn(project, 'status', '--porcelain').stdout;
+  const result = launchIn(home, project);
+  assertHostRan(result, realpathSync(project));
+  const lines = result.stderr.split('\n').filter(Boolean);
+  assert.equal(lines.length, 1, result.stderr);
+  assert.match(lines[0], /0\.1\.0.*0\.3\.0.*dfwsc-stack init.*worktree or branch.*commit/);
+  assert.deepEqual(snapshot(project), before);
+  assert.equal(gitIn(project, 'status', '--porcelain').stdout, status);
+  assert.equal(existsSync(join(home, 'projects')), false);
+  assert.equal(existsSync(join(project, '.dfwsc', 'lock')), false);
+});
+
+test('launch prints no project notice for same, newer, unmanaged, broken and non-repo cases', t => {
+  const home = launchSetup(t);
+  const same = managedProject(home, 'same', null);
+  const newer = managedProject(home, 'newer', '99.0.0');
+  const broken = managedProject(home, 'broken', null);
+  writeFileSync(join(broken, '.dfwsc/install-manifest.json'), '{not json');
+  const unmanaged = join(home, 'unmanaged');
+  mkdirSync(unmanaged);
+  assert.equal(gitIn(unmanaged, 'init').status, 0);
+  const plain = join(home, 'plain');
+  mkdirSync(plain);
+  const linked = join(home, 'linked');
+  assert.equal(gitIn(same, 'worktree', 'add', '-b', 'linked-branch', linked).status, 0);
+  for (const dir of [same, newer, broken, unmanaged, plain, linked]) {
+    const before = snapshot(dir);
+    const result = launchIn(home, dir);
+    assertHostRan(result, realpathSync(dir));
+    assert.equal(result.stderr, '', `${dir}: ${result.stderr}`);
+    assert.deepEqual(snapshot(dir), before);
+  }
+  assert.equal(existsSync(join(home, 'projects')), false);
+});
+
+test('DFWSC_NO_UPDATE=1 silences the project notice', t => {
+  const home = launchSetup(t);
+  const project = managedProject(home, 'project', '0.1.0');
+  const result = launchIn(home, project, { DFWSC_NO_UPDATE: '1' });
+  assertHostRan(result, realpathSync(project));
+  assert.equal(result.stderr, '');
+});
+
+test('projectNotice never throws on faults', () => {
+  assert.equal(projectNotice('/nonexistent/dfwsc-path', '0.3.0'), null);
 });

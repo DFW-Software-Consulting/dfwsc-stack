@@ -111,24 +111,23 @@ Launching `opencode`, `claude`, or `codex` through these wrappers:
 1. Checks this repository's latest stable GitHub Release at most hourly.
 2. Downloads `dfwsc-stack-bundle.json`, checks its identity, tag, file paths and
    SHA-256 hashes, and atomically switches to the complete new CLI installation.
-3. Runs the new CLI's conflict-safe `init` in the current Git repository only
-   if it already has a DFWSC installation. Unmanaged repositories are untouched.
+3. In the current Git repository, reads only `.dfwsc/install-manifest.json`. If
+   the project's stack version is older than the installed one, it prints one
+   line on stderr naming both versions. It never changes the project: no
+   files are written, no lock is taken and the installer is not run. To apply
+   the update, run `dfwsc-stack init` in a worktree or branch and commit the
+   result. Unmanaged repositories, same or newer versions and unreadable
+   manifests print nothing.
 4. Starts the original host with its original arguments and working directory.
 
 Install and authenticate the GitHub CLI (`gh auth login`) with access to
 `DFW-Software-Consulting/dfwsc-stack`. Each GitHub request times out after five
-seconds; failed checks are cached too. Offline/network failures and project
-conflicts warn and still launch the host using existing project files.
-Successful project updates are cached until the release or manifest changes.
-Project installation has a 30-second deadline. A killed installer may leave a
-project lock and pending recovery journal; inspect its owner and use the
-documented rollback procedure before retrying. Do not remove a live or unknown
-project lock. Installer locking, conflict detection and recovery remain in force. The first
-launch applies the locally bootstrapped stack even if no release is available.
+seconds; failed checks are cached too. Offline/network failures warn and still
+launch the host. The first launch uses the locally bootstrapped stack even if
+no release is available.
 
-`dfwsc-stack update` forces an immediate release check; project updates happen
-on the next wrapped launch. `DFWSC_NO_UPDATE=1 claude` (or another host) skips
-both the release check and project update for that launch. Remove the PATH
+`dfwsc-stack update` forces an immediate release check. `DFWSC_NO_UPDATE=1 claude`
+(or another host) skips both the release check and the project notice for that launch. Remove the PATH
 line to disable wrappers; the original clients are untouched. Dead updater
 owners are recovered automatically (unknown/live owners are never stolen).
 The stable launcher falls back to the captured original host if the stack
