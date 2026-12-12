@@ -186,7 +186,7 @@ dfwsc-stack uninstall [--target PATH] [--dry-run]
 
 ```json
 {
-  "ok": true, "command": "status", "schemaVersion": 1, "stackVersion": "0.3.0",
+  "ok": true, "command": "status", "schemaVersion": 1, "stackVersion": "0.4.0",
   "target": "<git top level>", "head": "<full sha>",
   "installed": true, "configPath": "<path or null>",
   "gates": { "verificationBeforePush": true, "secrets": false, "pr": false,

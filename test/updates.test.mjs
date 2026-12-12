@@ -350,7 +350,7 @@ test('launch in a project on an older stack version prints one stderr notice and
   assertHostRan(result, realpathSync(project));
   const lines = result.stderr.split('\n').filter(Boolean);
   assert.equal(lines.length, 1, result.stderr);
-  assert.match(lines[0], /0\.1\.0.*0\.3\.0.*dfwsc-stack init.*worktree or branch.*commit/);
+  assert.match(lines[0], /0\.1\.0.*0\.4\.0.*dfwsc-stack init.*worktree or branch.*commit/);
   assert.deepEqual(snapshot(project), before);
   assert.equal(gitIn(project, 'status', '--porcelain').stdout, status);
   assert.equal(existsSync(join(home, 'projects')), false);
