@@ -93,11 +93,16 @@ dfwsc-stack doctor [--target PATH]
 dfwsc-stack verify [--target PATH]
 dfwsc-stack verify-worktree [--target PATH]
 dfwsc-stack preflight [--target PATH] [--base REF]
+dfwsc-stack pr-ready --repo OWNER/REPO --pr NUMBER [--coderabbit auto|required|off]
 dfwsc-stack rollback --operation UUID [--target PATH]
 dfwsc-stack uninstall [--target PATH] [--dry-run]
 ```
 
 ### Verification stamps
+
+Hosted PR readiness is separate from local verification. See
+[head-bound PR readiness](docs/pr-readiness.md) for CI, required checks and
+current-head review evidence. The read-only command never merges or writes a stamp.
 
 `verify` runs every command in `.dfwsc/config.json`. If all checks pass and the Git working tree is clean, it records a stamp for the current commit under Git's private metadata directory.
 
