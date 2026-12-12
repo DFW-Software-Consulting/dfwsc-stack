@@ -300,3 +300,89 @@ test('agreement: records.publication.valid matches the push gate', (t) => {
   writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ verification: { commands: [passing] }, safety: { requireVerificationBeforePush: true, pr: { enabled: true } } }));
   assert.equal(agree('config changed'), false);
 });
+
+// The caller is often a hook, so git variables may already be set. --target alone picks the repository.
+const inherited = {
+  GIT_DIR: (a) => ({ GIT_DIR: join(a, '.git') }),
+  'GIT_DIR + GIT_WORK_TREE': (a) => ({ GIT_DIR: join(a, '.git'), GIT_WORK_TREE: a }),
+  GIT_INDEX_FILE: (a) => ({ GIT_INDEX_FILE: join(a, '.git/index') }),
+  GIT_COMMON_DIR: (a) => ({ GIT_COMMON_DIR: join(a, '.git') }),
+  GIT_OBJECT_DIRECTORY: (a) => ({ GIT_OBJECT_DIRECTORY: join(a, '.git/objects') }),
+  GIT_NAMESPACE: () => ({ GIT_NAMESPACE: 'other' }),
+  GIT_PREFIX: () => ({ GIT_PREFIX: 'sub/' }),
+};
+for (const [label, make] of Object.entries(inherited)) {
+  test(`inherited ${label} cannot redirect status to another repository`, (t) => {
+    const a = repo(t);
+    verify(a, 'verify');
+    const b = repo(t);
+    const headB = git(b, 'rev-parse', 'HEAD');
+    const result = cli(['status', '--target', b], { env: { ...process.env, ...make(a) } });
+    const json = JSON.parse(result.stdout);
+    assert.equal(result.status, 0);
+    assert.equal(json.target, b);
+    assert.equal(json.head, headB);
+    assert.equal(json.records.publication.valid, false);
+    assert.equal(json.records.publication.reason, 'No verification stamp exists.');
+  });
+}
+
+test('inherited git environment is restored after the call', async () => {
+  const { statusProject } = await import('../scripts/status.mjs');
+  process.env.GIT_DIR = '/nonexistent/for-test';
+  process.env.GIT_NAMESPACE = 'keep';
+  try {
+    statusProject(tmpdir());
+    assert.equal(process.env.GIT_DIR, '/nonexistent/for-test');
+    assert.equal(process.env.GIT_NAMESPACE, 'keep');
+    assert.equal(process.env.GIT_OPTIONAL_LOCKS, undefined);
+  } finally {
+    delete process.env.GIT_DIR;
+    delete process.env.GIT_NAMESPACE;
+  }
+});
+
+// The flags `status` reports must be the ones that decide whether the real gate runs.
+test('gate flags agree with the gates evaluate() actually runs', (t) => {
+  const triggers = {
+    secrets: (root) => {
+      writeFileSync(join(root, '.env'), 'X=1\n');
+      return { kind: 'shell', tool: 'Bash', input: { command: 'git add .env && git commit -m x' }, cwd: root, directory: root };
+    },
+    pr: (root) => ({ kind: 'shell', tool: 'Bash', input: { command: 'gh pr create --title t --body b' }, cwd: root, directory: root }),
+  };
+  for (const gate of Object.keys(triggers)) {
+    for (const enabled of [true, false, undefined]) {
+      const safety = enabled === undefined ? {} : { [gate]: { enabled } };
+      const root = repo(t, { config: { verification: { commands: [passing] }, safety } });
+      git(root, 'switch', '-q', '-c', 'feat');
+      const event = triggers[gate](root);
+      const decision = evaluate(event, { config: loadConfig(root, root) });
+      const reported = status(root).json.gates[gate];
+      assert.equal(reported, enabled === true, `${gate} ${enabled}`);
+      assert.equal(decision.gate === gate, reported, `${gate} ${enabled}: ${JSON.stringify(decision)}`);
+    }
+  }
+});
+
+test('completion flag and hosts agree with the Stop gate', (t) => {
+  for (const [completion, host, fires] of [
+    [{ enabled: true }, 'claude', true],
+    [{ enabled: true }, 'codex', true],
+    [{ enabled: true, hosts: ['claude'] }, 'claude', true],
+    [{ enabled: true, hosts: ['claude'] }, 'codex', false],
+    [{ enabled: false }, 'claude', false],
+    [{}, 'claude', false],
+  ]) {
+    const root = repo(t, { config: { verification: { commands: [passing] }, safety: { completion } } });
+    const config = loadConfig(root, root);
+    const base = { kind: 'stop', tool: 'Stop', input: {}, cwd: root, directory: root, host, sessionId: 'status-agreement' };
+    evaluate({ ...base, phase: 'session-start' }, { config });
+    writeFileSync(join(root, 'changed.txt'), 'x');
+    const decision = evaluate({ ...base, phase: 'stop' }, { config });
+    const { gates } = status(root).json;
+    const reported = gates.completion.enabled && (gates.completion.hosts === null || gates.completion.hosts.includes(host));
+    assert.equal(decision.gate === 'completion', reported, JSON.stringify({ completion, host, decision }));
+    assert.equal(reported, fires);
+  }
+});

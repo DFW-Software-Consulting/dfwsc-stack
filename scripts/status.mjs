@@ -51,6 +51,9 @@ function safeStatus(target) {
 
   const publication = verificationStatus(root, config.content);
   const worktree = receiptStatus(root, config.content, 'worktree');
+  // HEAD moving while the records were checked would pair them with the wrong commit.
+  const after = git(root, ['rev-parse', '--verify', 'HEAD']);
+  if (after.status !== 0 || after.stdout.trim() !== head.stdout.trim()) throw new Error('HEAD changed while the records were being checked; run status again.');
   return {
     ok: true,
     command: 'status',
@@ -76,20 +79,30 @@ function safeStatus(target) {
   };
 }
 
+// Variables that make git use a repository other than the one found from the working directory.
+const repositoryVariables = [
+  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_PREFIX',
+];
+
 /**
  * Read-only report of the gate configuration and verification records. Runs no project checks and
  * writes nothing: git is told not to take optional locks, so `git status` does not refresh the index.
+ * The caller's repository-selecting git variables are ignored for the call, so only `target` picks the repository.
  * Returns { ok: false, error } when the state cannot be determined.
  */
 export function statusProject(target) {
-  const previous = process.env.GIT_OPTIONAL_LOCKS;
+  const saved = new Map([...repositoryVariables, 'GIT_OPTIONAL_LOCKS'].map((name) => [name, process.env[name]]));
+  for (const name of repositoryVariables) delete process.env[name];
   process.env.GIT_OPTIONAL_LOCKS = '0';
   try {
     return safeStatus(target);
   } catch (error) {
     return { ok: false, command: 'status', schemaVersion: 1, stackVersion: version, error: error.message };
   } finally {
-    if (previous === undefined) delete process.env.GIT_OPTIONAL_LOCKS;
-    else process.env.GIT_OPTIONAL_LOCKS = previous;
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   }
 }
