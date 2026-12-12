@@ -1,7 +1,7 @@
 # Third-party notices
 
 DFWSC's context, impact, diagnosis, preflight, review-fixes and isolated local-CI
-guidance selectively adapts ideas from Craft Stack, maintained by Craft Digital,
+guidance and engineering/design references selectively adapt ideas from Craft Stack, maintained by Craft Digital,
 which is adapted from CYC Stack 0.11.0 by Danny Thompson
 (https://github.com/TheDThompsonDev/cyc-stack).
 No Craft controller, run protocol, or personal configuration is distributed.

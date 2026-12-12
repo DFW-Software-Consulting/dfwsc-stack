@@ -17,6 +17,7 @@
     "templates",
     "docs/host-acceptance.md",
     "docs/host-capabilities.md",
+    "docs/engineering-guidance.md",
     "README.md"
   ],
   "scripts": {

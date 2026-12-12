@@ -6,6 +6,10 @@ description: Use when reviewing DFWSC changes, especially high-risk or cross-bou
 # DFWSC Review
 
 Review the final change against the user's request and the repository's own rules.
+Use `dfwsc-design/references/code-standards.md`, `domain-design.md` and
+`failure-handling.md` under that skill's references directory for relevant
+ownership, compatibility and partial-effect questions. Project conventions win;
+these guides are semantic review criteria, not additional automated checks.
 
 ## Modes
 
@@ -16,7 +20,7 @@ Review the final change against the user's request and the repository's own rule
 
 1. Capture the requested outcome, acceptance criteria, and affected paths.
 2. Inspect the final diff plus relevant producers, consumers, tests, schemas, and configuration.
-3. For high-risk work, invoke `dfwsc-reviewer` with the criteria and affected paths, but without implementation advocacy. If you cannot launch it (for example, you are a delegated worker), hand the request back to the coordinator with the criteria, paths, and diff range; do not skip it or substitute your own review.
+3. For high-risk work, invoke `dfwsc-reviewer` with the criteria, affected paths, diff evidence and relevant engineering reference paths, but without implementation advocacy. If you cannot launch it (for example, you are a delegated worker), hand the request back to the coordinator with the criteria, paths, and diff range; do not skip it or substitute your own review.
 4. Validate each finding against current code. Fix valid findings within scope or report why they remain.
 5. Re-run checks affected by review-driven edits.
 
