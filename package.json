@@ -13,11 +13,11 @@
   },
   "files": [
     "bin",
+    "docs/frontend-and-handoffs.md",
     "scripts",
     "templates",
     "docs/host-acceptance.md",
     "docs/host-capabilities.md",
-    "docs/frontend-and-handoffs.md",
     "README.md"
   ],
   "scripts": {

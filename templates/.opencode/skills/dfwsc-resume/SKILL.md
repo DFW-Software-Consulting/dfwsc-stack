@@ -8,7 +8,8 @@ description: Use when checkpointing interrupted work, preparing a handoff, or re
 A capsule is a short map to evidence, not a duplicate knowledge base or a
 replacement for current verification. Use an existing task/project record when
 authorized. Otherwise keep a private temporary artifact and give its location;
-do not create permanent project documentation without permission.
+keep it outside the working tree to avoid dirtying verification or accidental
+publication. Do not create permanent project documentation without permission.
 
 ## Checkpoint
 

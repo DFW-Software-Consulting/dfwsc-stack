@@ -8,6 +8,7 @@ No Craft controller, run protocol, or personal configuration is distributed.
 Diagnosis guidance also acknowledges Matt Pocock's skills
 (https://github.com/mattpocock/skills), credited by Craft.
 DFWSC implementations and portable wording are independently scoped adaptations.
+Frontend journey and resume/handoff guidance uses the same adaptation credit.
 
 ## MIT License
 

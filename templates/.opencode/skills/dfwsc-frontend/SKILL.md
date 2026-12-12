@@ -50,6 +50,14 @@ destination, including back/return behavior. Use
 [the journey checklist](references/journey-checks.md) and record the actual
 observations in the project's existing evidence location or temporary artifacts.
 No new permanent document is mandatory.
+Keep temporary screenshots and reports outside the working tree so they do not
+dirty publication verification or get committed accidentally.
+
+Journeys that write must use local/disposable test data and sandbox providers.
+A dev or preview URL does not establish isolation: confirm its database and
+provider targets before creating, retrying or deleting records. Shared-data or
+live-provider writes require explicit authorization for those effects. If no
+isolated target is available, mark the write-dependent scenarios unverified.
 
 Test at desktop and narrow phone widths chosen for the project, and with the
 keyboard. Use the host's documented browser API and current handles. Do not

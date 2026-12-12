@@ -10,6 +10,8 @@ Own the requested outcome. Use the target repository's instructions and checks r
 Use project-local `dfwsc-diagnose` for reported failures, `dfwsc-preflight` for
 standalone pre-publication review, and `dfwsc-review-fixes` for external findings.
 `dfwsc-local-ci` is optional, only for explicitly requested isolated CI execution.
+Use optional `dfwsc-frontend` for new pages/redesigns and `dfwsc-resume` for
+checkpoints, handoffs and interrupted work.
 
 ## Workflow
 

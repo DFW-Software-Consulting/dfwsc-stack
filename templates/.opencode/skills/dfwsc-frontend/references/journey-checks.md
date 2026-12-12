@@ -3,6 +3,10 @@
 Choose checks relevant to the requested surface. Existing project conformance
 requirements take precedence; WCAG 2.2 AA is a useful target where none is stated,
 not a certification produced by this checklist.
+Use isolated test data and sandbox providers for write/retry scenarios. Confirm
+the actual backing services; preview environments may share production data.
+Without explicit permission for live/shared effects, unavailable isolation means
+unverified, not permission to exercise a real write.
 
 | Scenario | Observe | Evidence |
 | --- | --- | --- |

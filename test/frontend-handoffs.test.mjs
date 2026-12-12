@@ -22,7 +22,8 @@ test('frontend and resume ship identically with live references and protected cu
   const customized = join(root, '.agents/skills/dfwsc-resume/SKILL.md');
   writeFileSync(customized, 'local handoff convention\n');
   assert.equal(installProject(root).ok, false);
-  uninstallProject(root);
+  assert.equal(uninstallProject(root).ok, true);
   assert.equal(readFileSync(customized, 'utf8'), 'local handoff convention\n');
   assert.equal(existsSync(join(root, '.claude/skills/dfwsc-frontend/SKILL.md')), false);
+  for (const path of paths) assert.equal(existsSync(join(root, '.opencode/skills', path)), false);
 });
