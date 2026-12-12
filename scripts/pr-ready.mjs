@@ -143,7 +143,7 @@ export function prReady({ repo, pr, cwd = process.cwd(), coderabbit = 'auto', ru
   };
   if (branch.protected) {
     const protection = object(branch.protection, 'branch protection');
-    if (protection.enabled !== true) throw new Error('Unreadable branch protection.');
+    if (typeof protection.enabled !== 'boolean') throw new Error('Unreadable branch protection.');
     // The branch API is readable without administration permission. Its optional
     // required_status_checks field is absent when classic checks are not required.
     if (Object.hasOwn(protection, 'required_status_checks')) add(protection.required_status_checks);

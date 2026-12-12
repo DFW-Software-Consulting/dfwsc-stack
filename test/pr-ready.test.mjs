@@ -80,6 +80,16 @@ test('protected branches use readable branch metadata without requiring admin ac
   assert.throws(() => check({ branch: { protected: true } }), /protection/);
 });
 
+test('ruleset-only protection is assessed even when classic protection is disabled', () => {
+  const branch = { protected: true, protection: { enabled: false } };
+  const rule = context => ({ type: 'required_status_checks', parameters: {
+    required_status_checks: [{ context, integration_id: 10 }],
+  } });
+  assert.equal(check({ branch, rules: [rule('unit')] }).ready, true);
+  assert.equal(check({ branch, rules: [rule('absent')] }).ready, false);
+  assert.throws(() => check({ branch: { protected: true, protection: { enabled: 'false' } } }), /protection/);
+});
+
 test('root listings are not paginated and the endpoint cap fails closed', () => {
   const f = fixture({ contents: Array.from({ length: 150 }, (_, i) => ({ name: `file-${i}` })) });
   assert.equal(prReady({ repo, pr: 1, run: f.run }).ready, true);
