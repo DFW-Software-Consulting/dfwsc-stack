@@ -30,8 +30,14 @@ rules remain authoritative at merge.
 No checks is pending, not success. Neutral/skipped checks are named, not presented
 as executed passes. Missing permissions, malformed responses, unknown protection
 and incomplete pagination fail closed. The implementation reads classic required
-status checks and active branch rulesets, not every possible organization policy,
+status checks from readable branch metadata and active branch rulesets, not every possible organization policy,
 deployment prerequisite, merge queue or human approval rule.
+The exact GitHub 403 response stating that the repository's plan lacks rulesets
+is reported as `rulesets: unsupported-plan`, not a permission failure. Other 403s,
+404s and network failures remain blocking. Root contents are a single listing,
+not a paginated endpoint; the 1,000-entry cap is treated as potentially truncated.
+An integration-bound required check reported only as a legacy status remains
+pending because the status response cannot prove its integration identity.
 
 CodeRabbit defaults to `auto`: base-commit configuration or observed bot activity
 requires its current-head approval. `--coderabbit required` requires it even before
@@ -39,6 +45,11 @@ any signal. `--coderabbit off` is only for an explicitly approved project policy
 never use it to bypass a pending reviewer. Configuration presence is conservative:
 disabled YAML still requires approval unless that explicit policy selects off.
 No paid review is requested and no organization-specific setting is assumed.
+CodeRabbit must be configured by its owner to submit APPROVED reviews (including
+its applicable approval/request-changes settings); comment-only operation cannot
+satisfy this condition. The shipping skill takes an override only from an
+explicit user decision or approved base-commit project instructions, records
+the source, and passes the flag. A PR cannot approve its own weaker policy.
 
 Shipping keeps its two-fix-round budget. A pending/failed external check or missing
 approval is reported honestly, not retried until green. No automatic converge

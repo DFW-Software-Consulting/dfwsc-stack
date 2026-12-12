@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { prReady } from '../scripts/pr-ready.mjs';
+import { githubLookupError, prReady } from '../scripts/pr-ready.mjs';
 
 const head = 'a'.repeat(40), baseSha = 'b'.repeat(40);
 const repo = 'example/project';
@@ -52,21 +52,46 @@ test('no checks, missing required check, wrong integration, pending and failure 
   for (const conclusion of ['failure', 'cancelled', 'timed_out', 'action_required', null, 'new-unknown']) {
     assert.deepEqual(check({ checks: [{ id: 1, name: 'unit', status: 'completed', conclusion, app: { id: 10 } }] }).ci.failed, ['unit']);
   }
-  assert.equal(check({ branch: { protected: true }, protection: { contexts: ['absent'] } }).ready, false);
-  assert.equal(check({ branch: { protected: true }, protection: { checks: [{ context: 'unit', app_id: 20 }] } }).ready, false);
+  assert.equal(check({ branch: { protected: true, protection: { enabled: true, required_status_checks: { contexts: ['absent'], checks: [] } } } }).ready, false);
+  assert.equal(check({ branch: { protected: true, protection: { enabled: true, required_status_checks: { contexts: [], checks: [{ context: 'unit', app_id: 20 }] } } } }).ready, false);
   assert.equal(check({ rules: [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'unit', integration_id: 20 }] } }] }).ready, false);
 });
 
-test('newest status and check attempts supersede old failure, skipped is disclosed', () => {
+test('latest legacy statuses supersede old failure; distinct check suites never hide failure', () => {
   const statuses = [
     { id: 1, context: 'deploy', state: 'failure' }, { id: 3, context: 'deploy', state: 'success' },
   ];
   assert.equal(check({ statuses }).ready, true);
   assert.equal(check({ statuses: statuses.reverse() }).ready, true);
   const c = fixture().values.checks[0];
-  assert.equal(check({ checks: [{ ...c, id: 0, conclusion: 'failure' }, c] }).ready, true);
+  assert.equal(check({ checks: [{ ...c, id: 0, conclusion: 'failure', check_suite: { id: 100 } }, { ...c, check_suite: { id: 200 } }] }).ready, false);
   assert.deepEqual(check({ checks: [{ ...c, conclusion: 'skipped' }] }).ci.skipped, ['unit']);
   assert.equal(check({ statuses: [{ id: 1, context: 'deploy', state: 'pending' }] }).ready, false);
+});
+
+test('protected branches use readable branch metadata without requiring admin access', () => {
+  const f = fixture({ branch: { protected: true, protection: { enabled: true, required_status_checks: { contexts: ['unit'], checks: [] } } } });
+  const result = prReady({ repo, pr: 1, run: args => {
+    if (args[1].includes('/protection/')) throw new Error('admin access denied');
+    return f.run(args);
+  } });
+  assert.equal(result.ready, true);
+  assert.equal(check({ branch: { protected: true, protection: { enabled: true } } }).ready, true);
+  assert.throws(() => check({ branch: { protected: true } }), /protection/);
+});
+
+test('root listings are not paginated and the endpoint cap fails closed', () => {
+  const f = fixture({ contents: Array.from({ length: 150 }, (_, i) => ({ name: `file-${i}` })) });
+  assert.equal(prReady({ repo, pr: 1, run: f.run }).ready, true);
+  assert.equal(f.calls.filter(args => args[1].includes('/contents?')).length, 1);
+  assert.throws(() => check({ contents: Array.from({ length: 1000 }, (_, i) => ({ name: `file-${i}` })) }), /listing/);
+});
+
+test('final mergeability changes and CodeRabbit legacy activity are not ignored', () => {
+  const { pull } = fixture().values;
+  assert.equal(check({ final: { ...pull, mergeable: false } }).ready, false);
+  assert.equal(check({ final: { ...pull, mergeable_state: 'blocked' } }).ready, false);
+  assert.equal(check({ statuses: [{ id: 1, context: 'CodeRabbit', state: 'success' }] }).ready, false);
 });
 
 test('stale, foreign, conflicting, malformed and superseded review verdicts cannot pass', () => {
@@ -118,5 +143,27 @@ test('malformed shapes, failed reads and pagination truncation never produce rea
 test('CLI rejects missing and invalid pr-ready arguments before any API read', () => {
   const result = spawnSync(process.execPath, ['bin/dfwsc-stack.mjs', 'pr-ready', '--repo', repo], { encoding: 'utf8' });
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /--pr must/);
+  assert.equal(JSON.parse(result.stdout).ready, false);
+  assert.match(JSON.parse(result.stdout).error, /--pr must/);
+});
+
+test('only the exact unsupported-plan response may omit unavailable rulesets', () => {
+  const error = githubLookupError({
+    stdout: JSON.stringify({ status: '403', message: 'Upgrade to GitHub Pro or make this repository public to enable this feature.' }),
+    stderr: 'gh: upgrade (HTTP 403)',
+  });
+  assert.equal(error.rulesetsUnavailable, true);
+  assert.equal(githubLookupError({ stdout: '{"status":"403","message":"Resource not accessible"}', stderr: '(HTTP 403)' }).rulesetsUnavailable, false);
+  assert.equal(githubLookupError({ stdout: 'not JSON', stderr: '(HTTP 403)' }).rulesetsUnavailable, false);
+  const f = fixture();
+  const result = prReady({ repo, pr: 1, run: args => {
+    if (args[1].includes('/rules/branches/')) throw error;
+    return f.run(args);
+  } });
+  assert.equal(result.ready, true);
+  assert.equal(result.rulesets, 'unsupported-plan');
+  assert.throws(() => prReady({ repo, pr: 1, run: args => {
+    if (args[1].includes('/rules/branches/')) throw githubLookupError({});
+    return fixture().run(args);
+  } }));
 });

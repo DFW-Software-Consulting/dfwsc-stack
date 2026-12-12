@@ -71,7 +71,11 @@ try {
     if (!['help', '--help', '-h'].includes(command)) process.exitCode = 1;
   }
 } catch (error) {
-  console.error(error.message);
-  console.log(usage());
+  if (process.argv[2] === 'pr-ready') {
+    console.log(JSON.stringify({ ok: false, ready: false, missing: ['lookup-or-input-error'], error: error.message }, null, 2));
+  } else {
+    console.error(error.message);
+    console.log(usage());
+  }
   process.exitCode = 1;
 }

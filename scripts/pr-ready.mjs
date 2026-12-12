@@ -15,15 +15,25 @@ function array(value, label) {
   return value;
 }
 
+export function githubLookupError(error) {
+  let response;
+  try { response = JSON.parse(String(error.stdout)); } catch { /* Unknown failures stay blocking. */ }
+  const rulesetsUnavailable = String(error.stderr).includes('(HTTP 403)')
+    && response?.status === '403'
+    && response?.message === 'Upgrade to GitHub Pro or make this repository public to enable this feature.';
+  return Object.assign(new Error('GitHub lookup failed; readiness is unknown. Check gh authentication, permissions and connectivity.'),
+    { rulesetsUnavailable });
+}
+
 function request(args, cwd) {
   try {
     return JSON.parse(execFileSync('gh', args, {
       cwd, encoding: 'utf8', timeout: 60_000, maxBuffer: 16 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'pipe'],
     }));
-  } catch {
+  } catch (error) {
     // Never echo subprocess stderr: authentication/proxy failures can contain sensitive data.
-    throw new Error('GitHub lookup failed; readiness is unknown. Check gh authentication, permissions and connectivity.');
+    throw githubLookupError(error);
   }
 }
 
@@ -56,7 +66,8 @@ export function assessPullRequest({ pull, checks, statuses, required, reviews, c
     }
     return [...map.values()];
   };
-  checks = newest(checks, c => `${c.app.id}:${c.name}`);
+  // GitHub's filter=latest handles reruns within suites. Different suites can
+  // legitimately share an app/name: every returned check must remain visible.
   statuses = newest(statuses, s => s.context);
   for (const check of checks) {
     if (check.status !== 'completed') pending.push(check.name);
@@ -82,7 +93,8 @@ export function assessPullRequest({ pull, checks, statuses, required, reviews, c
   if (decisions.some(r => r.state === 'CHANGES_REQUESTED')) missing.push('changes-requested');
   const active = coderabbit === 'required' || (coderabbit === 'auto' && (botConfigured
     || reviews.some(r => r.user.login === BOT) || comments.some(c => c.user?.login === BOT)
-    || checks.some(c => c.app.slug === 'coderabbitai')));
+    || checks.some(c => c.app.slug === 'coderabbitai')
+    || statuses.some(s => /coderabbit/i.test(s.context))));
   const botDecision = decisions.find(r => r.user.login === BOT);
   if (active && !(botDecision?.state === 'APPROVED' && botDecision.commit_id === head)) missing.push('coderabbit');
   return {
@@ -120,18 +132,31 @@ export function prReady({ repo, pr, cwd = process.cwd(), coderabbit = 'auto', ru
   const required = [];
   const add = r => {
     object(r, 'required status checks');
-    for (const context of array(r.contexts ?? [], 'required contexts')) {
+    for (const context of array(r.contexts, 'required contexts')) {
       if (typeof context !== 'string') throw new Error('Unreadable required context.');
       required.push({ context, appId: null });
     }
-    for (const check of array(r.checks ?? [], 'required checks')) {
+    for (const check of array(r.checks, 'required checks')) {
       if (typeof check?.context !== 'string' || !(check.app_id === null || Number.isSafeInteger(check.app_id))) throw new Error('Unreadable required check source.');
       required.push({ context: check.context, appId: check.app_id });
     }
   };
-  if (branch.protected) add(get(`${branchPath}/protection/required_status_checks`));
+  if (branch.protected) {
+    const protection = object(branch.protection, 'branch protection');
+    if (protection.enabled !== true) throw new Error('Unreadable branch protection.');
+    // The branch API is readable without administration permission. Its optional
+    // required_status_checks field is absent when classic checks are not required.
+    if (Object.hasOwn(protection, 'required_status_checks')) add(protection.required_status_checks);
+  }
   // This endpoint returns active rules from repository and inherited rulesets.
-  for (const rule of pages(`${base}/rules/branches/${encodeURIComponent(pull.base.ref)}`)) {
+  let rules, rulesets = 'read';
+  try { rules = pages(`${base}/rules/branches/${encodeURIComponent(pull.base.ref)}`); }
+  catch (error) {
+    if (!error.rulesetsUnavailable) throw error;
+    rules = [];
+    rulesets = 'unsupported-plan';
+  }
+  for (const rule of rules) {
     if (rule.type === 'required_status_checks') {
       for (const check of array(rule.parameters?.required_status_checks, 'ruleset checks')) {
         if (typeof check?.context !== 'string' || !(check.integration_id == null || Number.isSafeInteger(check.integration_id))) throw new Error('Unreadable ruleset check.');
@@ -169,14 +194,17 @@ export function prReady({ repo, pr, cwd = process.cwd(), coderabbit = 'auto', ru
   }
   if (threads.some(t => typeof t?.isResolved !== 'boolean')) throw new Error('Unreadable review thread.');
   // A directory listing avoids treating an auth/network 404 as proof a config is absent.
-  const entries = pages(`${base}/contents?ref=${pull.base.sha}`);
+  const entries = array(get(`${base}/contents?ref=${pull.base.sha}`), 'root listing');
+  if (entries.length >= 1000) throw new Error('Root listing may be truncated; readiness is unknown.');
+  if (entries.some(e => typeof e?.name !== 'string')) throw new Error('Unreadable root listing.');
   const botConfigured = entries.some(e => ['.coderabbit.yaml', '.coderabbit.yml'].includes(e.name));
   const result = assessPullRequest({ pull, checks, statuses, required, reviews, comments, threads, login, coderabbit, botConfigured });
   const final = readPull();
   if (final.head.sha !== head || final.base.sha !== pull.base.sha || final.base.ref !== pull.base.ref
-    || final.state !== pull.state || final.draft !== pull.draft) {
+    || final.state !== pull.state || final.draft !== pull.draft || final.merged !== pull.merged
+    || final.mergeable !== pull.mergeable || final.mergeable_state !== pull.mergeable_state) {
     result.missing.push('pull-request-moved');
     result.ok = result.ready = false;
   }
-  return { ...result, repo, pr: Number(pr) };
+  return { ...result, rulesets, repo, pr: Number(pr) };
 }
