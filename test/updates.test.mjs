@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import * as updatesModule from '../scripts/updates.mjs';
 import { buildBundle, digest, RELEASE_ASSET, validateBundle } from '../scripts/release-bundle.mjs';
 import {
   downloadLatest, newerVersion, projectNotice, refreshUpdates, setupUpdates, stageBundle,
@@ -389,4 +390,224 @@ test('DFWSC_NO_UPDATE=1 silences the project notice', t => {
 
 test('projectNotice never throws on faults', () => {
   assert.equal(projectNotice('/nonexistent/dfwsc-path', '0.3.0'), null);
+});
+
+// Hardening: host exit status, kill signals, empty locks, environment, dangling launchers.
+function hostSetup(t, hostSource, { withGh = false } = {}) {
+  const home = scratch(t);
+  const bin = join(home, 'original');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'claude'), hostSource, { mode: 0o700 });
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try { setupUpdates({ home, root }); } finally { process.env.PATH = oldPath; }
+  return { home, bin, launcher: join(home, 'bin', 'claude'), env: { ...process.env, PATH: `${bin}:${oldPath}`, DFWSC_NO_UPDATE: '1' } };
+}
+const SIGINT_HOST = '#!/bin/sh\nexec node -e \'process.on("SIGINT",()=>setTimeout(()=>process.exit(7),100));console.log("ready");setTimeout(()=>process.exit(3),8000)\'\n';
+
+function interruptOnce(launcher, env, cwd) {
+  return new Promise((resolveRun, reject) => {
+    const child = spawn(launcher, [], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('timed out')); }, 15000);
+    child.stdout.on('data', chunk => {
+      out += chunk;
+      if (out.includes('ready') && !child.interrupted) { child.interrupted = true; setTimeout(() => child.kill('SIGINT'), 300); }
+    });
+    child.once('close', (code, signal) => { clearTimeout(timer); resolveRun({ code, signal, out }); });
+  });
+}
+
+test('item 1: host that survives SIGINT keeps its own exit code (normal path)', async t => {
+  const { home, launcher, env } = hostSetup(t, SIGINT_HOST);
+  const result = await interruptOnce(launcher, env, home);
+  assert.deepEqual([result.code, result.signal], [7, null], result.out);
+});
+
+test('item 1: host that survives SIGINT keeps its own exit code (fallback path)', async t => {
+  const { home, launcher, env } = hostSetup(t, SIGINT_HOST);
+  writeFileSync(join(home, 'current.json'), 'corrupted');
+  const result = await interruptOnce(launcher, env, home);
+  assert.deepEqual([result.code, result.signal], [7, null], result.out);
+});
+
+test('item 1: a signal before the host starts still cancels without a fallback launch', t => {
+  const { home, launcher, env } = hostSetup(t, '#!/bin/sh\necho host-ran >> "$DFWSC_COUNT"\n');
+  const count = join(home, 'count');
+  writeFileSync(join(home, 'bin', 'slow.sh'), '');
+  const bundleDir = JSON.parse(readFileSync(join(home, 'current.json'))).directory;
+  // The updater hangs before launching the host; interrupt it there.
+  writeFileSync(join(bundleDir, 'bin/dfwsc-stack.mjs'), 'setTimeout(() => {}, 20000);\n');
+  const child = spawn(launcher, [], { cwd: home, env: { ...env, DFWSC_COUNT: count }, stdio: 'ignore' });
+  return new Promise((resolveRun, reject) => {
+    setTimeout(() => child.kill('SIGINT'), 500);
+    child.once('close', (code, signal) => {
+      try {
+        assert.ok(signal === 'SIGINT' || code === 130, `${code} ${signal}`);
+        assert.equal(existsSync(count), false);
+        resolveRun();
+      } catch (error) { reject(error); }
+    });
+  });
+});
+
+test('item 2: a gh that ignores SIGTERM is killed at the injected timeout', t => {
+  const home = scratch(t);
+  const bin = join(home, 'bin-gh');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'gh'), "#!/bin/sh\ntrap '' TERM\nexec sleep 6\n", { mode: 0o700 });
+  writeFileSync(join(home, 'current.json'), JSON.stringify(stageBundle(home, original)));
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  const started = Date.now();
+  try {
+    assert.throws(() => refreshUpdates({ home, force: true, request: args => updatesModule.gh(args, { timeout: 300 }) }), /GitHub release check failed/);
+  } finally { process.env.PATH = oldPath; }
+  assert.ok(Date.now() - started < 3000, `took ${Date.now() - started}ms`);
+});
+
+test('item 2: a staged CLI that ignores SIGTERM is killed at the smoke timeout', { timeout: 8000 }, t => {
+  const home = scratch(t);
+  const bundle = versionBundle('9.1.0');
+  changeFile(bundle, 'bin/dfwsc-stack.mjs', 'process.on("SIGTERM", () => {});\nsetTimeout(() => process.exit(0), 12000);\n');
+  const started = Date.now();
+  assert.throws(() => stageBundle(home, bundle, { smokeTimeout: 300 }), /smoke/);
+  assert.ok(Date.now() - started < 3000);
+});
+
+test('item 3: an empty lock is recovered only when older than 60 seconds', t => {
+  const home = scratch(t);
+  const lock = join(home, 'update.lock');
+  mkdirSync(lock);
+  assert.throws(() => withUpdateLock(home, () => {}), /already running|unknown owner/);
+  const old = new Date(Date.now() - 120_000);
+  utimesSync(lock, old, old);
+  assert.equal(withUpdateLock(home, () => 'ran'), 'ran');
+  assert.equal(existsSync(lock), false);
+});
+
+test('item 3: a lock with an unknown or live owner is never recovered, however old', t => {
+  const home = scratch(t);
+  const lock = join(home, 'update.lock');
+  mkdirSync(lock);
+  writeFileSync(join(lock, 'owner-garbage.json'), '{}');
+  writeFileSync(join(lock, `owner-${process.pid}.json`), '{}');
+  const old = new Date(Date.now() - 600_000);
+  utimesSync(lock, old, old);
+  assert.throws(() => withUpdateLock(home, () => {}), /already running/);
+  rmSync(join(lock, 'owner-garbage.json'));
+  assert.throws(() => withUpdateLock(home, () => {}), /already running/);
+});
+
+test('item 3: contenders recovering one stale empty lock never both hold it', { timeout: 30000 }, async t => {
+  const home = scratch(t);
+  const lock = join(home, 'update.lock');
+  const inside = join(home, 'inside');
+  const log = join(home, 'log');
+  const script = `import { withUpdateLock } from ${JSON.stringify(new URL('../scripts/updates.mjs', import.meta.url).href)};
+import { writeFileSync, appendFileSync, unlinkSync } from 'node:fs';
+try { withUpdateLock(${JSON.stringify(home)}, () => {
+  try { writeFileSync(${JSON.stringify(inside)}, String(process.pid), { flag: 'wx' }); } catch { appendFileSync(${JSON.stringify(log)}, 'OVERLAP\\n'); return; }
+  appendFileSync(${JSON.stringify(log)}, 'held\\n');
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
+  unlinkSync(${JSON.stringify(inside)});
+}); } catch (error) { appendFileSync(${JSON.stringify(log)}, 'refused\\n'); }
+`;
+  writeFileSync(join(home, 'contender.mjs'), script);
+  for (let round = 0; round < 3; round++) {
+    mkdirSync(lock);
+    const old = new Date(Date.now() - 120_000);
+    utimesSync(lock, old, old);
+    await Promise.all(Array.from({ length: 6 }, () => new Promise(resolveRun => {
+      spawn(process.execPath, [join(home, 'contender.mjs')], { stdio: 'ignore' }).once('close', resolveRun);
+    })));
+    if (existsSync(lock)) rmSync(lock, { recursive: true });
+  }
+  const lines = readFileSync(log, 'utf8').split('\n').filter(Boolean);
+  assert.equal(lines.includes('OVERLAP'), false, lines.join(','));
+  assert.ok(lines.includes('held'), lines.join(','));
+});
+
+test('item 4: the host gets the launch environment, with or without a user DFWSC_UPDATE_HOME', t => {
+  const { home, launcher, env } = hostSetup(t, '#!/bin/sh\nnode -e \'console.log(JSON.stringify(process.env.DFWSC_UPDATE_HOME ?? null))\'\n');
+  for (const broken of [false, true]) {
+    if (broken) writeFileSync(join(home, 'current.json'), 'corrupted');
+    const clean = { ...env };
+    delete clean.DFWSC_UPDATE_HOME;
+    const unset = spawnSync(launcher, [], { cwd: home, encoding: 'utf8', env: clean });
+    assert.equal(unset.stdout.trim(), 'null', `unset broken=${broken}: ${unset.stderr}`);
+    const set = spawnSync(launcher, [], { cwd: home, encoding: 'utf8', env: { ...env, DFWSC_UPDATE_HOME: '/user/choice' } });
+    assert.equal(set.stdout.trim(), '"/user/choice"', `set broken=${broken}: ${set.stderr}`);
+  }
+});
+
+test('item 5: setup refuses a dangling symlink at a launcher path', t => {
+  const home = scratch(t);
+  const bin = join(home, 'original');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  mkdirSync(join(home, 'bin'));
+  symlinkSync(join(home, 'nowhere'), join(home, 'bin', 'claude'));
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try { assert.throws(() => setupUpdates({ home, root }), /Refusing/); } finally { process.env.PATH = oldPath; }
+  assert.equal(lstatSync(join(home, 'bin', 'claude')).isSymbolicLink(), true);
+});
+
+test('launch: live lock, concurrent launches, hanging gh and missing version dir start the host once', { timeout: 60000 }, async t => {
+  const hostSource = '#!/bin/sh\necho started >> "$DFWSC_COUNT"\nexit 9\n';
+  const run = (launcher, env, cwd) => new Promise(resolveRun => {
+    const child = spawn(launcher, [], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.once('close', code => resolveRun({ code, stderr }));
+  });
+  // live lock held by another live process
+  {
+    const { home, launcher, env } = hostSetup(t, hostSource);
+    const count = join(home, 'count');
+    delete env.DFWSC_NO_UPDATE;
+    const holder = spawn(process.execPath, ['--input-type=module', '-e',
+      `import { withUpdateLock } from ${JSON.stringify(new URL('../scripts/updates.mjs', import.meta.url).href)};
+       withUpdateLock(${JSON.stringify(home)}, () => { console.log('held'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000); });`], { stdio: ['ignore', 'pipe', 'inherit'] });
+    await new Promise(resolveRun => holder.stdout.once('data', resolveRun));
+    const result = await run(launcher, { ...env, DFWSC_COUNT: count }, home);
+    holder.kill('SIGKILL');
+    assert.equal(result.code, 9, result.stderr);
+    assert.match(result.stderr, /already running/);
+    assert.equal(readFileSync(count, 'utf8'), 'started\n');
+  }
+  // two launches at once
+  {
+    const { home, launcher, env } = hostSetup(t, hostSource);
+    const count = join(home, 'count');
+    delete env.DFWSC_NO_UPDATE;
+    const results = await Promise.all([run(launcher, { ...env, DFWSC_COUNT: count }, home), run(launcher, { ...env, DFWSC_COUNT: count }, home)]);
+    assert.deepEqual(results.map(r => r.code), [9, 9]);
+    assert.equal(readFileSync(count, 'utf8'), 'started\nstarted\n');
+  }
+  // gh that ignores SIGTERM, with a short injected timeout, through launchHost
+  {
+    const { home, bin, env } = hostSetup(t, hostSource);
+    const count = join(home, 'count');
+    writeFileSync(join(bin, 'gh'), "#!/bin/sh\ntrap '' TERM\nexec sleep 6\n", { mode: 0o700 });
+    const script = `import { launchHost, gh } from ${JSON.stringify(new URL('../scripts/updates.mjs', import.meta.url).href)};
+      await launchHost('claude', [], { home: ${JSON.stringify(home)}, request: args => gh(args, { timeout: 300 }) });`;
+    const started = Date.now();
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: home, encoding: 'utf8', env: { ...env, DFWSC_NO_UPDATE: undefined, DFWSC_COUNT: count } });
+    assert.equal(result.status, 9, result.stderr);
+    assert.ok(Date.now() - started < 4000);
+    assert.equal(readFileSync(count, 'utf8'), 'started\n');
+  }
+  // current.json points at a missing version directory
+  {
+    const { home, launcher, env } = hostSetup(t, hostSource);
+    const count = join(home, 'count');
+    const current = JSON.parse(readFileSync(join(home, 'current.json')));
+    writeFileSync(join(home, 'current.json'), JSON.stringify({ ...current, directory: join(home, 'versions', 'gone') }));
+    const result = await run(launcher, { ...env, DFWSC_COUNT: count }, home);
+    assert.equal(result.code, 9, result.stderr);
+    assert.equal(readFileSync(count, 'utf8'), 'started\n');
+  }
 });

@@ -1,7 +1,7 @@
 import { spawnSync, spawn } from 'node:child_process';
 import {
   accessSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
-  readdirSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync,
+  readdirSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { constants as osConstants, homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -13,6 +13,7 @@ const hosts = ['opencode', 'claude', 'codex'];
 const interval = 60 * 60 * 1000;
 export const defaultHome = () => join(homedir(), '.local', 'share', 'dfwsc-stack');
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
+const present = path => { try { lstatSync(path); return true; } catch { return false; } };
 const quote = text => `'${text.replaceAll("'", "'\\''")}'`;
 
 function atomicJson(path, value) {
@@ -21,6 +22,8 @@ function atomicJson(path, value) {
   renameSync(temp, path);
 }
 
+const staleEmptyLock = 60_000;
+
 export function withUpdateLock(home, run) {
   const lock = join(home, 'update.lock');
   try { mkdirSync(lock, { mode: 0o700 }); } catch (error) {
@@ -28,24 +31,38 @@ export function withUpdateLock(home, run) {
     const entries = readdirSync(lock);
     const owner = entries.length === 1 && /^owner-[1-9]\d*\.json$/.test(entries[0]) ? entries[0] : null;
     let dead = false;
+    let staleEmpty = false;
     if (owner) {
       const pid = Number(/^owner-(\d+)/.exec(owner)[1]);
       try { process.kill(pid, 0); } catch (probe) { dead = probe.code === 'ESRCH'; }
+    } else if (!entries.length) {
+      // A crash between mkdir and the owner file leaves an empty lock; a fresh one may be mid-creation.
+      staleEmpty = Date.now() - statSync(lock).mtimeMs > staleEmptyLock;
     }
-    if (dead) {
-      // Remove only the dead owner's uniquely named file, then the empty dir.
-      // A second contender cannot remove a new owner's nonempty lock.
-      try { unlinkSync(join(lock, owner)); rmdirSync(lock); } catch { throw new Error('Stack lock recovery is in progress.'); }
+    if (dead || staleEmpty) {
+      // Remove only the dead owner's uniquely named file, then the empty dir (rmdir fails if
+      // anything was added), so a new owner's nonempty lock is never removed.
+      try { if (dead) unlinkSync(join(lock, owner)); rmdirSync(lock); } catch { throw new Error('Stack lock recovery is in progress.'); }
     } else throw new Error(`Stack update already running (or unknown owner): ${lock}`);
-    mkdirSync(lock, { mode: 0o700 });
+    try { mkdirSync(lock, { mode: 0o700 }); } catch { throw new Error('Stack lock recovery is in progress.'); }
   }
   const owner = join(lock, `owner-${process.pid}.json`);
-  writeFileSync(owner, JSON.stringify({ pid: process.pid, started: Date.now() }), { flag: 'wx', mode: 0o600 });
-  try { return run(); } finally { unlinkSync(owner); rmdirSync(lock); }
+  try {
+    writeFileSync(owner, JSON.stringify({ pid: process.pid, started: Date.now() }), { flag: 'wx', mode: 0o600 });
+  } catch { throw new Error('Stack lock recovery is in progress.'); }
+  // Two contenders recovering at once could both write into one directory: hold the lock only
+  // if our file is the sole entry, otherwise back off (both may back off; never both hold it).
+  if (readdirSync(lock).length !== 1) {
+    try { unlinkSync(owner); } catch { /* already gone */ }
+    throw new Error('Stack lock recovery is in progress.');
+  }
+  try { return run(); } finally {
+    try { unlinkSync(owner); rmdirSync(lock); } catch { /* another contender's entry keeps the directory */ }
+  }
 }
 
 // A bundle never supplies executable modes, links, absolute names or archive paths.
-export function stageBundle(home, bundle) {
+export function stageBundle(home, bundle, { smokeTimeout = 5000 } = {}) {
   const files = validateBundle(bundle);
   const identity = digest(JSON.stringify(bundle));
   const versions = join(home, 'versions');
@@ -74,7 +91,7 @@ export function stageBundle(home, bundle) {
     if (digest(readFileSync(path)) !== digest(content)) throw new Error(`Installed release modified: ${name}`);
   }
   const smoke = spawnSync(process.execPath, [join(directory, 'bin', 'dfwsc-stack.mjs'), '--help'], {
-    encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024,
+    encoding: 'utf8', timeout: smokeTimeout, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024,
   });
   if (smoke.status !== 0 || !smoke.stdout.includes('DFWSC Stack')) throw new Error('Staged stack failed the CLI smoke check.');
   return { version: bundle.version, directory, identity };
@@ -140,7 +157,8 @@ export function setupUpdates({ home = defaultHome(), root = sourceRoot } = {}) {
       const path = join(bin, name);
       const owned = existing?.launchers?.[name];
       const hashes = Array.isArray(owned) ? owned : [owned];
-      if (existsSync(path) && (lstatSync(path).isSymbolicLink()
+      // lstat, not existsSync: a dangling symlink is present and must be refused.
+      if (present(path) && (lstatSync(path).isSymbolicLink()
           || (readFileSync(path, 'utf8') !== content && !hashes.includes(digest(readFileSync(path)))))) {
         throw new Error(`Refusing to overwrite a different launcher: ${path}`);
       }
@@ -161,9 +179,9 @@ export function setupUpdates({ home = defaultHome(), root = sourceRoot } = {}) {
   });
 }
 
-function gh(args) {
+export function gh(args, { timeout = 5000 } = {}) {
   const result = spawnSync('gh', ['api', '--hostname', 'github.com', ...args], {
-    encoding: 'utf8', timeout: 5000, maxBuffer: 16 * 1024 * 1024,
+    encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024,
     // Do not return raw diagnostics: authenticated tools may contain private data.
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -219,7 +237,7 @@ export function refreshUpdates({ home = defaultHome(), force = false, request } 
 // than the installed one. Never writes, locks or runs the installer; any fault means no notice.
 export function projectNotice(cwd, installedVersion) {
   try {
-    const result = spawnSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: 2000 });
+    const result = spawnSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' });
     if (result.status !== 0) return null;
     const manifest = join(result.stdout.trim(), '.dfwsc', 'install-manifest.json');
     if (!existsSync(manifest)) return null;
@@ -231,19 +249,27 @@ export function projectNotice(cwd, installedVersion) {
   } catch { return null; }
 }
 
-export async function launchHost(host, args, { home = defaultHome(), cwd = process.cwd() } = {}) {
+export async function launchHost(host, args, { home = defaultHome(), cwd = process.cwd(), request } = {}) {
   if (!hosts.includes(host)) throw new Error('Unsupported launch host.');
   const config = readJson(join(home, 'config.json'));
   const binary = config.hosts?.[host];
   if (!isAbsolute(binary ?? '') || realpathSync(binary) === realpathSync(join(home, 'bin', host))) throw new Error('Host binary missing or recursive; reconfigure launch setup.');
   if (process.env.DFWSC_NO_UPDATE !== '1') {
-    try { refreshUpdates({ home }); } catch (error) { console.error(`[dfwsc-stack] ${error.message}`); }
+    try { refreshUpdates({ home, request }); } catch (error) { console.error(`[dfwsc-stack] ${error.message}`); }
     try {
       const notice = projectNotice(cwd, readJson(join(home, 'current.json')).version);
       if (notice) console.error(notice);
     } catch { /* a notice fault must never delay the host */ }
   }
-  const child = spawn(binary, args, { cwd, env: process.env, stdio: 'inherit' });
+  const env = { ...process.env };
+  if ('DFWSC_LAUNCH_USER_UPDATE_HOME' in env) {
+    // Set by the stable launcher: give the host the environment the user launched with.
+    let user = null;
+    try { user = JSON.parse(env.DFWSC_LAUNCH_USER_UPDATE_HOME); } catch { /* treat as unset */ }
+    delete env.DFWSC_LAUNCH_USER_UPDATE_HOME;
+    if (typeof user === 'string') env.DFWSC_UPDATE_HOME = user; else delete env.DFWSC_UPDATE_HOME;
+  }
+  const child = spawn(binary, args, { cwd, env, stdio: 'inherit' });
   child.once('spawn', () => { if (process.send) process.send({ type: 'dfwsc-host-started' }); });
   const handlers = new Map(['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'].map(signal => [
     signal, () => {

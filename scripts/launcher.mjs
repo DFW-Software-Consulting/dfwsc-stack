@@ -11,10 +11,13 @@ async function supervise(binary, args, options, markStarted) {
   const child = spawn(binary, args, options);
   let cancelled;
   let spawnFailed = false;
-  if (markStarted) child.on('message', message => { if (message?.type === 'dfwsc-host-started') markStarted(); });
+  // Without a startup marker the binary is the host itself and has started once spawned.
+  let hostStarted = !markStarted;
+  if (markStarted) child.on('message', message => { if (message?.type === 'dfwsc-host-started') { hostStarted = true; markStarted(); } });
   const handlers = new Map(['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'].map(signal => [
     signal, () => {
-      cancelled = signal;
+      // Once the host runs, its own exit code or signal decides the result.
+      if (!hostStarted) cancelled = signal;
       // A terminal interrupt reaches the whole foreground process group already.
       if (signal === 'SIGINT' && process.stdin.isTTY) return;
       try { child.kill(signal); } catch { /* already exited */ }
@@ -33,9 +36,9 @@ async function supervise(binary, args, options, markStarted) {
 }
 
 if (settings) {
-  process.env.DFWSC_UPDATE_HOME = settings.home;
   const args = process.argv.slice(2);
   if (args[0] !== 'launch') {
+    process.env.DFWSC_UPDATE_HOME = settings.home;
     const current = JSON.parse(readFileSync(`${settings.home}/current.json`, 'utf8'));
     await import(pathToFileURL(`${current.directory}/bin/dfwsc-stack.mjs`).href);
   } else {
@@ -47,7 +50,10 @@ if (settings) {
     try {
       const current = JSON.parse(readFileSync(`${settings.home}/current.json`, 'utf8'));
       result = await supervise(process.execPath, [`${current.directory}/bin/dfwsc-stack.mjs`, ...args], {
-        stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env: process.env,
+        stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
+        // The host must get the user's own environment; the CLI restores it from the marker.
+        env: { ...process.env, DFWSC_UPDATE_HOME: settings.home,
+          DFWSC_LAUNCH_USER_UPDATE_HOME: JSON.stringify(process.env.DFWSC_UPDATE_HOME ?? null) },
       }, () => { started = true; });
     } catch { /* missing or damaged pointer: use the captured original binary */ }
     const cancelled = result?.cancelled

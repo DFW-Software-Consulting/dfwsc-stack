@@ -122,9 +122,15 @@ Launching `opencode`, `claude`, or `codex` through these wrappers:
 
 Install and authenticate the GitHub CLI (`gh auth login`) with access to
 `DFW-Software-Consulting/dfwsc-stack`. Each GitHub request times out after five
-seconds; failed checks are cached too. Offline/network failures warn and still
-launch the host. The first launch uses the locally bootstrapped stack even if
-no release is available.
+seconds; failed checks are cached too. A failed release check or a busy update
+lock prints a warning of its own, in addition to the project notice, and the
+host still launches. The first launch uses the locally bootstrapped stack even
+if no release is available.
+
+A release is only downloaded when its version is strictly higher than the
+installed one; an equal version is never replaced by a download. Running
+`setup-launchers` at an equal version switches the installation to the checkout
+it was run from.
 
 `dfwsc-stack update` forces an immediate release check. `DFWSC_NO_UPDATE=1 claude`
 (or another host) skips both the release check and the project notice for that launch. Remove the PATH
@@ -145,8 +151,11 @@ This updates the DFWSC stack, not the host applications themselves.
 **Release trust:** hashes detect corruption, not a compromised publisher.
 The fixed GitHub repository, its release permissions and HTTPS/`gh` authentication
 are the trust boundary. No downloaded shell command or archive is executed.
-The downloaded stack is executable code once activated. The previous version
-pointer and version directories are retained; automatic downgrades are refused.
+The downloaded stack is executable code once activated, so anyone who can
+publish a release in the repository can ship code to these machines. The release
+workflow's tests and checks do not apply to a release created by hand. The
+previous version pointer and version directories are retained; automatic
+downgrades are refused.
 
 **Publishing (maintainers):** increment `package.json` to a new stable version
 and push its matching `vX.Y.Z` tag after review and verification. The release
