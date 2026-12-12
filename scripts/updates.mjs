@@ -24,37 +24,53 @@ function atomicJson(path, value) {
 
 const staleEmptyLock = 60_000;
 
-export function withUpdateLock(home, run) {
+const lockBusy = () => new Error('Stack lock recovery is in progress.');
+
+// `hooks` exist only so tests can pause a contender at an exact step.
+export function withUpdateLock(home, run, hooks = {}) {
   const lock = join(home, 'update.lock');
   try { mkdirSync(lock, { mode: 0o700 }); } catch (error) {
     if (error.code !== 'EEXIST') throw error;
-    const entries = readdirSync(lock);
+    hooks.beforeInspect?.(lock);
+    let entries;
+    let staleEmpty = false;
+    try {
+      entries = readdirSync(lock);
+      // A crash between mkdir and the owner file leaves an empty lock; a fresh one may be mid-creation.
+      if (!entries.length) staleEmpty = Date.now() - statSync(lock).mtimeMs > staleEmptyLock;
+    } catch (inspect) {
+      if (inspect.code === 'ENOENT') throw lockBusy(); // the holder released in between
+      throw inspect;
+    }
     const owner = entries.length === 1 && /^owner-[1-9]\d*\.json$/.test(entries[0]) ? entries[0] : null;
     let dead = false;
-    let staleEmpty = false;
     if (owner) {
       const pid = Number(/^owner-(\d+)/.exec(owner)[1]);
       try { process.kill(pid, 0); } catch (probe) { dead = probe.code === 'ESRCH'; }
-    } else if (!entries.length) {
-      // A crash between mkdir and the owner file leaves an empty lock; a fresh one may be mid-creation.
-      staleEmpty = Date.now() - statSync(lock).mtimeMs > staleEmptyLock;
     }
     if (dead || staleEmpty) {
       // Remove only the dead owner's uniquely named file, then the empty dir (rmdir fails if
       // anything was added), so a new owner's nonempty lock is never removed.
-      try { if (dead) unlinkSync(join(lock, owner)); rmdirSync(lock); } catch { throw new Error('Stack lock recovery is in progress.'); }
+      try { if (dead) unlinkSync(join(lock, owner)); rmdirSync(lock); } catch { throw lockBusy(); }
     } else throw new Error(`Stack update already running (or unknown owner): ${lock}`);
-    try { mkdirSync(lock, { mode: 0o700 }); } catch { throw new Error('Stack lock recovery is in progress.'); }
+    try { mkdirSync(lock, { mode: 0o700 }); } catch { throw lockBusy(); }
   }
   const owner = join(lock, `owner-${process.pid}.json`);
+  hooks.beforeOwnerWrite?.(lock);
   try {
     writeFileSync(owner, JSON.stringify({ pid: process.pid, started: Date.now() }), { flag: 'wx', mode: 0o600 });
-  } catch { throw new Error('Stack lock recovery is in progress.'); }
+  } catch { throw lockBusy(); }
+  hooks.afterOwnerWrite?.(lock);
   // Two contenders recovering at once could both write into one directory: hold the lock only
   // if our file is the sole entry, otherwise back off (both may back off; never both hold it).
-  if (readdirSync(lock).length !== 1) {
+  let sole = false;
+  try { sole = readdirSync(lock).length === 1; } catch { /* directory gone: back off */ }
+  if (!sole) {
     try { unlinkSync(owner); } catch { /* already gone */ }
-    throw new Error('Stack lock recovery is in progress.');
+    hooks.afterBackoffUnlink?.(lock);
+    // Do not leave an empty directory that would block launches until it goes stale.
+    try { rmdirSync(lock); } catch { /* another contender's entry keeps it */ }
+    throw lockBusy();
   }
   try { return run(); } finally {
     try { unlinkSync(owner); rmdirSync(lock); } catch { /* another contender's entry keeps the directory */ }
@@ -240,7 +256,9 @@ export function projectNotice(cwd, installedVersion) {
     const result = spawnSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' });
     if (result.status !== 0) return null;
     const manifest = join(result.stdout.trim(), '.dfwsc', 'install-manifest.json');
-    if (!existsSync(manifest)) return null;
+    // A cloned repository controls this path: accept only a small regular file, never a link or device.
+    const info = lstatSync(manifest);
+    if (!info.isFile() || info.size > 1024 * 1024) return null;
     const value = readJson(manifest);
     if (value.owner !== 'dfwsc-stack' || value.schemaVersion !== 1) return null;
     if (!newerVersion(installedVersion, value.version)) return null;

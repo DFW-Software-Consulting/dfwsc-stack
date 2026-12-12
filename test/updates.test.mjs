@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync, cpSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -610,4 +610,129 @@ test('launch: live lock, concurrent launches, hanging gh and missing version dir
     assert.equal(result.code, 9, result.stderr);
     assert.equal(readFileSync(count, 'utf8'), 'started\n');
   }
+});
+
+// Second review round.
+test('round 2 item 1: a signal recorded before the startup marker does not override the host exit code', async t => {
+  const { home, launcher, env } = hostSetup(t, '#!/bin/sh\nexit 0\n');
+  const dir = JSON.parse(readFileSync(join(home, 'current.json'))).directory;
+  // Stub stack: reports ready, sends the startup marker only after it has been signalled, then exits 7.
+  writeFileSync(join(dir, 'bin/dfwsc-stack.mjs'), `
+    process.on('SIGINT', () => { process.send({ type: 'dfwsc-host-started' }); setTimeout(() => process.exit(7), 50); });
+    console.log('ready');
+    setTimeout(() => process.exit(3), 10000);
+  `);
+  const child = spawn(launcher, [], { cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', chunk => { out += chunk; if (out.includes('ready') && !child.sent) { child.sent = true; child.kill('SIGINT'); } });
+  const result = await new Promise(resolveRun => child.once('close', (code, signal) => resolveRun({ code, signal })));
+  assert.deepEqual([result.code, result.signal], [7, null]);
+});
+
+test('round 2 item 2: a manifest that is a device link or oversized gives no notice and a prompt launch', { timeout: 60000 }, t => {
+  const home = launchSetup(t);
+  const link = managedProject(home, 'link', '0.1.0');
+  const manifest = join(link, '.dfwsc/install-manifest.json');
+  rmSync(manifest);
+  symlinkSync('/dev/zero', manifest);
+  const big = managedProject(home, 'big', '0.1.0');
+  const bigPath = join(big, '.dfwsc/install-manifest.json');
+  writeFileSync(bigPath, JSON.stringify({ owner: 'dfwsc-stack', schemaVersion: 1, version: '0.1.0', pad: 'x'.repeat(2 * 1024 * 1024) }));
+  for (const dir of [link, big]) {
+    const started = Date.now();
+    const result = spawnSync(join(home, 'bin', 'claude'), ['with spaces', '--flag'], {
+      cwd: dir, encoding: 'utf8', env: { ...process.env }, timeout: 20000, killSignal: 'SIGKILL',
+    });
+    assertHostRan(result, realpathSync(dir));
+    assert.equal(result.stderr, '', result.stderr);
+    assert.ok(Date.now() - started < 10000);
+  }
+});
+
+test('round 2 item 3: a backing-off contender leaves no empty lock and a released lock gives the normal warning', t => {
+  const home = scratch(t);
+  const lock = join(home, 'update.lock');
+  // Another racer's file appears next to ours; it is gone again when we try to clean up.
+  assert.throws(() => withUpdateLock(home, () => {}, {
+    afterOwnerWrite: dir => writeFileSync(join(dir, 'owner-1.json'), '{}'),
+    afterBackoffUnlink: dir => rmSync(join(dir, 'owner-1.json')),
+  }), /recovery is in progress/);
+  assert.equal(existsSync(lock), false);
+  // The holder releases between our EEXIST and our inspection.
+  mkdirSync(lock);
+  writeFileSync(join(lock, `owner-${process.pid}.json`), '{}');
+  assert.throws(() => withUpdateLock(home, () => {}, {
+    beforeInspect: dir => rmSync(dir, { recursive: true }),
+  }), /recovery is in progress/);
+});
+
+test('round 2 item 3: a holder paused before its owner write never runs alongside a recovering process', { timeout: 30000 }, t => {
+  const home = scratch(t);
+  const lock = join(home, 'update.lock');
+  const url = JSON.stringify(new URL('../scripts/updates.mjs', import.meta.url).href);
+  const wait = (path, ms = 8000) => {
+    const end = Date.now() + ms;
+    while (!existsSync(path) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    return existsSync(path);
+  };
+  writeFileSync(join(home, 'holder.mjs'), `
+    import { withUpdateLock } from ${url};
+    import { writeFileSync, existsSync } from 'node:fs';
+    const wait = path => { const end = Date.now() + 8000; while (!existsSync(path) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); };
+    try {
+      withUpdateLock(${JSON.stringify(home)}, () => writeFileSync(${JSON.stringify(join(home, 'holder-ran'))}, '1'), {
+        beforeOwnerWrite: () => { writeFileSync(${JSON.stringify(join(home, 'paused'))}, '1'); wait(${JSON.stringify(join(home, 'go'))}); },
+      });
+    } catch { writeFileSync(${JSON.stringify(join(home, 'holder-refused'))}, '1'); }
+  `);
+  const holder = spawn(process.execPath, [join(home, 'holder.mjs')], { stdio: 'inherit' });
+  t.after(() => holder.kill('SIGKILL'));
+  assert.ok(wait(join(home, 'paused')), 'holder paused');
+  // The holder's empty lock now looks crashed: another process recovers it and holds it.
+  const old = new Date(Date.now() - 120_000);
+  utimesSync(lock, old, old);
+  let overlap = false;
+  withUpdateLock(home, () => {
+    writeFileSync(join(home, 'go'), '1'); // the holder resumes while we hold the lock
+    wait(join(home, 'holder-refused'));
+    overlap = existsSync(join(home, 'holder-ran'));
+  });
+  assert.equal(overlap, false);
+  assert.equal(existsSync(join(home, 'holder-ran')), false);
+  assert.equal(existsSync(join(home, 'holder-refused')), true);
+});
+
+test('round 2 guard: setup at an equal version with different content switches to the checkout', t => {
+  const home = scratch(t);
+  const bin = join(home, 'original');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  const copy = join(home, 'checkout');
+  mkdirSync(copy);
+  for (const name of ['bin', 'scripts', 'templates', 'docs', 'package.json', 'README.md']) cpSync(join(root, name), join(copy, name), { recursive: true });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const first = setupUpdates({ home, root });
+    writeFileSync(join(copy, 'README.md'), `${readFileSync(join(copy, 'README.md'), 'utf8')}\nchanged\n`);
+    const second = setupUpdates({ home, root: copy });
+    assert.equal(second.version, first.version);
+    const current = JSON.parse(readFileSync(join(home, 'current.json')));
+    assert.match(readFileSync(join(current.directory, 'README.md'), 'utf8'), /\nchanged\n$/);
+  } finally { process.env.PATH = oldPath; }
+});
+
+test('round 2 item 4: the release workflow accepts only a plain X.Y.Z version', t => {
+  const workflow = readFileSync(join(root, '.github/workflows/release.yml'), 'utf8');
+  const match = /node --input-type=module -e '\n([\s\S]*?)\n\s*'\n/.exec(workflow);
+  assert.ok(match, 'inline version check not found');
+  const check = version => {
+    const dir = scratch(t);
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ version }));
+    return spawnSync(process.execPath, ['--input-type=module', '-e', match[1]], {
+      cwd: dir, encoding: 'utf8', env: { ...process.env, GITHUB_REF: `refs/tags/v${version}` },
+    });
+  };
+  assert.equal(check('0.5.0').status, 0);
+  for (const bad of ['0.5.0-rc1', '0.5', '1.2.3+build']) assert.notEqual(check(bad).status, 0, bad);
 });

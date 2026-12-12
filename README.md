@@ -122,10 +122,19 @@ Launching `opencode`, `claude`, or `codex` through these wrappers:
 
 Install and authenticate the GitHub CLI (`gh auth login`) with access to
 `DFW-Software-Consulting/dfwsc-stack`. Each GitHub request times out after five
-seconds; failed checks are cached too. A failed release check or a busy update
-lock prints a warning of its own, in addition to the project notice, and the
-host still launches. The first launch uses the locally bootstrapped stack even
+seconds; failed checks are cached too. Any update error (a failed
+release check, a busy update lock, a rejected bundle) prints a warning of its
+own, in addition to the project notice, and the host still launches. When the
+stack cannot load at all, the launcher prints a warning and starts the original
+host directly. The first launch uses the locally bootstrapped stack even
 if no release is available.
+
+A downloaded CLI is run once with `--help` as a smoke check before it is
+activated. A lock left by a crashed update whose process id has since been
+reused by another process is never removed automatically. It is safe to remove
+`~/.local/share/dfwsc-stack/update.lock` by hand only when no `dfwsc-stack`
+launch or setup is running (check `ps`) and the process id in its
+`owner-<pid>.json` file does not belong to one.
 
 A release is only downloaded when its version is strictly higher than the
 installed one; an equal version is never replaced by a download. Running

@@ -11,13 +11,11 @@ async function supervise(binary, args, options, markStarted) {
   const child = spawn(binary, args, options);
   let cancelled;
   let spawnFailed = false;
-  // Without a startup marker the binary is the host itself and has started once spawned.
-  let hostStarted = !markStarted;
-  if (markStarted) child.on('message', message => { if (message?.type === 'dfwsc-host-started') { hostStarted = true; markStarted(); } });
+  if (markStarted) child.on('message', message => { if (message?.type === 'dfwsc-host-started') markStarted(); });
   const handlers = new Map(['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'].map(signal => [
     signal, () => {
-      // Once the host runs, its own exit code or signal decides the result.
-      if (!hostStarted) cancelled = signal;
+      // Recorded only; the caller counts it only if the host never started.
+      cancelled = signal;
       // A terminal interrupt reaches the whole foreground process group already.
       if (signal === 'SIGINT' && process.stdin.isTTY) return;
       try { child.kill(signal); } catch { /* already exited */ }
@@ -56,8 +54,9 @@ if (settings) {
           DFWSC_LAUNCH_USER_UPDATE_HOME: JSON.stringify(process.env.DFWSC_UPDATE_HOME ?? null) },
       }, () => { started = true; });
     } catch { /* missing or damaged pointer: use the captured original binary */ }
-    const cancelled = result?.cancelled
-      ?? (!started && ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'].includes(result?.signal) ? result.signal : null);
+    // Decided once, at the end: if the host started, only its own exit code or signal counts.
+    const cancelled = started ? null
+      : (result?.cancelled ?? (['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'].includes(result?.signal) ? result.signal : null));
     if (!started && !cancelled) {
       console.error('[dfwsc-stack] Updater unavailable; launching the original host.');
       result = await supervise(original, args.slice(3), { stdio: 'inherit', env: process.env });
