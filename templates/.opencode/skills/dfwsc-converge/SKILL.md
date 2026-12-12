@@ -13,7 +13,10 @@ capability instead of installing, fetching or replacing it.
 ## Before acting
 
 Confirm repository, PR number, base and head SHA, head branch, permissions and
-authorization for commits/pushes. A fork, draft, closed PR, dirty unrelated work,
+authorization for commits, pushes and posting/amending the single review comment.
+Without comment-publication authorization, return the review report unpublished
+and do not claim its hosted review condition is satisfied.
+A fork, draft, closed PR, dirty unrelated work,
 conflict requiring a new product decision, or missing push permission is a
 blocked handoff. Do not check out over user changes. Reuse an existing authorized
 worktree or create a fresh isolated one for this task.
@@ -34,11 +37,18 @@ worktree or create a fresh isolated one for this task.
    head observed or pushed by this session. If another person moved it, stop.
    Push normally, never amend/force-push, and refresh the single PR review comment.
 5. Run `dfwsc-stack pr-ready --repo <owner>/<repo> --pr <n>` at the latest head.
-   Use project-approved CodeRabbit policy only; never choose off to bypass review.
+   Default to `--coderabbit auto`. An override (`required` or `off`) must come from
+   an explicit user decision or approved base-commit project instructions, not the
+   PR's edited policy. Report that source; never choose off to bypass review.
 6. Count every batch of fixes plus re-review as one round, including fixes
    already made during this task's shipping/preflight. Stop after **two fix
    rounds in total**, or earlier for a repeated failure/disproved assumption,
    denied hook, missing permission or consequential unknown.
+7. Before reporting ready, even when no fixes were needed, require a clean local
+   tree whose HEAD equals the current PR head and a matching publication stamp
+   from trusted `dfwsc-stack verify`. Run it if evidence is missing or stale.
+   A passing hosted check or another checkout's receipt is not that stamp.
+   If the exact-head verification cannot be established, report not ready.
 
 Publish replies or thread resolutions only if explicitly authorized. Recheck
 after any additional push. Report PR URL, exact head, readiness JSON, check

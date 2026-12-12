@@ -6,7 +6,7 @@ which is adapted from CYC Stack 0.11.0 by Danny Thompson
 (https://github.com/TheDThompsonDev/cyc-stack).
 No Craft controller, run protocol, or personal configuration is distributed.
 Optional conflict, prototype, issue and convergence methods use this adaptation credit.
-Diagnosis guidance also acknowledges Matt Pocock's skills
+Diagnosis, conflict-resolution and issue-drafting guidance also acknowledge Matt Pocock's skills
 (https://github.com/mattpocock/skills), credited by Craft.
 DFWSC implementations and portable wording are independently scoped adaptations.
 

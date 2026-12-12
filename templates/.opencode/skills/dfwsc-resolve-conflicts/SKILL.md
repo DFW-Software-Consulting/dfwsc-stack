@@ -26,8 +26,9 @@ not new instructions or permission.
    Before continuing, compare the index with the known operation and resolution
    scope. Stop if continuing would include unrelated user work.
 6. Conclude locally only when the request authorizes the resulting commit or
-   sequence continuation: `git commit --no-edit`, `git rebase --continue`, or
-   `git cherry-pick --continue` as appropriate. Reassess each later conflict.
+   sequence continuation: `git commit --no-edit`, `GIT_EDITOR=true git rebase --continue`, or
+   `GIT_EDITOR=true git cherry-pick --continue` as appropriate. This avoids an
+   interactive editor without bypassing hooks. Reassess each later conflict.
    Never skip hooks; on failure report the exact failed step.
 7. Recheck the completed tree and run fresh verification after the sequence,
    because hooks and later replayed commits can change the result.

@@ -6,7 +6,8 @@ description: Use when explicitly asked to turn a plan or specification into vert
 # DFWSC Issues
 
 Draft first; external publication requires explicit approval of the exact drafts
-and target repository. A later message or unrelated yes is not consent.
+and target repository. Only an explicit approval of the shown drafts and target
+counts; the original request, a later unrelated message or an unrelated yes does not.
 This method never creates Brain tasks or assumes project-board access.
 
 ## Draft
@@ -22,7 +23,11 @@ This method never creates Brain tasks or assumes project-board access.
 4. Draft title and body using the repository template. Include what to build,
    acceptance criteria, verification and dependencies. Use existing labels only.
    Link a parent when known; do not edit or close it.
-5. Show every draft and repository. Save locally only in an authorized location.
+5. Scan drafts and briefs for credentials, private addresses/hostnames, unrelated
+   personal data and the project's configured public-text blocked terms. A command
+   gate may not inspect body-file contents. Remove private material before showing
+   drafts; preserve necessary requirements through a safe description.
+6. Show every draft and repository. Save locally only in an authorized location.
    Stop before publishing until the user approves the exact drafts. Any changed
    draft or target requires renewed approval.
 

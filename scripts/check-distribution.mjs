@@ -8,6 +8,7 @@ import { agentPermissions, reviewerFrontmatterProblems, reviewerPolicyProblems }
 const root = fileURLToPath(new URL('../', import.meta.url));
 const required = [
   'bin/dfwsc-stack.mjs',
+  'docs/optional-workflows.md',
   'templates/.claude/agents/dfwsc-reviewer.md',
   'templates/.codex/agents/dfwsc-reviewer.toml',
   'templates/.opencode/commands/dfwsc.md',

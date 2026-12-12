@@ -19,6 +19,16 @@ test('optional workflows install portably without publishing or overwriting loca
   const converge = readFileSync(join(root, '.opencode/skills/dfwsc-converge/SKILL.md'), 'utf8');
   assert.match(converge, /two fix\n   rounds in total/);
   assert.match(converge, /Never merge/);
+  assert.match(converge, /even when no fixes were needed/);
+  assert.match(converge, /posting\/amending the single review comment/);
+  const issue = readFileSync(join(root, '.opencode/skills/dfwsc-issues/SKILL.md'), 'utf8');
+  assert.match(issue, /Only an explicit approval of the shown drafts and target/);
+  assert.match(issue, /Scan drafts and briefs/);
+  const prototype = readFileSync(join(root, '.opencode/skills/dfwsc-prototype/SKILL.md'), 'utf8');
+  assert.match(prototype, /Only the owner supplies the verdict/);
+  const conflicts = readFileSync(join(root, '.opencode/skills/dfwsc-resolve-conflicts/SKILL.md'), 'utf8');
+  assert.match(conflicts, /Never abort/);
+  assert.match(conflicts, /Never push/);
   assert.equal(installProject(root).changes.length, 0);
   const customized = join(root, '.claude/skills/dfwsc-issues/SKILL.md');
   writeFileSync(customized, 'local issue approval rule\n');
