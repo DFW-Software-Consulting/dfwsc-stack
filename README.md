@@ -45,6 +45,8 @@ The skill bodies are identical across all three hosts and use portable `name` an
 Additional portable methods include `dfwsc-impact`, `dfwsc-diagnose`,
 `dfwsc-preflight`, `dfwsc-review-fixes`, optional `dfwsc-local-ci` and context templates
 inside `dfwsc-context/references/`. They never auto-create project documentation.
+`dfwsc-design` adds caller-first design and engineering, domain and failure-handling
+references; see [portable engineering guidance](docs/engineering-guidance.md).
 Selected method adaptations and MIT notices ship in
 `.dfwsc/THIRD-PARTY-NOTICES.md` (also included under `templates/` in the package).
 

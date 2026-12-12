@@ -5,4 +5,7 @@ node_modules/
 # Project-local installation; distributed product files live under templates/.
 /.dfwsc/
 /.opencode/
+/.agents/
+/.claude/
+/.codex/
 /opencode.json
