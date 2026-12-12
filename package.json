@@ -13,6 +13,7 @@
   },
   "files": [
     "bin",
+    "docs/frontend-and-handoffs.md",
     "scripts",
     "templates",
     "docs/host-acceptance.md",

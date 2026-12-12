@@ -79,6 +79,10 @@ The installer detects common `package.json` and Makefile checks. Review `.dfwsc/
 
 ## Use
 
+Optional [frontend and handoff methods](docs/frontend-and-handoffs.md):
+use `dfwsc-frontend` for new pages/redesigns and `dfwsc-resume` for checkpoints
+and interrupted work. Neither requires permanent project documentation.
+
 - **Claude Code:** run `/dfwsc <request>` or let Claude load the skill when the request matches.
 - **Codex:** mention `$dfwsc` in the request or select it through `/skills`.
 - **OpenCode:** run `/dfwsc <request>`, mention `@dfwsc`, or let OpenCode load the skill when relevant.
