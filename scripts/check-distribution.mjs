@@ -8,6 +8,7 @@ import { agentPermissions, reviewerFrontmatterProblems, reviewerPolicyProblems }
 const root = fileURLToPath(new URL('../', import.meta.url));
 const required = [
   'bin/dfwsc-stack.mjs',
+  'docs/optional-workflows.md',
   'templates/.claude/agents/dfwsc-reviewer.md',
   'templates/.codex/agents/dfwsc-reviewer.toml',
   'templates/.opencode/commands/dfwsc.md',
@@ -37,6 +38,10 @@ const required = [
   'templates/.opencode/skills/dfwsc-design/references/failure-handling.md',
   'templates/.opencode/skills/dfwsc-diagnose/SKILL.md',
   'templates/.opencode/skills/dfwsc-preflight/SKILL.md',
+  'templates/.opencode/skills/dfwsc-resolve-conflicts/SKILL.md',
+  'templates/.opencode/skills/dfwsc-prototype/SKILL.md',
+  'templates/.opencode/skills/dfwsc-issues/SKILL.md',
+  'templates/.opencode/skills/dfwsc-converge/SKILL.md',
   'templates/.opencode/skills/dfwsc-review-fixes/SKILL.md',
   'templates/.opencode/skills/dfwsc-local-ci/SKILL.md',
   'templates/.opencode/skills/dfwsc-frontend/SKILL.md',

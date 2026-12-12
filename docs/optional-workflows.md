@@ -1,0 +1,21 @@
+# Opt-in workflows
+
+| Skill | Entry | Boundary |
+| --- | --- | --- |
+| `dfwsc-resolve-conflicts` | Explicit request for an existing merge/rebase/cherry-pick | Preserve intent and unrelated index state; no abort or push |
+| `dfwsc-prototype` | Explicit throwaway experiment | Isolated branch/data, owner verdict, no automatic publication or production reuse |
+| `dfwsc-issues` | Plan-to-issues or existing issue brief | Draft approval scoped to exact content and repository, read-back, partial-failure reconciliation |
+| `dfwsc-converge` | Explicit PR readiness request | Two fix rounds shared with shipping; trusted verify and current-head pr-ready; never merge |
+
+These portable methods use existing project tooling. They add no command guard,
+runtime controller, task ID requirement or automatic external service write.
+Approval rules are instructions, not machine-enforced consent.
+
+Convergence requires the `pr-ready` CLI capability delivered by the PR-readiness
+change. Use a trusted release that includes hosted PR readiness before invoking
+convergence. Older installed CLIs stop with a missing-capability report; they
+never fetch an update as a workaround.
+
+Installation tests establish host-byte parity, idempotence and preservation of
+customized files. They do not execute a live conflict resolution, prototype
+owner decision, issue publication or hosted convergence campaign.

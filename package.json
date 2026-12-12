@@ -15,6 +15,7 @@
     "bin",
     "docs/frontend-and-handoffs.md",
     "scripts",
+    "docs/optional-workflows.md",
     "templates",
     "docs/host-acceptance.md",
     "docs/pr-readiness.md",

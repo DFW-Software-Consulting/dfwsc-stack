@@ -11,7 +11,7 @@ const skill = 'templates/.opencode/skills/dfwsc-ship/SKILL.md';
 
 function copyDistribution() {
   const root = mkdtempSync(join(tmpdir(), 'dfwsc-dist-'));
-  for (const name of ['bin', 'scripts', 'templates']) cpSync(join(repo, name), join(root, name), { recursive: true });
+  for (const name of ['bin', 'scripts', 'templates', 'docs']) cpSync(join(repo, name), join(root, name), { recursive: true });
   return root;
 }
 
@@ -39,6 +39,18 @@ test('check-distribution passes with dfwsc-ship present', () => {
     const result = runCheck(root);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Distribution check passed/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('check-distribution rejects missing packaged optional-workflow documentation', () => {
+  const root = copyDistribution();
+  try {
+    rmSync(join(root, 'docs/optional-workflows.md'));
+    const result = runCheck(root);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /docs\/optional-workflows\.md/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

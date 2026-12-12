@@ -367,6 +367,10 @@ Claude Cowork and cloud sessions do not read personal skills from the local mach
 
 ## Development
 
+See [opt-in workflows](docs/optional-workflows.md) for conflict resolution,
+throwaway prototypes, approved issue drafts and bounded PR convergence.
+These methods require explicit requests and never merge a pull request.
+
 ```sh
 npm test
 npm run check
