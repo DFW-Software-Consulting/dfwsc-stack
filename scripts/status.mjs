@@ -1,0 +1,95 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { loadConfig } from '../templates/.dfwsc/hooks/lib/config.mjs';
+import { receiptStatus, evidencePath } from '../templates/.dfwsc/hooks/lib/evidence.mjs';
+import { verificationStatus } from '../templates/.dfwsc/hooks/lib/git.mjs';
+
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const manifestName = '.dfwsc/install-manifest.json';
+
+function git(directory, args) {
+  return spawnSync('git', args, { cwd: directory, encoding: 'utf8', timeout: 10_000, windowsHide: true });
+}
+
+function ownedManifest(directory) {
+  try {
+    const manifest = JSON.parse(readFileSync(join(directory, manifestName), 'utf8').replace(/^﻿/, ''));
+    return manifest?.owner === 'dfwsc-stack';
+  } catch {
+    return false;
+  }
+}
+
+// The schemaVersion of a record file, or null when it is absent, unreadable or not a version this command knows.
+function recordVersion(directory, mode, accepted) {
+  try {
+    const path = evidencePath(directory, mode);
+    const version = JSON.parse(readFileSync(path, 'utf8')).schemaVersion;
+    return accepted.includes(version) ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+const enabled = (policy) => policy?.enabled === true;
+
+function safeStatus(target) {
+  const directory = resolve(target);
+  if (!existsSync(directory)) throw new Error(`Target does not exist: ${directory}`);
+  const top = git(directory, ['rev-parse', '--show-toplevel']);
+  if (top.status !== 0) throw new Error(`Not a git repository: ${directory}`);
+  const root = realpathSync(top.stdout.trim());
+  const head = git(root, ['rev-parse', '--verify', 'HEAD']);
+  if (head.status !== 0) throw new Error('The repository has no commits yet.');
+
+  // Same lookup as the hooks: git top level, then the main worktree, then the project root.
+  const config = loadConfig(root, root);
+  if (config.malformed) throw new Error(`DFWSC configuration ${config.path} is malformed.`);
+  const configPath = config.path ?? null;
+  const safety = config.value.safety;
+
+  const publication = verificationStatus(root, config.content);
+  const worktree = receiptStatus(root, config.content, 'worktree');
+  return {
+    ok: true,
+    command: 'status',
+    schemaVersion: 1,
+    stackVersion: version,
+    target: root,
+    head: head.stdout.trim(),
+    installed: configPath ? ownedManifest(dirname(dirname(configPath))) : false,
+    configPath,
+    gates: {
+      verificationBeforePush: safety?.requireVerificationBeforePush === true,
+      secrets: enabled(safety?.secrets),
+      pr: enabled(safety?.pr),
+      completion: {
+        enabled: enabled(safety?.completion),
+        hosts: Array.isArray(safety?.completion?.hosts) ? safety.completion.hosts : null,
+      },
+    },
+    records: {
+      publication: { valid: publication.ok, recordVersion: recordVersion(root, 'publication', [1, 2]), reason: publication.reason },
+      worktree: { valid: worktree.ok, recordVersion: recordVersion(root, 'worktree', [2]), reason: worktree.reason },
+    },
+  };
+}
+
+/**
+ * Read-only report of the gate configuration and verification records. Runs no project checks and
+ * writes nothing: git is told not to take optional locks, so `git status` does not refresh the index.
+ * Returns { ok: false, error } when the state cannot be determined.
+ */
+export function statusProject(target) {
+  const previous = process.env.GIT_OPTIONAL_LOCKS;
+  process.env.GIT_OPTIONAL_LOCKS = '0';
+  try {
+    return safeStatus(target);
+  } catch (error) {
+    return { ok: false, command: 'status', schemaVersion: 1, stackVersion: version, error: error.message };
+  } finally {
+    if (previous === undefined) delete process.env.GIT_OPTIONAL_LOCKS;
+    else process.env.GIT_OPTIONAL_LOCKS = previous;
+  }
+}
