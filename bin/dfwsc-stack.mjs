@@ -6,11 +6,15 @@ import { preflightProject } from '../scripts/preflight.mjs';
 import { rollbackProject } from '../scripts/recovery.mjs';
 import { prReady } from '../scripts/pr-ready.mjs';
 import { statusProject } from '../scripts/status.mjs';
+import { launchHost, refreshUpdates, setupUpdates, defaultHome } from '../scripts/updates.mjs';
 
 function usage() {
   return `DFWSC Stack
 
 Usage:
+  dfwsc-stack setup-launchers
+  dfwsc-stack update
+  dfwsc-stack launch <opencode|claude|codex> -- [HOST ARGS...]
   dfwsc-stack init [--target PATH] [--dry-run]
   dfwsc-stack doctor [--target PATH]
   dfwsc-stack verify [--target PATH]
@@ -60,25 +64,34 @@ function print(result) {
 }
 
 try {
-  const { command, options } = parse(process.argv.slice(2));
-  if (command === 'init') print(installProject(options.target, options));
-  else if (command === 'doctor') print(doctorProject(options.target));
-  else if (command === 'verify') print(verifyProject(options.target));
-  else if (command === 'verify-worktree') print(verifyProject(options.target, { worktree: true }));
-  else if (command === 'status') print(statusProject(options.target));
-  else if (command === 'preflight') print(preflightProject(options.target, options));
-  else if (command === 'pr-ready') print(prReady({ ...options, cwd: options.target }));
-  else if (command === 'rollback') print(rollbackProject(options.target, options.operation));
-  else if (command === 'uninstall') print(uninstallProject(options.target, options));
-  else {
-    console.log(usage());
-    if (!['help', '--help', '-h'].includes(command)) process.exitCode = 1;
+  if (process.argv[2] === 'launch') {
+    if (process.argv[4] !== '--') throw new Error('Use launch HOST -- [HOST ARGS...]');
+    await launchHost(process.argv[3], process.argv.slice(5), { home: process.env.DFWSC_UPDATE_HOME ?? defaultHome() });
+  } else {
+    const { command, options } = parse(process.argv.slice(2));
+    if (command === 'setup-launchers') print(setupUpdates());
+    else if (command === 'update') print(refreshUpdates({ home: process.env.DFWSC_UPDATE_HOME ?? defaultHome(), force: true }));
+    else if (command === 'init') print(installProject(options.target, options));
+    else if (command === 'doctor') print(doctorProject(options.target));
+    else if (command === 'verify') print(verifyProject(options.target));
+    else if (command === 'verify-worktree') print(verifyProject(options.target, { worktree: true }));
+    else if (command === 'status') print(statusProject(options.target));
+    else if (command === 'preflight') print(preflightProject(options.target, options));
+    else if (command === 'pr-ready') print(prReady({ ...options, cwd: options.target }));
+    else if (command === 'rollback') print(rollbackProject(options.target, options.operation));
+    else if (command === 'uninstall') print(uninstallProject(options.target, options));
+    else {
+      console.log(usage());
+      if (!['help', '--help', '-h'].includes(command)) process.exitCode = 1;
+    }
   }
 } catch (error) {
   if (process.argv[2] === 'status') {
     console.log(JSON.stringify({ ok: false, command: 'status', error: error.message }, null, 2));
   } else if (process.argv[2] === 'pr-ready') {
     console.log(JSON.stringify({ ok: false, ready: false, missing: ['lookup-or-input-error'], error: error.message }, null, 2));
+  } else if (process.argv[2] === 'launch') {
+    console.error(error.message);
   } else {
     console.error(error.message);
     console.log(usage());

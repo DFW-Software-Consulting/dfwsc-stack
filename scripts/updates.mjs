@@ -1,0 +1,288 @@
+import { spawnSync, spawn } from 'node:child_process';
+import {
+  accessSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
+  readdirSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync,
+} from 'node:fs';
+import { constants as osConstants, homedir } from 'node:os';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildBundle, digest, RELEASE_ASSET, RELEASE_REPOSITORY, validateBundle } from './release-bundle.mjs';
+
+const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
+const hosts = ['opencode', 'claude', 'codex'];
+const interval = 60 * 60 * 1000;
+export const defaultHome = () => join(homedir(), '.local', 'share', 'dfwsc-stack');
+const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
+const quote = text => `'${text.replaceAll("'", "'\\''")}'`;
+
+function atomicJson(path, value) {
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+  renameSync(temp, path);
+}
+
+export function withUpdateLock(home, run) {
+  const lock = join(home, 'update.lock');
+  try { mkdirSync(lock, { mode: 0o700 }); } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    const entries = readdirSync(lock);
+    const owner = entries.length === 1 && /^owner-[1-9]\d*\.json$/.test(entries[0]) ? entries[0] : null;
+    let dead = false;
+    if (owner) {
+      const pid = Number(/^owner-(\d+)/.exec(owner)[1]);
+      try { process.kill(pid, 0); } catch (probe) { dead = probe.code === 'ESRCH'; }
+    }
+    if (dead) {
+      // Remove only the dead owner's uniquely named file, then the empty dir.
+      // A second contender cannot remove a new owner's nonempty lock.
+      try { unlinkSync(join(lock, owner)); rmdirSync(lock); } catch { throw new Error('Stack lock recovery is in progress.'); }
+    } else throw new Error(`Stack update already running (or unknown owner): ${lock}`);
+    mkdirSync(lock, { mode: 0o700 });
+  }
+  const owner = join(lock, `owner-${process.pid}.json`);
+  writeFileSync(owner, JSON.stringify({ pid: process.pid, started: Date.now() }), { flag: 'wx', mode: 0o600 });
+  try { return run(); } finally { unlinkSync(owner); rmdirSync(lock); }
+}
+
+// A bundle never supplies executable modes, links, absolute names or archive paths.
+export function stageBundle(home, bundle) {
+  const files = validateBundle(bundle);
+  const identity = digest(JSON.stringify(bundle));
+  const versions = join(home, 'versions');
+  mkdirSync(versions, { recursive: true });
+  const directory = join(versions, `${bundle.version}-${identity}`);
+  if (!existsSync(directory)) {
+    const scratch = mkdtempSync(join(versions, '.staging-'));
+    try {
+      for (const [name, content] of files) {
+        const path = join(scratch, name);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, content, { flag: 'wx', mode: 0o600 });
+      }
+      renameSync(scratch, directory);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  }
+  // Check existing versions too: never activate a locally edited or incomplete payload.
+  for (const [name, content] of files) {
+    let path = directory;
+    for (const part of name.split('/')) {
+      path = join(path, part);
+      if (lstatSync(path).isSymbolicLink()) throw new Error(`Symlink in installed release: ${name}`);
+    }
+    if (digest(readFileSync(path)) !== digest(content)) throw new Error(`Installed release modified: ${name}`);
+  }
+  const smoke = spawnSync(process.execPath, [join(directory, 'bin', 'dfwsc-stack.mjs'), '--help'], {
+    encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024,
+  });
+  if (smoke.status !== 0 || !smoke.stdout.includes('DFWSC Stack')) throw new Error('Staged stack failed the CLI smoke check.');
+  return { version: bundle.version, directory, identity };
+}
+
+function findHost(host, home) {
+  for (const directory of (process.env.PATH ?? '').split(delimiter)) {
+    if (!isAbsolute(directory)) continue;
+    const path = resolve(directory, host);
+    if (path === join(home, 'bin', host)) continue;
+    try {
+      const real = realpathSync(path);
+      if (existsSync(join(home, 'bin', host)) && real === realpathSync(join(home, 'bin', host))) continue;
+      accessSync(path, constants.X_OK);
+      if (lstatSync(real).isFile()) return path;
+    } catch { /* not a host binary */ }
+  }
+  return null;
+}
+
+function previousHost(path, host, home) {
+  try {
+    if (!isAbsolute(path ?? '')) return null;
+    accessSync(path, constants.X_OK);
+    const real = realpathSync(path);
+    if (!lstatSync(real).isFile()) return null;
+    if (existsSync(join(home, 'bin', host)) && real === realpathSync(join(home, 'bin', host))) return null;
+    return path;
+  } catch { return null; }
+}
+
+export function setupUpdates({ home = defaultHome(), root = sourceRoot } = {}) {
+  home = resolve(home);
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  const stat = lstatSync(home);
+  if (stat.isSymbolicLink() || (stat.mode & 0o077) || (process.getuid && stat.uid !== process.getuid())) {
+    throw new Error('Updater home must be a private, user-owned directory, not a symlink.');
+  }
+  return withUpdateLock(home, () => {
+    const configPath = join(home, 'config.json');
+    const existing = existsSync(configPath) ? readJson(configPath) : null;
+    const binaries = Object.fromEntries(hosts.map(host => [
+      host, findHost(host, home) ?? previousHost(existing?.hosts?.[host], host, home),
+    ]).filter(([, path]) => path));
+    if (!Object.keys(binaries).length) throw new Error('Install at least one supported host before setup.');
+    const candidate = stageBundle(home, buildBundle(root));
+    const currentPath = join(home, 'current.json');
+    const previous = existsSync(currentPath) ? readJson(currentPath) : null;
+    const current = previous && newerVersion(previous.version, candidate.version) ? previous : candidate;
+    const bin = join(home, 'bin');
+    mkdirSync(bin, { recursive: true });
+    const dispatch = '#!/usr/bin/env node\n' + readFileSync(join(root, 'scripts', 'launcher.mjs'), 'utf8')
+      .replace('/* DFWSC_SETTINGS */ null', () => JSON.stringify({ home, hosts: binaries }));
+    const stable = join(bin, 'dfwsc-stack-launcher.mjs');
+    const outputs = new Map([
+      ['dfwsc-stack-launcher.mjs', dispatch],
+      ['dfwsc-stack', `#!/bin/sh\n# DFWSC managed launcher v2\nexec node ${quote(stable)} "$@"\n`],
+    ]);
+    for (const host of Object.keys(binaries)) {
+      outputs.set(host, `#!/bin/sh\n# DFWSC managed launcher v2\nexec node ${quote(stable)} launch ${host} -- "$@"\n`);
+    }
+    for (const [name, content] of outputs) {
+      const path = join(bin, name);
+      const owned = existing?.launchers?.[name];
+      const hashes = Array.isArray(owned) ? owned : [owned];
+      if (existsSync(path) && (lstatSync(path).isSymbolicLink()
+          || (readFileSync(path, 'utf8') !== content && !hashes.includes(digest(readFileSync(path)))))) {
+        throw new Error(`Refusing to overwrite a different launcher: ${path}`);
+      }
+    }
+    if (previous && previous.identity !== current.identity) atomicJson(join(home, 'previous.json'), previous);
+    atomicJson(currentPath, current);
+    atomicJson(configPath, { schemaVersion: 1, hosts: binaries,
+      launchers: Object.fromEntries([...outputs].map(([name, content]) => [
+        name, [...new Set([digest(content), ...(existsSync(join(bin, name)) ? [digest(readFileSync(join(bin, name)))] : [])])],
+      ])) });
+    for (const [name, content] of outputs) {
+      const path = join(bin, name);
+      const temp = `${path}.${process.pid}.tmp`;
+      writeFileSync(temp, content, { mode: 0o700, flag: 'wx' });
+      renameSync(temp, path);
+    }
+    return { ok: true, home, version: current.version, hosts: Object.keys(binaries), path: bin };
+  });
+}
+
+function gh(args) {
+  const result = spawnSync('gh', ['api', '--hostname', 'github.com', ...args], {
+    encoding: 'utf8', timeout: 5000, maxBuffer: 16 * 1024 * 1024,
+    // Do not return raw diagnostics: authenticated tools may contain private data.
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (result.status !== 0) throw new Error('GitHub release check failed; check gh authentication and repository access.');
+  return result.stdout;
+}
+
+export function newerVersion(candidate, installed) {
+  if (!/^\d+\.\d+\.\d+$/.test(candidate) || !/^\d+\.\d+\.\d+$/.test(installed)) return false;
+  const a = candidate.split('.').map(Number);
+  const b = installed.split('.').map(Number);
+  for (let index = 0; index < 3; index++) {
+    if (a[index] !== b[index]) return a[index] > b[index];
+  }
+  return false;
+}
+
+export function downloadLatest(current, request = gh) {
+  const release = JSON.parse(request([`repos/${RELEASE_REPOSITORY}/releases/latest`]));
+  if (release.draft || release.prerelease || !/^v\d+\.\d+\.\d+$/.test(release.tag_name)) throw new Error('Invalid stable release.');
+  if (!newerVersion(release.tag_name.slice(1), current.version)) return null;
+  const asset = release.assets?.find(item => item.name === RELEASE_ASSET);
+  if (!Number.isSafeInteger(asset?.id) || asset.id <= 0 || asset.size > 16 * 1024 * 1024) throw new Error('Release bundle asset missing or too large.');
+  const bundle = JSON.parse(request([`repos/${RELEASE_REPOSITORY}/releases/assets/${asset.id}`, '-H', 'Accept: application/octet-stream']));
+  validateBundle(bundle);
+  if (`v${bundle.version}` !== release.tag_name) throw new Error('Release tag and bundle version disagree.');
+  return bundle;
+}
+
+export function refreshUpdates({ home = defaultHome(), force = false, request } = {}) {
+  return withUpdateLock(home, () => {
+    const currentPath = join(home, 'current.json');
+    let current = readJson(currentPath);
+    const checked = join(home, 'checked.json');
+    let last = 0;
+    try { last = readJson(checked).time; } catch { /* corrupt or missing cache is not an authority */ }
+    const age = Date.now() - last;
+    if (!force && Number.isFinite(age) && age >= 0 && age < interval) return { ok: true, ...current, cached: true };
+    // Cache failed attempts as well: offline launches should not repeatedly stall.
+    atomicJson(checked, { time: Date.now() });
+    const bundle = downloadLatest(current, request);
+    if (bundle) {
+      const next = stageBundle(home, bundle);
+      atomicJson(join(home, 'previous.json'), current);
+      atomicJson(currentPath, next);
+      current = next;
+    }
+    return { ok: true, ...current, updated: Boolean(bundle) };
+  });
+}
+
+export function projectRoot(cwd) {
+  const result = spawnSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: 5000 });
+  if (result.status !== 0) return null;
+  const root = result.stdout.trim();
+  const manifest = join(root, '.dfwsc', 'install-manifest.json');
+  if (!existsSync(manifest)) return null;
+  const value = readJson(manifest);
+  return value.owner === 'dfwsc-stack' && value.schemaVersion === 1 ? root : null;
+}
+
+export function updateProject(home, current, cwd, { timeout = 30_000 } = {}) {
+  const root = projectRoot(cwd);
+  if (!root) return { skipped: true };
+  const records = join(home, 'projects');
+  mkdirSync(records, { recursive: true });
+  const record = join(records, `${digest(realpathSync(root))}.json`);
+  const manifest = join(root, '.dfwsc', 'install-manifest.json');
+  if (newerVersion(readJson(manifest).version, current.version)) return { skipped: true, reason: 'Project stack is newer than this CLI.' };
+  const previous = existsSync(record) ? readJson(record) : null;
+  if (previous?.identity === current.identity && previous.manifest === digest(readFileSync(manifest))) return { cached: true };
+  const result = spawnSync(process.execPath, [join(current.directory, 'bin', 'dfwsc-stack.mjs'), 'init', '--target', root], {
+    encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, timeout, killSignal: 'SIGKILL',
+  });
+  if (result.error?.code === 'ETIMEDOUT') throw new Error('Project update timed out. Inspect its installer lock and pending recovery journal before retrying; run doctor and rollback as documented.');
+  if (result.status !== 0) throw new Error('Project stack update refused; run dfwsc-stack init to inspect conflicts. Existing customizations were preserved.');
+  atomicJson(record, { identity: current.identity, manifest: digest(readFileSync(manifest)) });
+  // Keep host trust notices visible instead of swallowing the installer output.
+  console.error('[dfwsc-stack] Project stack updated. Codex: use /hooks to re-trust changed hooks if prompted.');
+  return { updated: true };
+}
+
+export async function launchHost(host, args, { home = defaultHome(), cwd = process.cwd() } = {}) {
+  if (!hosts.includes(host)) throw new Error('Unsupported launch host.');
+  const config = readJson(join(home, 'config.json'));
+  const binary = config.hosts?.[host];
+  if (!isAbsolute(binary ?? '') || realpathSync(binary) === realpathSync(join(home, 'bin', host))) throw new Error('Host binary missing or recursive; reconfigure launch setup.');
+  try {
+    if (process.env.DFWSC_NO_UPDATE !== '1') {
+      try { refreshUpdates({ home }); } catch (error) { console.error(`[dfwsc-stack] ${error.message}`); }
+      withUpdateLock(home, () => updateProject(home, readJson(join(home, 'current.json')), cwd));
+    }
+  } catch (error) {
+    console.error(`[dfwsc-stack] ${error.message} Launching the host; project update was not confirmed complete.`);
+  }
+  const child = spawn(binary, args, { cwd, env: process.env, stdio: 'inherit' });
+  child.once('spawn', () => { if (process.send) process.send({ type: 'dfwsc-host-started' }); });
+  const handlers = new Map(['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'].map(signal => [
+    signal, () => {
+      if (signal === 'SIGINT' && process.stdin.isTTY) return;
+      try { child.kill(signal); } catch { /* already exited */ }
+    },
+  ]));
+  for (const [signal, handler] of handlers) process.on(signal, handler);
+  let exitSignal;
+  try {
+    await new Promise((resolveExit, reject) => {
+      child.once('error', reject);
+      child.once('exit', (code, signal) => {
+        process.exitCode = code;
+        exitSignal = signal;
+        resolveExit();
+      });
+    });
+  } finally {
+    for (const [signal, handler] of handlers) process.off(signal, handler);
+  }
+  if (exitSignal) {
+    process.exitCode = 128 + (osConstants.signals[exitSignal] ?? 1);
+    process.kill(process.pid, exitSignal);
+  }
+}
