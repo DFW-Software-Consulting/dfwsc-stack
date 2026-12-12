@@ -77,6 +77,72 @@ The installer detects common `package.json` and Makefile checks. Review `.dfwsc/
 
 ## Use
 
+### Automatic updates when launching a host
+
+From a trusted checkout (or an installed release containing this command), run:
+
+```sh
+node bin/dfwsc-stack.mjs setup-launchers
+```
+
+Setup creates an isolated user installation under `~/.local/share/dfwsc-stack`
+and wrappers for the supported clients already on `PATH`. It does not replace
+their binaries or edit any host configuration. Put its bin directory **first**
+in your shell configuration, then open a new shell:
+
+```sh
+export PATH="$HOME/.local/share/dfwsc-stack/bin:$PATH"
+```
+
+Launching `opencode`, `claude`, or `codex` through these wrappers:
+
+1. Checks this repository's latest stable GitHub Release at most hourly.
+2. Downloads `dfwsc-stack-bundle.json`, checks its identity, tag, file paths and
+   SHA-256 hashes, and atomically switches to the complete new CLI installation.
+3. Runs the new CLI's conflict-safe `init` in the current Git repository only
+   if it already has a DFWSC installation. Unmanaged repositories are untouched.
+4. Starts the original host with its original arguments and working directory.
+
+Install and authenticate the GitHub CLI (`gh auth login`) with access to
+`DFW-Software-Consulting/dfwsc-stack`. Each GitHub request times out after five
+seconds; failed checks are cached too. Offline/network failures and project
+conflicts warn and still launch the host using existing project files.
+Successful project updates are cached until the release or manifest changes.
+Project installation has a 30-second deadline. A killed installer may leave a
+project lock and pending recovery journal; inspect its owner and use the
+documented rollback procedure before retrying. Do not remove a live or unknown
+project lock. Installer locking, conflict detection and recovery remain in force. The first
+launch applies the locally bootstrapped stack even if no release is available.
+
+`dfwsc-stack update` forces an immediate release check; project updates happen
+on the next wrapped launch. `DFWSC_NO_UPDATE=1 claude` (or another host) skips
+both the release check and project update for that launch. Remove the PATH
+line to disable wrappers; the original clients are untouched. Dead updater
+owners are recovered automatically (unknown/live owners are never stolen).
+The stable launcher falls back to the captured original host if the stack
+cannot load, even with a damaged pointer or config. Setup can rediscover moved
+or newly installed binaries and repair only unchanged, hash-owned launchers.
+Previously configured executable hosts remain available when absent from the
+current shell's PATH. Wrappers require Node.js 20+ on PATH.
+
+**Scope:** terminal launches through these wrappers only, in the repository
+you start from. Desktop applications, absolute binary paths, shell aliases,
+existing sessions, and hosts selecting another project via arguments do not
+receive this guarantee. Codex may require `/hooks` re-trust after hook updates.
+This updates the DFWSC stack, not the host applications themselves.
+
+**Release trust:** hashes detect corruption, not a compromised publisher.
+The fixed GitHub repository, its release permissions and HTTPS/`gh` authentication
+are the trust boundary. No downloaded shell command or archive is executed.
+The downloaded stack is executable code once activated. The previous version
+pointer and version directories are retained; automatic downgrades are refused.
+
+**Publishing (maintainers):** increment `package.json` to a new stable version
+and push its matching `vX.Y.Z` tag after review and verification. The release
+workflow runs the tests and distribution check, builds the dependency-free JSON
+bundle and publishes it as a GitHub Release asset. No published release means
+there is no newer version for launchers to download.
+
 - **Claude Code:** run `/dfwsc <request>` or let Claude load the skill when the request matches.
 - **Codex:** mention `$dfwsc` in the request or select it through `/skills`.
 - **OpenCode:** run `/dfwsc <request>`, mention `@dfwsc`, or let OpenCode load the skill when relevant.

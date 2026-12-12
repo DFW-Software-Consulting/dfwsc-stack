@@ -6,3 +6,4 @@ node_modules/
 /.dfwsc/
 /.opencode/
 /opencode.json
+dfwsc-stack-bundle.json
