@@ -17,6 +17,7 @@
     "templates",
     "docs/host-acceptance.md",
     "docs/host-capabilities.md",
+    "docs/frontend-and-handoffs.md",
     "README.md"
   ],
   "scripts": {

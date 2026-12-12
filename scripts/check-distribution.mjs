@@ -35,6 +35,9 @@ const required = [
   'templates/.opencode/skills/dfwsc-preflight/SKILL.md',
   'templates/.opencode/skills/dfwsc-review-fixes/SKILL.md',
   'templates/.opencode/skills/dfwsc-local-ci/SKILL.md',
+  'templates/.opencode/skills/dfwsc-frontend/SKILL.md',
+  'templates/.opencode/skills/dfwsc-frontend/references/journey-checks.md',
+  'templates/.opencode/skills/dfwsc-resume/SKILL.md',
   'templates/.dfwsc/THIRD-PARTY-NOTICES.md',
 ];
 
