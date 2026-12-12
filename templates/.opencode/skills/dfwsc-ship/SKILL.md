@@ -19,7 +19,8 @@ Take committed work on a branch to a reviewed, verified, pushed pull request. In
 4. **Pull request.** Reuse the open PR for the branch (`gh pr list --head <branch>`); otherwise `gh pr create` using the repository's PR template.
 5. **PR review.** Load `dfwsc-review` in PR mode with the PR number. It posts one comment, or amends the existing one.
 6. **Fix loop.** For MUST-FIX and SHOULD-FIX findings: fix, commit, verify, push, re-run PR review (amends the same comment). A round is one batch of fixes followed by a re-review. Stop after 2 fix rounds in total and hand back what remains.
-7. **Report.** Give the PR URL, verdict, open findings, and checks run.
+7. **Hosted readiness.** Run `dfwsc-stack pr-ready --repo <owner>/<repo> --pr <n>` after the last push and current-head review. Wait for current-head CI with a background `gh pr checks <n> --watch` when supported, then recheck readiness. Missing checks, approvals, permissions or conflicts mean not ready; report them without rerunning failures until green. CodeRabbit is project-dependent, never an assumed organization policy. Do not override its policy to bypass review.
+8. **Report.** Give the PR URL, head SHA, readiness result, open findings, and checks run. Keep the two-fix-round budget; do not start an unlimited converge or Stop-hook loop.
 
 ## Roles and handoffs
 
@@ -41,7 +42,7 @@ When the steps are split across agents, one coordinator owns the sequence and th
 
 ## Ready
 
-Ready means no MUST-FIX finding is open, the verify stamp matches HEAD, the branch is pushed, and the PR exists. Otherwise report not ready and list the open findings.
+Ready means no MUST-FIX finding is open, the verify stamp matches HEAD, the branch is pushed, the PR exists, and `pr-ready` returned `ready: true` for its current head. Otherwise report not ready and list the missing evidence and open findings. Readiness is an observed snapshot, not permission to merge or proof of every possible hosting policy.
 
 ## Rules
 
