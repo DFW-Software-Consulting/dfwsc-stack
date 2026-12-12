@@ -5,6 +5,7 @@ guidance selectively adapts ideas from Craft Stack, maintained by Craft Digital,
 which is adapted from CYC Stack 0.11.0 by Danny Thompson
 (https://github.com/TheDThompsonDev/cyc-stack).
 No Craft controller, run protocol, or personal configuration is distributed.
+Optional conflict, prototype, issue and convergence methods use this adaptation credit.
 Diagnosis guidance also acknowledges Matt Pocock's skills
 (https://github.com/mattpocock/skills), credited by Craft.
 DFWSC implementations and portable wording are independently scoped adaptations.
