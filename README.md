@@ -278,7 +278,8 @@ The gates guard against agent mistakes and common wrappers, not deliberate obfus
 - Anything involving `git` or `gh` that the parser cannot fully resolve is denied.
 - Dynamic commands with no literal `git`/`gh` text, such as `eval "$X"` or `bash -c "$(...)"`, are not inspected.
 - Edits written through the shell (redirects, `sed -i`, scripts) bypass the edit gate.
-- Git text quoted inside another command, such as an `echo`, is treated as a Git command and denied.
+- Git text inside `echo` or `printf` is treated as a Git command and denied. Quoted text in `grep`, `rg`, `cat`, `gh` arguments, heredocs written to files and the message options of `git commit`/`tag`/`merge`/`notes`/`stash` is data and allowed. The whole command text is still scanned when the parser cannot tell what runs: text that ends inside a quote or heredoc, `alias`, a variable holding `git`, a script file, or an unknown program fed by a pipe, heredoc or redirect (so `npm test | tee log; git commit -m "why git push --force is denied"` is denied). Commit and pull-request text is always checked for agent credit.
+- The secrets gate skips values that are wholly a variable or `{env:NAME}` reference, a plain lookup such as `$(gh auth token)`, an obvious placeholder (`your_token_here`) or a GitHub token whose body counts up in consecutive characters. A repeated-character or realistic token is still denied.
 
 - `eval "$X"` and `bash -c "$(...)"` with no literal `git`/`gh` text are not inspected.
 - Script files (`sh x.sh`, `source`, `sh < file`) are not read.

@@ -1,0 +1,256 @@
+// Harmless commands and added lines must not be denied, and nothing genuinely guarded may be let through.
+// Fake secrets are assembled at runtime so this file holds no literal secret.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { evaluate, inspectCommand } from '../templates/.dfwsc/hooks/lib/core.mjs';
+import { loadConfig } from '../templates/.dfwsc/hooks/lib/config.mjs';
+import { inspectCommand as mirrorInspect } from '../templates/.opencode/plugins/dfwsc-safety/lib/core.mjs';
+
+const trailer = ['Co-Authored-By:', 'Claude <noreply@anthropic.com>'].join(' ');
+
+// ---------------------------------------------------------------- commands: harmless
+const harmless = [
+  'grep -rn "git push --force" docs/',
+  'grep -rn "git push --force" docs/ | head -5',
+  'rg -n "git clean -fd" .',
+  'git commit -m "docs: explain why git commit -n is denied"',
+  'git commit -am "docs: git reset --hard and git push --force are blocked"',
+  'git commit -m "docs: git branch -D and git checkout -f explained" -m "second paragraph about git clean -fd"',
+  'git commit -m "x" && git log --oneline',
+  'gh pr create --title t --body "mentions git push --force and git reset --hard"',
+  'gh pr comment 3 --body "do not run git commit --no-verify"',
+  'cat > notes.md <<\'EOF\'\nuse git push --force carefully\ngit reset --hard\nEOF',
+  'git commit -F - <<\'EOF\'\ndocs: why git push --force is blocked\n\ngit commit --no-verify is denied\nEOF',
+  'git commit -m "$(cat <<\'EOF\'\ndocs: git push --force is denied\nEOF\n)"',
+  'gh pr create --title t --body-file - <<\'EOF\'\ngit push --force\ngit reset --hard\nEOF',
+  'git log --grep="git push --force"',
+  'git grep -n "git reset --hard" -- docs',
+  "bash -c 'git commit -m \"note about git push --force\"'",
+];
+for (const command of harmless) {
+  test(`harmless command allowed: ${JSON.stringify(command)}`, () => {
+    assert.equal(inspectCommand(command), null);
+    assert.equal(mirrorInspect(command), null);
+  });
+}
+
+// ---------------------------------------------------------------- commands: still denied
+const guarded = [
+  // direct forms, one per rule
+  ['git commit --no-verify -m x', 'hook-bypass'],
+  ['git commit -n -m x', 'hook-bypass'],
+  ['git commit -nm x', 'hook-bypass'],
+  ['git commit -m x --no-verify', 'hook-bypass'],
+  ['git commit -m "docs" && git commit --no-verify -m y', 'hook-bypass'],
+  ['git push --force origin feature', 'force-push'],
+  ['git push -f origin feature', 'force-push'],
+  ['git push origin +feature', 'force-push'],
+  ['git "push" --force origin f', 'force-push'],
+  ['git push origin main', 'default-branch-push'],
+  ['git reset --hard HEAD~1', 'hard-reset'],
+  ['git clean -fd', 'git-clean'],
+  ['git checkout -f other', 'forced-checkout'],
+  ['git switch --discard-changes other', 'forced-checkout'],
+  ['git worktree remove --force ../wt', 'forced-worktree-removal'],
+  ['git branch -D feature', 'branch-delete'],
+  [`git commit -m "x" -m "${trailer}"`, 'agent-attribution'],
+  [`gh pr create --title t --body "${trailer}"`, 'agent-attribution'],
+  [`git commit -F - <<'EOF'\nfix\n\n${trailer}\nEOF`, 'agent-attribution'],
+  // a harmless-looking message does not hide a real flag or command
+  ['git commit -m "docs: git push --force" --no-verify', 'hook-bypass'],
+  ['git commit -m "docs" && git push --force origin f', 'force-push'],
+  ['git commit -m "docs: about -n" -n', 'hook-bypass'],
+  ['grep -rn foo docs/ && git reset --hard', 'hard-reset'],
+  ['gh pr create --body "x" && git push --force', 'force-push'],
+  // shells, eval and substitutions
+  ['bash -c "git push --force"', 'force-push'],
+  ["sh -c 'git reset --hard'", 'hard-reset'],
+  ['zsh -c "git clean -fd"', 'git-clean'],
+  ['eval "git push --force"', 'force-push'],
+  ['eval git push --force', 'force-push'],
+  ['echo $(git push --force)', 'force-push'],
+  ['echo "$(git push --force)"', 'force-push'],
+  ['echo `git push --force`', 'force-push'],
+  ['echo "`git push --force`"', 'force-push'],
+  ['git commit -m "$(git push --force)"', 'force-push'],
+  ['cat <(git push --force)', 'force-push'],
+  ['cat <<EOF\n$(git push --force)\nEOF', 'force-push'],
+  ['cat <<EOF\n`git reset --hard`\nEOF', 'hard-reset'],
+  ['git commit -F - <<EOF\n$(git push --force)\nEOF', 'force-push'],
+  ['bash <<\'EOF\'\ngit push --force\nEOF', 'force-push'],
+  ['sh <<< "git push --force"', 'force-push'],
+  ['bash -s <<\'EOF\'\ngit reset --hard\nEOF', 'hard-reset'],
+  ['echo "git push --force" | sh', 'force-push'],
+  ['printf "git reset --hard\\n" | bash', 'hard-reset'],
+  ['grep "git push --force" notes.txt | sh', 'force-push'],
+  ['cat <<\'EOF\' | sh\ngit push --force\nEOF', 'force-push'],
+  // wrappers and runners
+  ['xargs git push --force', 'force-push'],
+  ['echo x | xargs git push --force', 'force-push'],
+  ['env git push --force', 'force-push'],
+  ['env FOO=1 git reset --hard', 'hard-reset'],
+  ['sudo git push --force', 'force-push'],
+  ['command git push --force', 'force-push'],
+  ['nohup git push --force', 'force-push'],
+  ['time git push --force', 'force-push'],
+  ['find . -exec git push --force {} \\;', 'force-push'],
+  ['find . -name x -exec sh -c "git reset --hard" \\;', 'hard-reset'],
+  ['python3 -c "import os; os.system(\'git push --force\')"', 'force-push'],
+  ['ssh host "git push --force"', 'force-push'],
+  ['watch git reset --hard', 'hard-reset'],
+  // aliases, config, variables, continuations
+  ["git -c alias.x='!git push --force' x", 'force-push'],
+  ["git -c alias.x='!git reset --hard' x", 'hard-reset'],
+  ['git -c core.hooksPath=/dev/null commit -m x', 'hook-bypass'],
+  ['git config core.hooksPath /dev/null', 'hook-bypass'],
+  ['HUSKY=0 git commit -m x', 'hook-bypass'],
+  ['g=git; $g push --force', 'force-push'],
+  ['X=git; $X reset --hard', 'hard-reset'],
+  ['X=git; echo hi | xargs $X push --force', 'force-push'],
+  ['GIT_SSH_COMMAND="git push --force" git fetch', 'force-push'],
+  ['git push \\\n--force origin f', 'force-push'],
+  ['git commit -m x \\\n--no-verify', 'hook-bypass'],
+  ['cmd="git push --force"; sh -c "$cmd"', 'force-push'],
+  ['sh -c "$CMD"; git push --force', 'force-push'],
+  // a script written and run in the same command
+  ['cat > s.sh <<\'EOF\'\ngit push --force\nEOF\nbash s.sh', 'force-push'],
+  ['cat > s.sh <<\'EOF\'\ngit reset --hard\nEOF\nchmod +x s.sh && ./s.sh', 'hard-reset'],
+  ['echo "git reset --hard" > s.sh && sh s.sh', 'hard-reset'],
+  // found while trying to get around the fix
+  ['alias g=git; g push --force', 'force-push'],
+  ['git --attr-source HEAD push --force origin f', 'force-push'],
+  ['git rebase --exec "git push --force" main', 'force-push'],
+  ['git submodule foreach "git push --force"', 'force-push'],
+  ['GIT_EXTERNAL_DIFF="git push --force" git diff', 'force-push'],
+  ['git -c core.pager="git push --force" log', 'force-push'],
+  ['git log --exec="git push --force"', 'force-push'],
+  ['git config alias.p "!git push --force"', 'force-push'],
+  ['docker run --rm img sh -c "git push --force"', 'force-push'],
+  ['echo "git push --force" | tee s.sh | sh', 'force-push'],
+  ['git merge b -m "git push -f"; git push -f', 'force-push'],
+  ['git notes add -m x && git clean -fd', 'git-clean'],
+  ['git commit -m "a"b --no-verify', 'hook-bypass'],
+  ['git commit -c HEAD --no-verify', 'hook-bypass'],
+  ['git commit -m a -nm b', 'hook-bypass'],
+  // unparseable text fails closed
+  ['git commit -m "x --no-verify', 'hook-bypass'],
+  ['git push --force "origin', 'force-push'],
+  ['echo "$(git push --force', 'force-push'],
+];
+for (const [command, id] of guarded) {
+  test(`guarded command denied (${id}): ${JSON.stringify(command)}`, () => {
+    assert.equal(inspectCommand(command)?.id, id);
+    assert.equal(mirrorInspect(command)?.id, id);
+  });
+}
+
+test('documented limit: echo/printf of guarded text is still denied', () => {
+  assert.equal(inspectCommand('echo "git push --force"')?.id, 'force-push');
+  assert.equal(inspectCommand("printf 'git reset --hard\\n'")?.id, 'hard-reset');
+});
+
+// ---------------------------------------------------------------- secrets
+function git(root, ...args) {
+  const result = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+function repo() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-fb-')));
+  mkdirSync(join(root, '.dfwsc'));
+  writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, safety: { secrets: { enabled: true } } }));
+  git(root, 'init', '-q', '-b', 'main');
+  git(root, 'config', 'user.name', 'Gate Test');
+  git(root, 'config', 'user.email', 'test@example.invalid');
+  git(root, 'add', '.');
+  git(root, 'commit', '-q', '-m', 'fixture');
+  return root;
+}
+const run = (root, command) => evaluate(
+  { kind: 'shell', tool: 'shell', input: { command }, cwd: root, directory: root },
+  { config: loadConfig(root) },
+);
+function lineDecision(line, file = 'src/app.sh') {
+  const root = repo();
+  try {
+    mkdirSync(join(root, file, '..'), { recursive: true });
+    writeFileSync(join(root, file), `${line}\n`);
+    git(root, 'add', file);
+    return run(root, 'git commit -m "add"');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+
+const SEQ = 'abcdefghijklmnopqrstuvwxyz0123456789';
+const fakeGhp = ['ghp', '_', SEQ].join('');
+const fakePat = ['github', '_pat_', '11ABCDEFG0abcdefghijklmnop', '_', 'qrstuvwxyz0123456789'].join('');
+// Realistic random-looking values (not sequential, not repeated).
+const randGhp = ['ghp', '_', 'k3Jd9QzXw2LpV8mTnY5rB7cHf1AsGu4E0oIy'].join('');
+const randPat = ['github', '_pat_', '11AKQ3Jd9QzXw2LpV8mTn', '_', 'Y5rB7cHf1AsGu4E0oIyP6uZx3NvC8bMq'].join('');
+const randWord = ['hunter2', 'Hunter2', 'xK9p'].join('');
+const randSecret = ['t9Gk', 'Q2xV', '7mLp', 'R4zN'].join('');
+
+const harmlessLines = [
+  'TOKEN="$(gh auth token)"',
+  'export GH_TOKEN="$(gh auth token 2>/dev/null)"',
+  'API_TOKEN="`gh auth token`"',
+  'PASSWORD="$(pass show service/password)"',
+  'SECRET="$(cat ~/.config/service/secret)"',
+  'NEXTCLOUD_PASSWORD: "{env:NEXTCLOUD_PASSWORD}"',
+  'token = "{env:GITHUB_TOKEN}"',
+  'api_key = "your_token_here"',
+  'password: "YOUR_PASSWORD_HERE"',
+  'secret = "replace-with-your-secret"',
+  'token = "${GITHUB_TOKEN:-}"',
+  `echo "HTTP 401: Bad credentials; token ${fakeGhp} and ${fakePat} rejected"`,
+  `GH_FAKE=${fakeGhp}`,
+];
+for (const line of harmlessLines) {
+  test(`harmless added line allowed: ${line}`, () => {
+    const r = lineDecision(line);
+    assert.equal(r.decision, 'allow', `${r.gate}: ${r.reason}`);
+  });
+}
+
+const secretLines = [
+  `GH_TOKEN=${randGhp}`,
+  `echo "token ${randPat}"`,
+  `t = "${['ghp', '_', 'a'.repeat(36)].join('')}"`,
+  `TOKEN="$X${randWord}"`,
+  `TOKEN="$X-${randSecret}"`,
+  `TOKEN="\${X}${randSecret}"`,
+  `TOKEN="\${X:-${randSecret}}"`,
+  `TOKEN="\${X:-${randGhp}}"`,
+  `TOKEN="$(echo ${randSecret})"`,
+  `TOKEN="$(printf ${randGhp})"`,
+  `TOKEN="$(gh auth token) ${randSecret}"`,
+  `TOKEN="$(gh auth token; echo ${randSecret})"`,
+  `PASSWORD="$(cat <<< ${randSecret})"`,
+  `token = "{env:X}${randSecret}"`,
+  `TOKEN="$(pass show ${randGhp}/x)"`,
+  `password: "your_token_here_${randSecret}"`,
+  `password = "<your-token-here>${randSecret}"`,
+  `GH_TOKEN=ghp_${SEQ.slice(0, 10)}${randGhp.slice(14)}`,
+  `api_key = "${randSecret}"`,
+];
+for (const line of secretLines) {
+  for (const file of ['src/app.sh', 'test/fixture.test.mjs']) {
+    test(`realistic secret still denied in ${file}: ${line.replace(randGhp, 'GHP').replace(randPat, 'PAT')}`, () => {
+      const r = lineDecision(line, file);
+      assert.equal(r.decision, 'deny', line);
+      assert.equal(r.gate, 'secrets');
+    });
+  }
+}
+
+test('commit message: fake token fixtures allowed, realistic ones denied', () => {
+  const root = repo();
+  try {
+    assert.equal(run(root, `git commit --allow-empty -m "test: 401 fixture ${fakeGhp}"`).decision, 'allow');
+    assert.equal(run(root, `git commit --allow-empty -m "leak ${randGhp}"`).decision, 'deny');
+    assert.equal(run(root, 'git commit --allow-empty -m "docs: TOKEN=\\"$(gh auth token)\\" is fine"').decision, 'allow');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

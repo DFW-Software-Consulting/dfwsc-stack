@@ -1,5 +1,83 @@
 import { commandLines } from '../text.mjs'
-import { ghPrPattern, parseShell } from '../shell.mjs'
+import { ghPrPattern, mentionsGit, parseShell } from '../shell.mjs'
+
+// Which text the raw regexes below see. They used to run over the whole command line, so any command that
+// only mentioned a guarded command (grep, a commit message, a heredoc written to a file) was denied. Now they
+// run over text that can be executed: parsed git segments with the values of message-style options removed,
+// segments the parser could not fully model, and `echo`/`printf` (kept, they commonly feed a shell). The whole
+// command text is scanned as before whenever the parser cannot tell what runs (opaque segment, text that ends
+// inside a quote, a variable that holds git, an unknown program fed by a pipe/heredoc/redirect).
+const safeProgs = new Set([
+  'grep', 'egrep', 'fgrep', 'rg', 'cat', 'ls', 'wc', 'head', 'tail', 'test', '[', 'true', 'false', ':',
+  'pwd', 'mkdir', 'touch', 'cp', 'mv', 'rm', 'ln', 'chmod', 'sort', 'uniq', 'cut', 'tr', 'nl', 'tee', 'diff',
+  'stat', 'date', 'which', 'whoami', 'realpath', 'dirname', 'basename', 'sleep', 'jq',
+])
+const readOnlySubs = new Set(['status', 'log', 'show', 'diff', 'grep', 'blame', 'shortlog', 'rev-list', 'rev-parse', 'ls-files', 'ls-tree', 'cat-file', 'describe', 'show-ref', 'for-each-ref'])
+const runsOption = /^(?:-O|--open-files-in-pager|--output|--exec|--ext-diff|--textconv)/
+const messageLong = ['--message', '--file', '--author', '--date', '--cleanup', '--fixup', '--squash', '--reuse-message', '--reedit-message', '--template']
+// Sub-commands whose message-style options take free text that is data, never run.
+const messageSubs = {
+  commit: { short: 'mFCct', long: messageLong },
+  tag: { short: 'mF', long: ['--message', '--file'] },
+  merge: { short: 'mF', long: ['--message', '--file'] },
+  notes: { short: 'mFCc', long: ['--message', '--file', '--reuse-message'] },
+  stash: { short: 'm', long: ['--message'] },
+}
+
+// `git <sub> <args>` for the regexes, with option values that are plain data removed. null: nothing to scan.
+function gitText(git) {
+  const { sub, args } = git
+  if (!sub) return null
+  if (readOnlySubs.has(sub) && !args.some((a) => runsOption.test(a))) return null
+  const spec = messageSubs[sub]
+  if (!spec) return ['git', sub, ...args].join(' ')
+  const out = ['git', sub]
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i]
+    if (a === '--') { out.push(...args.slice(i)); break }
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=')
+      const name = eq < 0 ? a : a.slice(0, eq)
+      if (spec.long.includes(name)) { out.push(name); if (eq < 0) i += 1; continue }
+      out.push(a)
+      continue
+    }
+    if (/^-[A-Za-z]+$/.test(a)) {
+      let kept = '-'
+      for (let c = 1; c < a.length; c += 1) {
+        kept += a[c]
+        if (spec.short.includes(a[c])) { if (c === a.length - 1) i += 1; break }
+      }
+      out.push(kept)
+      continue
+    }
+    out.push(a)
+  }
+  return out.join(' ')
+}
+
+/** The lines the regex rules should test: executable text only, or every line when that cannot be told. */
+function scannedLines(command, segments, incomplete, lines) {
+  // `alias g=git` makes later words stand for git; the parser does not model it.
+  if (incomplete || segments.some((seg) => seg.opaque || seg.prog === 'alias' || seg.prog === 'shopt')) return lines
+  if (segments.some((seg) => Object.values(seg.env).some((v) => mentionsGit(v)))) return lines
+  const texts = []
+  let unknown = false
+  for (const seg of segments) {
+    if (seg.unresolved) texts.push(seg.text)
+    else if (seg.git) {
+      if (seg.git.configs.length) texts.push(seg.text)
+      else { const text = gitText(seg.git); if (text) texts.push(text) }
+    } else if (seg.prog === 'gh') {
+      const sub = seg.argv.slice(1).find((a) => !a.startsWith('-'))
+      if (['alias', 'extension', 'ext'].includes(sub)) texts.push(seg.text)
+    } else if (seg.prog === 'echo' || seg.prog === 'printf') texts.push(seg.raw)
+    else if (!safeProgs.has(seg.prog)) unknown = true
+  }
+  // An unknown program may run text this command wrote or piped to it.
+  if (unknown && /[|<>]/.test(command)) return lines
+  return texts.flatMap(commandLines)
+}
 
 // Segment-level checks run on the parsed command (wrappers, env prefixes, -C,
 // multi-line text). The old line regexes stay as a backstop: deny if either hits.
@@ -219,6 +297,7 @@ const rules = [
   },
   {
     id: 'agent-attribution',
+    raw: true, // reads message text on purpose
     message: 'Commit and pull-request text must not credit a coding agent.',
     patterns: [
       /\bgit\b[\s\S]*\bcommit\b[\s\S]*(?:co-?authored-by:[^\n]*(?:claude|anthropic)|generated\s+(?:with|by|using)[^\n]*(?:claude|anthropic)|claude[\s-]*code)/i,
@@ -235,9 +314,10 @@ const rules = [
 export function inspectCommand(command, ctx = {}) {
   if (typeof command !== 'string' || command.trim() === '') return null
   const lines = commandLines(command)
-  const { segments } = parseShell(command, { cwd: ctx?.cwd ?? null })
+  const { segments, incomplete } = parseShell(command, { cwd: ctx?.cwd ?? null })
+  const executable = scannedLines(command, segments, incomplete, lines)
   for (const rule of rules) {
-    if (lines.some((line) => rule.patterns.some((pattern) => pattern.test(line)))) {
+    if ((rule.raw ? lines : executable).some((line) => rule.patterns.some((pattern) => pattern.test(line)))) {
       return { id: rule.id, message: rule.message }
     }
     const check = segmentChecks[rule.id]

@@ -82,6 +82,8 @@ function lex(str) {
     if (!word) word = { t: 'word', text: '', dyn: false, subs: [], start: at, end: at, quoted: false, escaped: false, ansi: false, glob: false }
   }
   const endWord = (at) => { if (word) { word.end = at; toks.push(word); word = null } }
+  // Set when text ends inside a quote, substitution or heredoc: the shell would not run it as written.
+  let incomplete = false
   const op = (o, s, e) => toks.push({ t: 'op', op: o, start: s, end: e })
   let i = 0
   while (i < str.length) {
@@ -95,14 +97,16 @@ function lex(str) {
       for (const hd of pending.splice(0)) {
         const bodyStart = i
         let bodyEnd = str.length
+        let terminated = false
         while (i < str.length) {
           let eol = str.indexOf('\n', i)
           if (eol < 0) eol = str.length
           const line = str.slice(i, eol)
           const lineStart = i
           i = Math.min(eol + 1, str.length)
-          if (line.trim() === hd.delim) { bodyEnd = lineStart; break }
+          if (line.trim() === hd.delim) { bodyEnd = lineStart; terminated = true; break }
         }
+        if (!terminated) incomplete = true
         hd.body = str.slice(bodyStart, bodyEnd)
         hd.raw = str.slice(bodyStart, i)
       }
@@ -125,6 +129,7 @@ function lex(str) {
         word.text += str[j]
         j += 1
       }
+      if (j >= str.length) incomplete = true
       i = j + 1
       continue
     }
@@ -133,6 +138,7 @@ function lex(str) {
       word.quoted = true
       const end = str.indexOf("'", i + 1)
       const stop = end < 0 ? str.length : end
+      if (end < 0) incomplete = true
       word.text += str.slice(i + 1, stop)
       i = stop + 1
       continue
@@ -150,11 +156,13 @@ function lex(str) {
         }
         if (d === '$' && str[i + 1] === '(') {
           const end = readBalanced(str, i + 2)
+          if (end >= str.length) incomplete = true
           word.subs.push(str.slice(i + 2, end)); word.dyn = true
           word.text += str.slice(i, end + 1); i = end + 1; continue
         }
         if (d === '`') {
           const end = readBacktick(str, i + 1)
+          if (end >= str.length) incomplete = true
           word.subs.push(str.slice(i + 1, end)); word.dyn = true
           word.text += str.slice(i, end + 1); i = end + 1; continue
         }
@@ -162,12 +170,14 @@ function lex(str) {
         word.text += d
         i += 1
       }
+      if (i >= str.length) incomplete = true
       i += 1
       continue
     }
     if (c === '$' && next === '(') {
       startWord(i)
       const end = readBalanced(str, i + 2)
+      if (end >= str.length) incomplete = true
       word.subs.push(str.slice(i + 2, end)); word.dyn = true
       word.text += str.slice(i, end + 1); i = end + 1; continue
     }
@@ -179,12 +189,14 @@ function lex(str) {
     if (c === '`') {
       startWord(i)
       const end = readBacktick(str, i + 1)
+      if (end >= str.length) incomplete = true
       word.subs.push(str.slice(i + 1, end)); word.dyn = true
       word.text += str.slice(i, end + 1); i = end + 1; continue
     }
     if ((c === '<' || c === '>') && next === '(') {
       startWord(i)
       const end = readBalanced(str, i + 2)
+      if (end >= str.length) incomplete = true
       word.subs.push(str.slice(i + 2, end)); word.dyn = true
       word.text += str.slice(i, end + 1); i = end + 1; continue
     }
@@ -205,6 +217,7 @@ function lex(str) {
             quoted = true
             const end = str.indexOf(q, i + 1)
             const stop = end < 0 ? str.length : end
+            if (end < 0) incomplete = true
             delim += str.slice(i + 1, stop)
             i = stop + 1
             continue
@@ -239,6 +252,7 @@ function lex(str) {
   }
   endWord(str.length)
   for (const w of toks) if (w.t === 'word' && (w.text === '[' || w.text === '[[')) w.glob = false
+  toks.incomplete = incomplete || pending.length > 0
   return toks
 }
 
@@ -421,6 +435,17 @@ class State {
 }
 
 const rawOf = (node, cx) => [cx.src.slice(node.start, node.end), ...node.heredocs.map((h) => h.raw)].filter(Boolean).join('\n')
+// `$(...)` and backtick substitutions in the body of an unquoted heredoc: the shell runs them.
+function heredocSubs(body) {
+  const subs = []
+  for (let i = 0; i < body.length; i += 1) {
+    const c = body[i]
+    if (c === '\\') i += 1
+    else if (c === '$' && body[i + 1] === '(') { const end = readBalanced(body, i + 2); subs.push(body.slice(i + 2, end)); i = end }
+    else if (c === '`') { const end = readBacktick(body, i + 1); subs.push(body.slice(i + 1, end)); i = end }
+  }
+  return subs
+}
 const withoutSubs = (text) => text.replace(/\$\([\s\S]*?\)|`[^`]*`/g, '')
 
 function globMatches(pattern, name) {
@@ -473,6 +498,9 @@ function processSimple(node, st, stdin, cx) {
   const raw = rawOf(node, cx)
   for (const w of [...node.words, ...node.redirs.map((r) => r.target).filter(Boolean)]) {
     for (const sub of w.subs) parse(sub, st.clone(), depth + 1, out)
+  }
+  for (const hd of node.heredocs) {
+    if (!hd.quoted) for (const sub of heredocSubs(hd.body)) parse(sub, st.clone(), depth + 1, out)
   }
   let words = node.words.slice()
   while (words.length && KEYWORDS.has(words[0].text)) words = words.slice(1)
@@ -584,7 +612,9 @@ function processSimple(node, st, stdin, cx) {
 }
 
 function parse(command, st, depth, out) {
-  runSeq(parseTokens(lex(command)), st, null, { depth, out, src: command })
+  const toks = lex(command)
+  if (toks.incomplete) out.incomplete = true
+  runSeq(parseTokens(toks), st, null, { depth, out, src: command })
 }
 
 /**
@@ -598,7 +628,7 @@ export function parseShell(command, { cwd = null } = {}) {
   if (typeof command !== 'string') return { segments }
   const base = typeof cwd === 'string' && cwd ? cwd : null
   parse(command.replace(/\\\r?\n/g, ' '), new State(base), 0, segments)
-  return { segments }
+  return { segments, incomplete: segments.incomplete === true }
 }
 
 export function isGitSegment(seg, ...subs) {
