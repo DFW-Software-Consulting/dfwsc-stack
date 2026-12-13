@@ -118,16 +118,22 @@ Launching `opencode`, `claude`, or `codex` through these wrappers:
    the update, run `dfwsc-stack init` in a worktree or branch and commit the
    result. Unmanaged repositories, same or newer versions and unreadable
    manifests print nothing.
-4. Starts the original host with its original arguments and working directory.
+4. Replaces itself with the original client (`exec`), so its arguments, working
+   directory, open file descriptors, stdin, environment, signals and exit code
+   are the client's own. Steps 1 to 3 run first with no stdin and nothing on
+   stdout, so they cannot consume piped input or add to the client's output.
+   Ctrl-C (or another stop signal) during them cancels the launch instead of
+   starting the client.
 
 Install and authenticate the GitHub CLI (`gh auth login`) with access to
 `DFW-Software-Consulting/dfwsc-stack`. Each GitHub request times out after five
 seconds; failed checks are cached too. Any update error (a failed
 release check, a busy update lock, a rejected bundle) prints a warning of its
 own, in addition to the project notice, and the host still launches. When the
-stack cannot load at all, the launcher prints a warning and starts the original
-host directly. The first launch uses the locally bootstrapped stack even
-if no release is available.
+active stack version cannot run, the client still starts and one line names the
+next step: `dfwsc-stack update`, or `setup-launchers` from your checkout when
+the version cannot load at all. The first launch uses the locally bootstrapped
+stack even if no release is available.
 
 A downloaded CLI is run once with `--help` as a smoke check before it is
 activated. A lock left by a crashed update whose process id has since been
@@ -145,11 +151,34 @@ it was run from.
 (or another host) skips both the release check and the project notice for that launch. Remove the PATH
 line to disable wrappers; the original clients are untouched. Dead updater
 owners are recovered automatically (unknown/live owners are never stolen).
-The stable launcher falls back to the captured original host if the stack
-cannot load, even with a damaged pointer or config. Setup can rediscover moved
-or newly installed binaries and repair only unchanged, hash-owned launchers.
-Previously configured executable hosts remain available when absent from the
-current shell's PATH. Wrappers require Node.js 20+ on PATH.
+A wrapper starts the client path captured at setup while it is still an
+executable file. If the client has moved, it uses the first one found on
+`PATH` (absolute entries only, skipping its own directory). If there is none it
+prints one line naming the client and `dfwsc-stack setup-launchers` and exits
+127. Without Node.js on `PATH` the update step is skipped and the client starts.
+The only variable added to the client's environment is `DFWSC_LAUNCH_DEPTH`,
+which stops a client shim that runs the next `claude` on `PATH` from looping
+back into its own wrapper: the 21st nested start is refused with a message.
+
+`setup-launchers` also honours `DFWSC_UPDATE_HOME`. It repairs a damaged
+installation: an unreadable `current.json` is treated as absent, an active
+version that is missing or no longer runs is replaced by the one being set up,
+and an installed version directory that was edited or is incomplete is moved
+aside (as `versions/.replaced-*`) and staged again. If `config.json` itself is
+unreadable, setup still refuses to overwrite launchers it cannot prove it owns
+and names the ones to remove. Setup can rediscover moved or newly installed
+binaries and repair only unchanged, hash-owned launchers. Previously configured
+executable hosts remain available when absent from the current shell's PATH.
+Wrappers require Node.js 20+ on PATH for the update step.
+
+**Upgrading from 0.3.0.** Launchers installed by 0.3.0 are not replaced by an
+update, and they still call the active version through `dfwsc-stack launch`,
+which keeps working but prints one line asking you to run `setup-launchers`.
+Before starting any client, run `dfwsc-stack update` once, then
+`dfwsc-stack setup-launchers`. If a client is started first, 0.3.0 updates the
+checked-out project once, all or nothing per project: it edits that checkout, and
+a single customized file that 0.4.0 also changes blocks the whole upgrade of
+that project until you resolve it.
 
 **Scope:** terminal launches through these wrappers only, in the repository
 you start from. Desktop applications, absolute binary paths, shell aliases,

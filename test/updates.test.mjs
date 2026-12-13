@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync, cpSync,
+  closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync,
+  symlinkSync, utimesSync, writeFileSync, cpSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -59,16 +60,25 @@ test('release bundle round trips and rejects traversal, corruption and missing i
   assert.throws(() => validateBundle({ ...original, repository: 'other/repo' }), /metadata/);
 });
 
-test('staging is immutable and rejects edited files and symlinks', t => {
+test('staging never reuses an edited, incomplete or linked version directory: it is moved aside and restaged', t => {
   const home = scratch(t);
   const staged = stageBundle(home, original);
   assert.deepEqual(stageBundle(home, original), staged);
+  const aside = () => readdirSync(join(home, 'versions')).filter(name => name.startsWith('.replaced-'));
   writeFileSync(join(staged.directory, 'README.md'), 'edited');
-  assert.throws(() => stageBundle(home, original), /modified/);
+  assert.deepEqual(stageBundle(home, original), staged);
+  assert.deepEqual(readFileSync(join(staged.directory, 'README.md')), Buffer.from(original.files['README.md'].content, 'base64'));
+  assert.equal(aside().length, 1);
+  assert.equal(readFileSync(join(home, 'versions', aside()[0], 'README.md'), 'utf8'), 'edited');
+  rmSync(join(staged.directory, 'README.md'));
+  assert.deepEqual(stageBundle(home, original), staged);
+  assert.equal(aside().length, 2);
   const another = stageBundle(home, versionBundle());
   rmSync(join(another.directory, 'README.md'));
   symlinkSync(join(root, 'README.md'), join(another.directory, 'README.md'));
-  assert.throws(() => stageBundle(home, versionBundle()), /Symlink/);
+  assert.deepEqual(stageBundle(home, versionBundle()), another);
+  assert.equal(lstatSync(join(another.directory, 'README.md')).isSymbolicLink(), false);
+  assert.equal(aside().length, 3);
 });
 
 test('only newer stable releases are downloaded from fixed API paths', () => {
@@ -228,7 +238,7 @@ test('fast host exits launch exactly once and shell-special setup paths survive'
   assert.equal(readFileSync(count, 'utf8').trim().split('\n').length, 20);
 });
 
-test('cancelling before host startup never triggers fallback', { timeout: 10_000 }, async t => {
+test('cancelling during the update step never starts the client', { timeout: 10_000 }, async t => {
   const home = scratch(t);
   const bin = join(home, 'original');
   mkdirSync(bin);
@@ -245,17 +255,18 @@ test('cancelling before host startup never triggers fallback', { timeout: 10_000
     t.after(() => { try { child.kill('SIGKILL'); } catch { /* already exited */ } });
     const result = await new Promise((resolveExit, reject) => {
       child.once('error', reject);
-      child.stdout.once('data', () => child.kill(signal));
+      // The update step's stdout goes to stderr so it can never pollute the client's output.
+      child.stderr.once('data', () => child.kill(signal));
       child.once('close', (code, exitSignal) => resolveExit({ code, signal: exitSignal }));
     });
     assert.equal(result.signal, signal);
     assert.equal(existsSync(marker), false);
   }
-  // A worker that self-terminates before startup must not trigger fallback either.
+  // An update step that dies on its own is a failure of the step, never of the launch: the client starts.
   writeFileSync(cli, 'process.kill(process.pid,"SIGTERM");');
   const result = spawnSync(join(home, 'bin', 'claude'), [], { cwd: home });
-  assert.equal(result.signal, 'SIGTERM');
-  assert.equal(existsSync(marker), false);
+  assert.equal(result.status, 0);
+  assert.equal(existsSync(marker), true);
 });
 
 test('setup ignores relative PATH and nonexecutable host candidates', t => {
@@ -350,7 +361,7 @@ test('launch in a project on an older stack version prints one stderr notice and
   assertHostRan(result, realpathSync(project));
   const lines = result.stderr.split('\n').filter(Boolean);
   assert.equal(lines.length, 1, result.stderr);
-  assert.match(lines[0], /0\.1\.0.*0\.4\.0.*dfwsc-stack init.*worktree or branch.*commit/);
+  assert.match(lines[0], new RegExp(`0\\.1\\.0.*${original.version.replaceAll('.', '\\.')}.*dfwsc-stack init.*worktree or branch.*commit`));
   assert.deepEqual(snapshot(project), before);
   assert.equal(gitIn(project, 'status', '--porcelain').stdout, status);
   assert.equal(existsSync(join(home, 'projects')), false);
@@ -439,7 +450,9 @@ test('item 1: a signal before the host starts still cancels without a fallback l
   const bundleDir = JSON.parse(readFileSync(join(home, 'current.json'))).directory;
   // The updater hangs before launching the host; interrupt it there.
   writeFileSync(join(bundleDir, 'bin/dfwsc-stack.mjs'), 'setTimeout(() => {}, 20000);\n');
-  const child = spawn(launcher, [], { cwd: home, env: { ...env, DFWSC_COUNT: count }, stdio: 'ignore' });
+  const stepEnv = { ...env, DFWSC_COUNT: count };
+  delete stepEnv.DFWSC_NO_UPDATE; // the update step must run for it to be cancelled
+  const child = spawn(launcher, [], { cwd: home, env: stepEnv, stdio: 'ignore' });
   return new Promise((resolveRun, reject) => {
     setTimeout(() => child.kill('SIGINT'), 500);
     child.once('close', (code, signal) => {
@@ -613,22 +626,6 @@ test('launch: live lock, concurrent launches, hanging gh and missing version dir
 });
 
 // Second review round.
-test('round 2 item 1: a signal recorded before the startup marker does not override the host exit code', async t => {
-  const { home, launcher, env } = hostSetup(t, '#!/bin/sh\nexit 0\n');
-  const dir = JSON.parse(readFileSync(join(home, 'current.json'))).directory;
-  // Stub stack: reports ready, sends the startup marker only after it has been signalled, then exits 7.
-  writeFileSync(join(dir, 'bin/dfwsc-stack.mjs'), `
-    process.on('SIGINT', () => { process.send({ type: 'dfwsc-host-started' }); setTimeout(() => process.exit(7), 50); });
-    console.log('ready');
-    setTimeout(() => process.exit(3), 10000);
-  `);
-  const child = spawn(launcher, [], { cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'] });
-  let out = '';
-  child.stdout.on('data', chunk => { out += chunk; if (out.includes('ready') && !child.sent) { child.sent = true; child.kill('SIGINT'); } });
-  const result = await new Promise(resolveRun => child.once('close', (code, signal) => resolveRun({ code, signal })));
-  assert.deepEqual([result.code, result.signal], [7, null]);
-});
-
 test('round 2 item 2: a manifest that is a device link or oversized gives no notice and a prompt launch', { timeout: 60000 }, t => {
   const home = launchSetup(t);
   const link = managedProject(home, 'link', '0.1.0');
@@ -735,4 +732,304 @@ test('round 2 item 4: the release workflow accepts only a plain X.Y.Z version', 
   };
   assert.equal(check('0.5.0').status, 0);
   for (const bad of ['0.5.0-rc1', '0.5', '1.2.3+build']) assert.notEqual(check(bad).status, 0, bad);
+});
+
+// Launcher redesign: the installed shell wrapper runs the update step, then execs the client itself.
+function setupWith(home, bin, path = `${bin}:${process.env.PATH}`) {
+  const oldPath = process.env.PATH;
+  process.env.PATH = path;
+  try { return setupUpdates({ home, root }); } finally { process.env.PATH = oldPath; }
+}
+// A launcher context whose update step runs (no DFWSC_NO_UPDATE) but needs no network (fresh check cache).
+function stepSetup(t, source) {
+  const ctx = hostSetup(t, source);
+  const env = { ...ctx.env };
+  delete env.DFWSC_NO_UPDATE;
+  writeFileSync(join(ctx.home, 'checked.json'), JSON.stringify({ time: Date.now() }));
+  return { ...ctx, env };
+}
+const activeCli = home => join(JSON.parse(readFileSync(join(home, 'current.json'))).directory, 'bin', 'dfwsc-stack.mjs');
+const OLD_LAUNCHER = fileURLToPath(new URL('./fixtures/launcher-0.3.0.mjs', import.meta.url));
+
+test('wrapper: a client moved to another PATH directory is found (spaces, quotes, globs, empty and relative entries)', t => {
+  const { home, bin, launcher, env } = hostSetup(t, '#!/bin/sh\nprintf "moved:%s\\n" "$*"\n');
+  const moved = join(scratch(t), "it's [a] *dir");
+  mkdirSync(moved);
+  renameSync(join(bin, 'claude'), join(moved, 'claude'));
+  const decoy = scratch(t);
+  writeFileSync(join(decoy, 'claude'), '#!/bin/sh\necho decoy\n', { mode: 0o700 });
+  const result = spawnSync(launcher, ['a b', '*'], {
+    cwd: decoy, encoding: 'utf8', env: { ...env, PATH: `:${join(home, 'bin')}::.:${moved}:${process.env.PATH}` },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, 'moved:a b *\n');
+});
+
+test('wrapper: a client that is gone exits 127 with one line naming it and setup-launchers', t => {
+  const { bin, launcher, env } = hostSetup(t, '#!/bin/sh\necho should-not-run\n');
+  rmSync(join(bin, 'claude'));
+  // PATH holds only the emptied directory, so no real client elsewhere can answer.
+  const result = spawnSync(launcher, [], { encoding: 'utf8', env: { ...env, PATH: bin } });
+  assert.equal(result.status, 127);
+  assert.equal(result.stdout, '');
+  const lines = result.stderr.split('\n').filter(Boolean);
+  assert.equal(lines.length, 1, result.stderr);
+  assert.match(lines[0], /claude.*dfwsc-stack setup-launchers/);
+  assert.doesNotMatch(result.stderr, /ENOENT|lstat/);
+});
+
+test('wrapper: without node on PATH the client still starts', t => {
+  const { bin, launcher, env } = stepSetup(t, '#!/bin/sh\nprintf "client:%s\\n" "$1"\n');
+  const result = spawnSync(launcher, ['arg'], { encoding: 'utf8', env: { ...env, PATH: bin } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, 'client:arg\n');
+});
+
+test('wrapper: inherited descriptors reach the client at low numbers', t => {
+  const { home, launcher, env } = stepSetup(t, '#!/bin/sh\nexec node -e \'const fs=require("fs");console.log(fs.readFileSync(5,"utf8").trim(),fs.readFileSync(11,"utf8").trim())\'\n');
+  writeFileSync(join(home, 'five'), 'five\n');
+  writeFileSync(join(home, 'eleven'), 'eleven\n');
+  const fd5 = openSync(join(home, 'five'), 'r');
+  const fd11 = openSync(join(home, 'eleven'), 'r');
+  try {
+    const result = spawnSync(launcher, [], {
+      cwd: home, encoding: 'utf8', env,
+      stdio: ['ignore', 'pipe', 'pipe', 'ignore', 'ignore', fd5, 'ignore', 'ignore', 'ignore', 'ignore', 'ignore', fd11],
+    });
+    assert.equal(result.stdout, 'five eleven\n', result.stderr);
+  } finally { closeSync(fd5); closeSync(fd11); }
+});
+
+test('wrapper: the update step never reads piped stdin and writes nothing to stdout', t => {
+  const { home, launcher, env } = stepSetup(t, '#!/bin/sh\ncat\n');
+  writeFileSync(activeCli(home), `import { readFileSync, writeFileSync } from 'node:fs';
+    writeFileSync(process.env.DFWSC_SEEN, readFileSync(0));
+    console.log('step-stdout');`);
+  const seen = join(home, 'seen');
+  const result = spawnSync(launcher, [], { cwd: home, encoding: 'utf8', input: 'piped input\n', env: { ...env, DFWSC_SEEN: seen } });
+  assert.equal(result.stdout, 'piped input\n', result.stderr);
+  assert.equal(readFileSync(seen, 'utf8'), '');
+  assert.match(result.stderr, /step-stdout/);
+});
+
+test('wrapper: client exit codes pass through, including after SIGTERM', { timeout: 20_000 }, async t => {
+  const { home, launcher, env } = stepSetup(t, '#!/bin/sh\nexec node -e \'process.on("SIGTERM",()=>process.exit(7));console.log("ready");setTimeout(()=>process.exit(3),8000)\'\n');
+  const child = spawn(launcher, [], { cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  t.after(() => child.kill('SIGKILL'));
+  child.stdout.once('data', () => child.kill('SIGTERM'));
+  const result = await new Promise(resolveRun => child.once('close', (code, signal) => resolveRun({ code, signal })));
+  assert.deepEqual(result, { code: 7, signal: null });
+  writeFileSync(join(home, 'original', 'claude'), '#!/bin/sh\nexit "$CODE"\n', { mode: 0o700 });
+  for (const code of ['0', '1', '42']) {
+    assert.equal(spawnSync(launcher, [], { env: { ...env, CODE: code } }).status, Number(code));
+  }
+});
+
+test('wrapper: the client gets the user environment plus only the depth counter', t => {
+  const { home, launcher, env } = stepSetup(t, '#!/bin/sh\nexec node -e \'console.log(JSON.stringify(process.env))\'\n');
+  const user = {
+    PATH: env.PATH, FOO: 'bar baz', DFWSC_UPDATE_HOME: '/user/choice', DFWSC_NO_UPDATE: '0',
+    host: 'h', dir: 'd', client: 'c', depth: 'x', saved: 's', stable: 't', wrapper: 'w', child: 'k', bindir: 'b', home: 'm',
+  };
+  const result = spawnSync(launcher, [], { cwd: home, encoding: 'utf8', env: user });
+  assert.equal(result.status, 0, result.stderr);
+  const seen = JSON.parse(result.stdout);
+  for (const [key, value] of Object.entries(user)) assert.equal(seen[key], value, key);
+  const extra = Object.keys(seen).filter(key => !(key in user) && !['PWD', 'OLDPWD', 'SHLVL', '_'].includes(key));
+  assert.deepEqual(extra, ['DFWSC_LAUNCH_DEPTH']);
+  assert.equal(seen.DFWSC_LAUNCH_DEPTH, '1');
+});
+
+test('wrapper: Ctrl-C during the update step cancels the launch and leaves no step running', { timeout: 30_000 }, async t => {
+  const { home, launcher, env } = stepSetup(t, '#!/bin/sh\necho host-ran >> "$DFWSC_COUNT"\n');
+  const count = join(home, 'count');
+  const pidfile = join(home, 'step.pid');
+  writeFileSync(activeCli(home), 'import { writeFileSync } from "node:fs";\nwriteFileSync(process.env.DFWSC_PIDFILE, String(process.pid));\nconsole.log("ready");setInterval(()=>{},1000);');
+  for (const target of ['wrapper only', 'process group']) {
+    rmSync(pidfile, { force: true });
+    const child = spawn(launcher, [], {
+      cwd: home, env: { ...env, DFWSC_COUNT: count, DFWSC_PIDFILE: pidfile }, stdio: ['ignore', 'pipe', 'pipe'], detached: true,
+    });
+    t.after(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } });
+    const closed = new Promise(resolveRun => child.once('close', (code, signal) => resolveRun({ code, signal })));
+    await new Promise(resolveRun => child.stderr.once('data', resolveRun));
+    if (target === 'wrapper only') child.kill('SIGINT'); else process.kill(-child.pid, 'SIGINT');
+    const result = await closed;
+    assert.ok(result.signal === 'SIGINT' || result.code === 130, `${target}: ${JSON.stringify(result)}`);
+    assert.equal(existsSync(count), false, target);
+    const step = Number(readFileSync(pidfile, 'utf8'));
+    let alive = true;
+    for (let i = 0; i < 40 && alive; i++) {
+      try { process.kill(step, 0); await new Promise(resolveWait => setTimeout(resolveWait, 50)); } catch { alive = false; }
+    }
+    assert.equal(alive, false, `${target}: update step still running`);
+  }
+});
+
+test('wrapper: a broken or missing active version still starts the client and names the next step', t => {
+  const cases = [
+    ['a syntax error in the active CLI', /setup-launchers/, home => writeFileSync(activeCli(home), 'not valid JavaScript }')],
+    ['a CLI that loads but fails', /dfwsc-stack update/, home => writeFileSync(activeCli(home), 'console.error("[dfwsc-stack] boom");process.exitCode = 1;')],
+    ['a damaged pointer', /setup-launchers/, home => writeFileSync(join(home, 'current.json'), '{ damaged')],
+    ['a missing version directory', /setup-launchers/, home => rmSync(JSON.parse(readFileSync(join(home, 'current.json'))).directory, { recursive: true })],
+  ];
+  for (const [name, expected, damage] of cases) {
+    const { home, launcher, env } = stepSetup(t, '#!/bin/sh\nprintf "host-started\\n"\n');
+    damage(home);
+    const result = spawnSync(launcher, [], { cwd: home, encoding: 'utf8', env });
+    assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+    assert.equal(result.stdout, 'host-started\n', name);
+    assert.match(result.stderr, expected, name);
+    assert.doesNotMatch(result.stderr, /launching the original host/, name);
+  }
+});
+
+test('wrapper: a client shim that searches PATH stops at the loop limit; ordinary nesting works', { timeout: 60_000 }, t => {
+  const shim = '#!/bin/sh\nn=${LOOPN:-0}\n[ "$n" -ge 24 ] && { echo shim-limit; exit 9; }\nLOOPN=$((n+1)) exec claude "$@"\n';
+  const { home, bin, launcher, env } = hostSetup(t, shim);
+  const looped = spawnSync(launcher, [], { cwd: home, encoding: 'utf8', env: { ...env, PATH: `${join(home, 'bin')}:${bin}:${process.env.PATH}` } });
+  assert.equal(looped.status, 1, looped.stdout + looped.stderr);
+  assert.doesNotMatch(looped.stdout, /shim-limit/);
+  assert.match(looped.stderr, /claude.*20/);
+  const nested = hostSetup(t, '#!/bin/sh\nif [ "$1" = nest ]; then exec "$WRAPPER" inner; fi\necho "depth=$DFWSC_LAUNCH_DEPTH"\n');
+  const run = (depth, args) => spawnSync(nested.launcher, args, {
+    encoding: 'utf8', env: { ...nested.env, WRAPPER: nested.launcher, ...(depth === undefined ? {} : { DFWSC_LAUNCH_DEPTH: depth }) },
+  });
+  assert.equal(run(undefined, ['nest']).stdout, 'depth=2\n');
+  assert.equal(run('junk', ['inner']).stdout, 'depth=1\n');
+  assert.equal(run('19', ['inner']).stdout, 'depth=20\n');
+  const refused = run('20', ['inner']);
+  assert.equal(refused.status, 1);
+  assert.equal(refused.stdout, '');
+});
+
+test('wrapper: runs under dash and bash, not only the system sh', t => {
+  const { home, bin, launcher, env } = hostSetup(t, '#!/bin/sh\nprintf "moved:%s\\n" "$*"\n');
+  const moved = scratch(t);
+  renameSync(join(bin, 'claude'), join(moved, 'claude'));
+  for (const shell of ['dash', 'bash']) {
+    if (spawnSync(shell, ['-c', 'exit 0']).status !== 0) continue;
+    const result = spawnSync(shell, [launcher, 'x y'], { cwd: home, encoding: 'utf8', env: { ...env, PATH: `${moved}:${process.env.PATH}` } });
+    assert.equal(result.stdout, 'moved:x y\n', `${shell}: ${result.stderr}`);
+  }
+});
+
+test('setup treats an unreadable or malformed current.json as absent', t => {
+  for (const content of ['{ damaged', '{}', '[]', 'null', JSON.stringify({ version: '9.0.0', identity: 'x', directory: '/nowhere' })]) {
+    const { home, bin } = hostSetup(t, '#!/bin/sh\nexit 0\n');
+    writeFileSync(join(home, 'current.json'), content);
+    const result = setupWith(home, bin);
+    assert.equal(result.ok, true, content);
+    const current = JSON.parse(readFileSync(join(home, 'current.json')));
+    assert.equal(current.version, original.version, content);
+    assert.ok(existsSync(join(current.directory, 'bin', 'dfwsc-stack.mjs')), content);
+  }
+});
+
+test('setup keeps a newer active version only while its directory is present and runs', t => {
+  const { home, bin } = hostSetup(t, '#!/bin/sh\nexit 0\n');
+  const newer = stageBundle(home, versionBundle());
+  writeFileSync(join(home, 'current.json'), JSON.stringify(newer));
+  assert.equal(setupWith(home, bin).version, '9.0.0');
+  writeFileSync(join(newer.directory, 'bin', 'dfwsc-stack.mjs'), 'not valid JavaScript }');
+  assert.equal(setupWith(home, bin).version, original.version);
+  const other = stageBundle(home, versionBundle('9.1.0'));
+  writeFileSync(join(home, 'current.json'), JSON.stringify(other));
+  rmSync(other.directory, { recursive: true });
+  const result = setupWith(home, bin);
+  assert.equal(result.version, original.version);
+  assert.ok(existsSync(JSON.parse(readFileSync(join(home, 'current.json'))).directory));
+});
+
+test('setup restages an edited or incomplete active version directory and keeps the old one aside', t => {
+  const { home, bin } = hostSetup(t, '#!/bin/sh\nexit 0\n');
+  const directory = JSON.parse(readFileSync(join(home, 'current.json'))).directory;
+  writeFileSync(join(directory, 'README.md'), 'edited');
+  assert.equal(setupWith(home, bin).ok, true);
+  assert.equal(readFileSync(join(directory, 'README.md'), 'utf8'), readFileSync(join(root, 'README.md'), 'utf8'));
+  rmSync(join(directory, 'scripts', 'updates.mjs'));
+  assert.equal(setupWith(home, bin).ok, true);
+  assert.ok(existsSync(join(directory, 'scripts', 'updates.mjs')));
+  const aside = readdirSync(join(home, 'versions')).filter(name => name.startsWith('.replaced-'));
+  assert.equal(aside.length, 2);
+  assert.ok(aside.some(name => readFileSync(join(home, 'versions', name, 'README.md'), 'utf8') === 'edited'));
+});
+
+test('setup with an unreadable config.json refuses unprovable launchers and names the files to remove', t => {
+  const { home, bin } = hostSetup(t, '#!/bin/sh\nexit 0\n');
+  const customized = join(home, 'bin', 'claude');
+  writeFileSync(customized, '#!/bin/sh\n# some other launcher\n', { mode: 0o700 });
+  writeFileSync(join(home, 'config.json'), '{ damaged');
+  let message = '';
+  try { setupWith(home, bin); } catch (error) { message = error.message; }
+  assert.match(message, /config\.json/);
+  assert.ok(message.includes(customized), message);
+  assert.doesNotMatch(message, /JSON|Unexpected/);
+  assert.equal(readFileSync(customized, 'utf8'), '#!/bin/sh\n# some other launcher\n');
+  rmSync(customized);
+  assert.equal(setupWith(home, bin).ok, true);
+  assert.equal(JSON.parse(readFileSync(join(home, 'config.json'))).schemaVersion, 1);
+});
+
+test('setup-launchers writes to DFWSC_UPDATE_HOME, not the default home', t => {
+  const base = scratch(t);
+  const fakeHome = join(base, 'home');
+  const updater = join(base, 'updater');
+  const bin = join(base, 'clients');
+  mkdirSync(fakeHome);
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  const result = spawnSync(process.execPath, [join(root, 'bin/dfwsc-stack.mjs'), 'setup-launchers'], {
+    encoding: 'utf8', env: { ...process.env, HOME: fakeHome, DFWSC_UPDATE_HOME: updater, PATH: `${bin}:${process.env.PATH}` },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(existsSync(join(updater, 'bin', 'claude')));
+  assert.equal(JSON.parse(result.stdout).home, updater);
+  assert.equal(existsSync(join(fakeHome, '.local')), false);
+});
+
+test('launch entry used by older launchers finds a moved client and explains a missing one', t => {
+  const { home, bin, env } = hostSetup(t, '#!/bin/sh\nprintf "moved:%s\\n" "$*"\n');
+  const cli = join(root, 'bin/dfwsc-stack.mjs');
+  const moved = scratch(t);
+  renameSync(join(bin, 'claude'), join(moved, 'claude'));
+  const run = path => spawnSync(process.execPath, [cli, 'launch', 'claude', '--', 'a', 'b'], {
+    cwd: home, encoding: 'utf8', env: { ...env, DFWSC_UPDATE_HOME: home, PATH: path },
+  });
+  const found = run(`${moved}:${process.env.PATH}`);
+  assert.equal(found.status, 0, found.stderr);
+  assert.equal(found.stdout, 'moved:a b\n');
+  assert.match(found.stderr, /setup-launchers/);
+  const gone = run(`${join(home, 'bin')}:${bin}`);
+  assert.notEqual(gone.status, 0);
+  assert.match(gone.stderr, /claude.*not found.*setup-launchers/s);
+  assert.doesNotMatch(gone.stderr, /ENOENT|lstat/);
+});
+
+test('an install made by an older launcher prints one request to run setup-launchers, and setup fixes it', t => {
+  const { home, bin, env } = stepSetup(t, '#!/bin/sh\necho "client-ran $*"\n');
+  const stable = join(home, 'bin', 'dfwsc-stack-launcher.mjs');
+  const config = JSON.parse(readFileSync(join(home, 'config.json')));
+  const files = new Map([
+    ['dfwsc-stack-launcher.mjs', '#!/usr/bin/env node\n' + readFileSync(OLD_LAUNCHER, 'utf8')
+      .replace('/* DFWSC_SETTINGS */ null', () => JSON.stringify({ home, hosts: config.hosts }))],
+    ['dfwsc-stack', `#!/bin/sh\n# DFWSC managed launcher v2\nexec node '${stable}' "$@"\n`],
+    ...Object.keys(config.hosts).map(host => [host, `#!/bin/sh\n# DFWSC managed launcher v2\nexec node '${stable}' launch ${host} -- "$@"\n`]),
+  ]);
+  for (const [name, content] of files) writeFileSync(join(home, 'bin', name), content, { mode: 0o700 });
+  config.launchers = Object.fromEntries([...files].map(([name, content]) => [name, digest(content)]));
+  writeFileSync(join(home, 'config.json'), JSON.stringify(config));
+  const launcher = join(home, 'bin', 'claude');
+  const before = spawnSync(launcher, ['one', 'two'], { cwd: home, encoding: 'utf8', env });
+  assert.equal(before.status, 0, before.stderr);
+  assert.equal(before.stdout, 'client-ran one two\n');
+  const lines = before.stderr.split('\n').filter(Boolean);
+  assert.equal(lines.length, 1, before.stderr);
+  assert.match(lines[0], /dfwsc-stack setup-launchers/);
+  assert.equal(setupWith(home, bin).ok, true);
+  assert.notEqual(readFileSync(launcher, 'utf8'), files.get('claude'));
+  const after = spawnSync(launcher, ['one', 'two'], { cwd: home, encoding: 'utf8', env });
+  assert.equal(after.status, 0, after.stderr);
+  assert.equal(after.stdout, 'client-ran one two\n');
+  assert.equal(after.stderr, '');
 });

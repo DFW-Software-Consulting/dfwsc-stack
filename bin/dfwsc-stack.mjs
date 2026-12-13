@@ -6,7 +6,7 @@ import { preflightProject } from '../scripts/preflight.mjs';
 import { rollbackProject } from '../scripts/recovery.mjs';
 import { prReady } from '../scripts/pr-ready.mjs';
 import { statusProject } from '../scripts/status.mjs';
-import { launchHost, refreshUpdates, setupUpdates, defaultHome } from '../scripts/updates.mjs';
+import { launchHost, prelaunch, refreshUpdates, setupUpdates, defaultHome } from '../scripts/updates.mjs';
 
 function usage() {
   return `DFWSC Stack
@@ -67,9 +67,12 @@ try {
   if (process.argv[2] === 'launch') {
     if (process.argv[4] !== '--') throw new Error('Use launch HOST -- [HOST ARGS...]');
     await launchHost(process.argv[3], process.argv.slice(5), { home: process.env.DFWSC_UPDATE_HOME ?? defaultHome() });
+  } else if (process.argv[2] === 'prelaunch') {
+    // Internal: run by the client wrappers before they start the client.
+    prelaunch(process.argv[3], { home: process.env.DFWSC_UPDATE_HOME ?? defaultHome() });
   } else {
     const { command, options } = parse(process.argv.slice(2));
-    if (command === 'setup-launchers') print(setupUpdates());
+    if (command === 'setup-launchers') print(setupUpdates({ home: process.env.DFWSC_UPDATE_HOME ?? defaultHome() }));
     else if (command === 'update') print(refreshUpdates({ home: process.env.DFWSC_UPDATE_HOME ?? defaultHome(), force: true }));
     else if (command === 'init') print(installProject(options.target, options));
     else if (command === 'doctor') print(doctorProject(options.target));
@@ -90,7 +93,7 @@ try {
     console.log(JSON.stringify({ ok: false, command: 'status', error: error.message }, null, 2));
   } else if (process.argv[2] === 'pr-ready') {
     console.log(JSON.stringify({ ok: false, ready: false, missing: ['lookup-or-input-error'], error: error.message }, null, 2));
-  } else if (process.argv[2] === 'launch') {
+  } else if (['launch', 'prelaunch'].includes(process.argv[2])) {
     console.error(error.message);
   } else {
     console.error(error.message);
