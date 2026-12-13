@@ -279,13 +279,14 @@ The gates guard against agent mistakes and common wrappers, not deliberate obfus
 - Dynamic commands with no literal `git`/`gh` text, such as `eval "$X"` or `bash -c "$(...)"`, are not inspected.
 - Edits written through the shell (redirects, `sed -i`, scripts) bypass the edit gate.
 - Git text inside `echo` or `printf` is treated as a Git command and denied. Quoted text in `grep`, `rg`, `cat`, `gh` arguments, heredocs written to files and the message options of `git commit`/`tag`/`merge`/`notes`/`stash` is data and allowed. The whole command text is still scanned when the parser cannot tell what runs: text that ends inside a quote or heredoc, `alias`, a variable holding `git`, a script file, or an unknown program fed by a pipe, heredoc or redirect (so `npm test | tee log; git commit -m "why git push --force is denied"` is denied). Commit and pull-request text is always checked for agent credit.
+- A read-only Git sub-command (`log`, `grep`, `status`, `diff`, ...) is skipped only when every option is a known exact name; abbreviations, unknown options and unknown global options keep the raw scan. A heredoc on a group, subshell, loop or `export`/assignment that holds Git text also keeps it. The secrets gate exempts only a short list of lookups: `gh auth token`, `pass [show] <name>`, `op read op://...` and `cat <path>`.
 - The secrets gate skips values that are wholly a variable or `{env:NAME}` reference, a plain lookup such as `$(gh auth token)`, an obvious placeholder (`your_token_here`) or a GitHub token whose body counts up in consecutive characters. A repeated-character or realistic token is still denied.
 
 - `eval "$X"` and `bash -c "$(...)"` with no literal `git`/`gh` text are not inspected.
 - Script files (`sh x.sh`, `source`, `sh < file`) are not read.
 - Git-config aliases, `gh` aliases and `$G commit` style indirection are not seen.
 - The parser assumes each command succeeds: `false && cd X; git ...` is judged at `X`.
-- `echo`, `printf`, `grep`, `rg`, `cat`, `ls`, `wc`, `head`, `tail` and `test` are treated as not running their arguments.
+- `grep`, `rg`, `cat`, `ls`, `wc`, `head`, `tail` and `test` are treated as not running their arguments. `echo` and `printf` are too by the parser, but the command rules still scan their text (see the next bullet group).
 - `git push --all` and `--mirror` are blocked. `push.default=upstream` is not fully modeled.
 - The secrets gate does not deny unresolved segments.
 - The completion gate does not see uncommitted content inside a submodule, hashes only the first 5000 untracked files (sorted), fingerprints untracked files over 5 MB by path and size only, and marks a diff over 32 MB as failed rather than hashing it.

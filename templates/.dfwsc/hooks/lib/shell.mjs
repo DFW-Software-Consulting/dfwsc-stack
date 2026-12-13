@@ -344,11 +344,15 @@ function resolveDir(base, arg) {
   return base == null ? null : resolve(base, arg.text)
 }
 
-const GIT_VALUE_OPTS = new Set(['--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--exec-path'])
+const GIT_VALUE_OPTS = new Set(['--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--exec-path', '--attr-source'])
+// Global options that take no value. Any other option before the sub-command is not understood
+// (`unknownOpts`), and gates then scan the segment's raw text instead of trusting the parsed sub-command.
+const GIT_FLAG_OPTS = new Set(['-p', '-P', '--paginate', '--no-pager', '--no-replace-objects', '--bare', '--literal-pathspecs', '--glob-pathspecs', '--noglob-pathspecs', '--icase-pathspecs', '--no-optional-locks', '--no-advice', '--no-lazy-fetch'])
+const GIT_EQ_OPTS = ['--git-dir=', '--work-tree=', '--namespace=', '--super-prefix=', '--config-env=', '--exec-path=', '--attr-source=']
 const opaqueWord = (w) => Boolean(w && (w.dyn || w.escaped || w.ansi || w.glob))
 
 function parseGit(args, baseDir) {
-  const info = { sub: null, args: [], configs: [], targetUnresolved: false, aliased: false, dynamicSub: false }
+  const info = { sub: null, args: [], configs: [], targetUnresolved: false, aliased: false, dynamicSub: false, unknownOpts: false }
   let dir = baseDir
   let i = 0
   for (; i < args.length; i += 1) {
@@ -362,7 +366,7 @@ function parseGit(args, baseDir) {
     else if (a.startsWith('--git-dir=')) dir = null
     else if (a === '--git-dir') { dir = null; i += 1 }
     else if (GIT_VALUE_OPTS.has(a)) i += 1
-    else if (a.startsWith('-')) continue
+    else if (a.startsWith('-')) { if (!GIT_FLAG_OPTS.has(a) && !GIT_EQ_OPTS.some((o) => a.startsWith(o))) info.unknownOpts = true }
     else break
   }
   info.sub = args[i]?.text ?? null
@@ -488,9 +492,16 @@ function runPipeline({ cmds }, st, stdin, cx) {
 }
 
 function runCommand(cmd, st, stdin, cx) {
-  if (cmd.kind === 'subshell') runSeq(cmd.list, st.clone(), stdin, cx)
-  else if (cmd.kind === 'group') runSeq(cmd.list, st, stdin, cx)
-  else processSimple(cmd, st, stdin, cx)
+  if (cmd.kind === 'subshell' || cmd.kind === 'group') {
+    // The shell expands an unquoted heredoc attached to a group or subshell; callers must scan its text.
+    if (cmd.heredocs.length) {
+      cx.out.heredocCarrier = true
+      for (const hd of cmd.heredocs) {
+        if (!hd.quoted) for (const sub of heredocSubs(hd.body)) parse(sub, st.clone(), cx.depth + 1, cx.out)
+      }
+    }
+    runSeq(cmd.list, cmd.kind === 'subshell' ? st.clone() : st, stdin, cx)
+  } else processSimple(cmd, st, stdin, cx)
 }
 
 function processSimple(node, st, stdin, cx) {
@@ -512,6 +523,8 @@ function processSimple(node, st, stdin, cx) {
     local[words[0].text.slice(0, eq)] = words[0].text.slice(eq + 1)
     words = words.slice(1)
   }
+  if (node.heredocs.length && (words.length === 0 || KEYWORDS.has(node.words[0]?.text))) out.heredocCarrier = true
+  if (Object.values(local).some((v) => mentionsGit(v))) out.gitAssign = true
   if (words.length === 0) { Object.assign(st.env, local); return }
   Object.assign(env, local)
 
@@ -553,7 +566,11 @@ function processSimple(node, st, stdin, cx) {
     return
   }
   if (prog === 'export' || prog === 'declare' || prog === 'readonly' || prog === 'typeset') {
-    for (const a of args) if (ASSIGN.test(a.text)) st.env[a.text.slice(0, a.text.indexOf('='))] = a.text.slice(a.text.indexOf('=') + 1)
+    for (const a of args) {
+      if (!ASSIGN.test(a.text)) continue
+      st.env[a.text.slice(0, a.text.indexOf('='))] = a.text.slice(a.text.indexOf('=') + 1)
+      if (mentionsGit(a.text.slice(a.text.indexOf('=') + 1))) out.gitAssign = true
+    }
     return
   }
   if (prog === 'cd' || prog === 'pushd' || prog === 'popd') {
@@ -628,7 +645,7 @@ export function parseShell(command, { cwd = null } = {}) {
   if (typeof command !== 'string') return { segments }
   const base = typeof cwd === 'string' && cwd ? cwd : null
   parse(command.replace(/\\\r?\n/g, ' '), new State(base), 0, segments)
-  return { segments, incomplete: segments.incomplete === true }
+  return { segments, incomplete: segments.incomplete === true, heredocCarrier: segments.heredocCarrier === true, gitAssign: segments.gitAssign === true }
 }
 
 export function isGitSegment(seg, ...subs) {

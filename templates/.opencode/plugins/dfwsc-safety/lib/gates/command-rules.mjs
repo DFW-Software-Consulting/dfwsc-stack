@@ -13,7 +13,24 @@ const safeProgs = new Set([
   'stat', 'date', 'which', 'whoami', 'realpath', 'dirname', 'basename', 'sleep', 'jq',
 ])
 const readOnlySubs = new Set(['status', 'log', 'show', 'diff', 'grep', 'blame', 'shortlog', 'rev-list', 'rev-parse', 'ls-files', 'ls-tree', 'cat-file', 'describe', 'show-ref', 'for-each-ref'])
-const runsOption = /^(?:-O|--open-files-in-pager|--output|--exec|--ext-diff|--textconv)/
+// A read-only sub-command is exempt from the raw scan only if every option is positively known to run nothing:
+// exact long names (no abbreviations, which git accepts) and short clusters made of these letters.
+const safeLong = new Set([
+  '--grep', '--author', '--committer', '--since', '--until', '--after', '--before', '--max-count', '--oneline', '--stat', '--shortstat', '--numstat',
+  '--name-only', '--name-status', '--no-merges', '--merges', '--all', '--branches', '--tags', '--remotes', '--decorate', '--graph', '--pretty',
+  '--format', '--abbrev-commit', '--abbrev', '--date', '--follow', '--reverse', '--first-parent', '--patch', '--no-patch', '--short', '--porcelain',
+  '--branch', '--cached', '--staged', '--line-number', '--ignore-case', '--fixed-strings', '--extended-regexp', '--perl-regexp', '--count',
+  '--files-with-matches', '--files-without-match', '--quiet', '--no-color', '--color', '--and', '--or', '--not', '--all-match', '--invert-match',
+  '--word-regexp', '--untracked', '--no-index', '--exit-code', '--check', '--oneline', '--full-history', '--skip', '--topo-order', '--date-order',
+])
+const safeShort = /^-[nivwlLcqEFPeHhIapsuzSG0-9]+$/
+const safeOption = (a) => (a.startsWith('--') ? safeLong.has(a.split('=')[0]) : safeShort.test(a))
+// Anything not positively recognised after the sub-command means the raw scan stays on.
+const knownReadOnly = (git) => {
+  if (!readOnlySubs.has(git.sub) || git.unknownOpts) return false
+  const dashes = git.args.indexOf('--')
+  return (dashes < 0 ? git.args : git.args.slice(0, dashes)).every((a) => !a.startsWith('-') || a === '-' || safeOption(a))
+}
 const messageLong = ['--message', '--file', '--author', '--date', '--cleanup', '--fixup', '--squash', '--reuse-message', '--reedit-message', '--template']
 // Sub-commands whose message-style options take free text that is data, never run.
 const messageSubs = {
@@ -28,7 +45,7 @@ const messageSubs = {
 function gitText(git) {
   const { sub, args } = git
   if (!sub) return null
-  if (readOnlySubs.has(sub) && !args.some((a) => runsOption.test(a))) return null
+  if (knownReadOnly(git)) return null
   const spec = messageSubs[sub]
   if (!spec) return ['git', sub, ...args].join(' ')
   const out = ['git', sub]
@@ -57,8 +74,10 @@ function gitText(git) {
 }
 
 /** The lines the regex rules should test: executable text only, or every line when that cannot be told. */
-function scannedLines(command, segments, incomplete, lines) {
+function scannedLines(command, segments, incomplete, lines, flags) {
   // `alias g=git` makes later words stand for git; the parser does not model it.
+  // A heredoc on a group, subshell or loop keyword is expanded by the shell; a variable set to git text may run later.
+  if (flags.heredocCarrier || flags.gitAssign) return lines
   if (incomplete || segments.some((seg) => seg.opaque || seg.prog === 'alias' || seg.prog === 'shopt')) return lines
   if (segments.some((seg) => Object.values(seg.env).some((v) => mentionsGit(v)))) return lines
   const texts = []
@@ -66,7 +85,7 @@ function scannedLines(command, segments, incomplete, lines) {
   for (const seg of segments) {
     if (seg.unresolved) texts.push(seg.text)
     else if (seg.git) {
-      if (seg.git.configs.length) texts.push(seg.text)
+      if (seg.git.configs.length || seg.git.unknownOpts) texts.push(seg.text)
       else { const text = gitText(seg.git); if (text) texts.push(text) }
     } else if (seg.prog === 'gh') {
       const sub = seg.argv.slice(1).find((a) => !a.startsWith('-'))
@@ -314,8 +333,8 @@ const rules = [
 export function inspectCommand(command, ctx = {}) {
   if (typeof command !== 'string' || command.trim() === '') return null
   const lines = commandLines(command)
-  const { segments, incomplete } = parseShell(command, { cwd: ctx?.cwd ?? null })
-  const executable = scannedLines(command, segments, incomplete, lines)
+  const { segments, incomplete, heredocCarrier, gitAssign } = parseShell(command, { cwd: ctx?.cwd ?? null })
+  const executable = scannedLines(command, segments, incomplete, lines, { heredocCarrier, gitAssign })
   for (const rule of rules) {
     if ((rule.raw ? lines : executable).some((line) => rule.patterns.some((pattern) => pattern.test(line)))) {
       return { id: rule.id, message: rule.message }

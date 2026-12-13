@@ -54,21 +54,22 @@ function placeholderPhrase(value) {
 const bracketHint = /^<(?=[a-z0-9 _-]*[ _-])[a-z0-9 _-]+>$/
 const envReference = /^\{env:[A-Za-z_][A-Za-z0-9_]*\}$/
 const bracedReference = /^\$\{([A-Z_][A-Z0-9_]*)(?::?-([^}]*))?\}$/
-// Words that turn a literal into output, or run text: a substitution using one is not a plain lookup.
-const emitters = new Set(['echo', 'printf', 'print', 'tee', 'yes', 'sed', 'awk', 'perl', 'python', 'python3', 'node', 'ruby', 'sh', 'bash', 'zsh', 'eval', 'base64', 'env', 'printenv', 'xargs', 'exec', 'command', 'builtin', 'time', 'nohup', 'sudo'])
+// Substitutions are exempt only when they are one of a few known lookups with arguments of a known shape.
+// Everything else (basename, rev, tr, expr, echo, ...) can return a literal it was given and stays denied.
+const lookupName = (path) => path.split('/').every((part) => part !== '' && /^[A-Za-z0-9._~-]+$/.test(part)
+  && !(part.length >= 16 && /\d/.test(part) && /[A-Za-z]/.test(part))
+  && !(/[a-z]/.test(part) && /[A-Z]/.test(part) && /\d/.test(part)))
+const lookups = [
+  /^gh auth token(?: (?:-h|--hostname) [A-Za-z0-9.-]{1,60})?$/,
+  (t) => /^pass(?: show)? \S+$/.test(t) && lookupName(t.split(' ').pop()),
+  (t) => /^op read op:\/\/\S+$/.test(t) && lookupName(t.split('op://')[1]),
+  (t) => /^cat (?:~|\.{1,2})?\/\S+$/.test(t) && lookupName(t.split(' ').pop().replace(/^\/+/, '')),
+]
 
-/** Is `inner` (the text inside `$(...)` or backticks) a plain lookup such as `gh auth token`? */
+/** Is `inner` (the text inside `$(...)` or backticks) one of the known lookups? */
 function plainLookup(inner) {
-  const text = inner.trim().replace(/\s2>\s*\/dev\/null\b/g, '')
-  // No quotes, nested substitutions, redirects, `;`, `&` or `$` expansions: only words and pipes.
-  if (!/^[A-Za-z0-9_@%+=:,./~ |-]+$/.test(text) || text.includes('||')) return false
-  return text.split('|').every((stage) => {
-    const words = stage.trim().split(/\s+/).filter(Boolean)
-    if (words.length === 0) return false
-    // A long word mixing letters and digits (in a path, one of its parts) looks like a literal secret.
-    const literal = (w) => w.split('/').some((part) => part.length >= 16 && /\d/.test(part) && /[A-Za-z]/.test(part))
-    return words.every((w) => !emitters.has(w.split('/').pop()) && !literal(w))
-  })
+  const text = inner.trim().replace(/\s2>\s*\/dev\/null$/, '')
+  return lookups.some((l) => (typeof l === 'function' ? l(text) : l.test(text)))
 }
 
 /** Is the whole value a reference, lookup or placeholder rather than a literal credential? */
