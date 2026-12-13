@@ -480,18 +480,39 @@ function runChain(chain, st, stdin, cx) {
   }
 }
 
+// Redirections that write a file. /dev/null and descriptor duplications (2>&1, >&2, >&-) do not.
+const WRITE_OPS = new Set(['>', '>>', '>|', '&>', '&>>', '<>', '>&'])
+function writesFile(cmd) {
+  return cmd.redirs.some((r) => WRITE_OPS.has(r.op)
+    && !(r.target && (r.target.text === '/dev/null' || (r.op === '>&' && /^(?:\d+|-)$/.test(r.target.text)))))
+}
+// Programs that only read their input and print: a pipe into them does not carry text anywhere else.
+const PURE_FILTERS = new Set(['head', 'tail', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'cat', 'nl', 'cut', 'tr', 'jq', 'column'])
+const pureFilter = (cmd) => cmd.kind === 'simple' && !writesFile(cmd)
+  && PURE_FILTERS.has(basename(cmd.words.find((w) => !ASSIGN.test(w.text))?.text ?? ''))
+
 function runPipeline({ cmds }, st, stdin, cx) {
   if (cmds.length === 1) { runCommand(cmds[0], st, stdin, cx); return }
   const raw = [cx.src.slice(cmds[0].start, cmds[cmds.length - 1].end), ...cmds.flatMap((c) => c.heredocs.map((h) => h.raw))].join('\n')
   cmds.forEach((cmd, n) => {
     const s = st.clone()
+    const from = cx.out.length
     runCommand(cmd, s, n === 0 ? stdin : raw, cx)
+    // Output that goes on into anything but a plain filter is "piped": gates keep scanning the raw text.
+    if (n < cmds.length - 1 && !cmds.slice(n + 1).every(pureFilter)) for (const seg of cx.out.slice(from)) seg.piped = true
     // Some shells run the last element in the current shell: its cd is unknown.
     if (n === cmds.length - 1 && s.dir !== st.dir) st.dir = null
   })
 }
 
 function runCommand(cmd, st, stdin, cx) {
+  const from = cx.out.length
+  runCommandInner(cmd, st, stdin, cx)
+  // Everything this command produced (a group's or a loop's body included) goes to a file.
+  if (writesFile(cmd)) for (const seg of cx.out.slice(from)) seg.writes = true
+}
+
+function runCommandInner(cmd, st, stdin, cx) {
   if (cmd.kind === 'subshell' || cmd.kind === 'group') {
     // The shell expands an unquoted heredoc attached to a group or subshell; callers must scan its text.
     if (cmd.heredocs.length) {
@@ -523,7 +544,7 @@ function processSimple(node, st, stdin, cx) {
     local[words[0].text.slice(0, eq)] = words[0].text.slice(eq + 1)
     words = words.slice(1)
   }
-  if (node.heredocs.length && (words.length === 0 || KEYWORDS.has(node.words[0]?.text))) out.heredocCarrier = true
+  if ((node.heredocs.length || writesFile(node)) && (words.length === 0 || KEYWORDS.has(node.words[0]?.text))) out.heredocCarrier = true
   if (Object.values(local).some((v) => mentionsGit(v))) out.gitAssign = true
   if (words.length === 0) { Object.assign(st.env, local); return }
   Object.assign(env, local)

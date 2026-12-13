@@ -9,7 +9,7 @@ import { ghPrPattern, mentionsGit, parseShell } from '../shell.mjs'
 // inside a quote, a variable that holds git, an unknown program fed by a pipe/heredoc/redirect).
 const safeProgs = new Set([
   'grep', 'egrep', 'fgrep', 'rg', 'cat', 'ls', 'wc', 'head', 'tail', 'test', '[', 'true', 'false', ':',
-  'pwd', 'mkdir', 'touch', 'cp', 'mv', 'rm', 'ln', 'chmod', 'sort', 'uniq', 'cut', 'tr', 'nl', 'tee', 'diff',
+  'pwd', 'mkdir', 'touch', 'cp', 'mv', 'rm', 'ln', 'chmod', 'cut', 'tr', 'nl', 'diff',
   'stat', 'date', 'which', 'whoami', 'realpath', 'dirname', 'basename', 'sleep', 'jq',
 ])
 const readOnlySubs = new Set(['status', 'log', 'show', 'diff', 'grep', 'blame', 'shortlog', 'rev-list', 'rev-parse', 'ls-files', 'ls-tree', 'cat-file', 'describe', 'show-ref', 'for-each-ref'])
@@ -83,7 +83,9 @@ function scannedLines(command, segments, incomplete, lines, flags) {
   const texts = []
   let unknown = false
   for (const seg of segments) {
-    if (seg.unresolved) texts.push(seg.text)
+    // Text written to a file or fed to another program may run later (hook, alias, script, bisect/rebase -x): raw scan.
+    if (seg.writes || seg.piped) texts.push(seg.text)
+    else if (seg.unresolved) texts.push(seg.text)
     else if (seg.git) {
       if (seg.git.configs.length || seg.git.unknownOpts) texts.push(seg.text)
       else { const text = gitText(seg.git); if (text) texts.push(text) }

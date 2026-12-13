@@ -54,22 +54,10 @@ function placeholderPhrase(value) {
 const bracketHint = /^<(?=[a-z0-9 _-]*[ _-])[a-z0-9 _-]+>$/
 const envReference = /^\{env:[A-Za-z_][A-Za-z0-9_]*\}$/
 const bracedReference = /^\$\{([A-Z_][A-Z0-9_]*)(?::?-([^}]*))?\}$/
-// Substitutions are exempt only when they are one of a few known lookups with arguments of a known shape.
-// Everything else (basename, rev, tr, expr, echo, ...) can return a literal it was given and stays denied.
-const lookupName = (path) => path.split('/').every((part) => part !== '' && /^[A-Za-z0-9._~-]+$/.test(part)
-  && !(part.length >= 16 && /\d/.test(part) && /[A-Za-z]/.test(part))
-  && !(/[a-z]/.test(part) && /[A-Z]/.test(part) && /\d/.test(part)))
-const lookups = [
-  /^gh auth token(?: (?:-h|--hostname) [A-Za-z0-9.-]{1,60})?$/,
-  (t) => /^pass(?: show)? \S+$/.test(t) && lookupName(t.split(' ').pop()),
-  (t) => /^op read op:\/\/\S+$/.test(t) && lookupName(t.split('op://')[1]),
-  (t) => /^cat (?:~|\.{1,2})?\/\S+$/.test(t) && lookupName(t.split(' ').pop().replace(/^\/+/, '')),
-]
-
-/** Is `inner` (the text inside `$(...)` or backticks) one of the known lookups? */
+// Substitutions are exempt only when they are exactly `gh auth token`. Any other lookup takes an argument
+// (a name, a path, a reference) in which a literal secret could ride, in a form the base gate denied.
 function plainLookup(inner) {
-  const text = inner.trim().replace(/\s2>\s*\/dev\/null$/, '')
-  return lookups.some((l) => (typeof l === 'function' ? l(text) : l.test(text)))
+  return inner === 'gh auth token'
 }
 
 /** Is the whole value a reference, lookup or placeholder rather than a literal credential? */
