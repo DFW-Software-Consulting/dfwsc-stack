@@ -28,6 +28,7 @@ const required = [
   'templates/.dfwsc/hooks/lib/config.mjs',
   'templates/.dfwsc/hooks/lib/git.mjs',
   'templates/.dfwsc/hooks/lib/text.mjs',
+  'templates/.dfwsc/hooks/lib/harmless-command.mjs',
   'templates/.dfwsc/hooks/lib/gates/secrets.mjs',
   'templates/.dfwsc/hooks/lib/gates/pr.mjs',
   'templates/.dfwsc/hooks/lib/gates/completion.mjs',
