@@ -82,8 +82,6 @@ function lex(str) {
     if (!word) word = { t: 'word', text: '', dyn: false, subs: [], start: at, end: at, quoted: false, escaped: false, ansi: false, glob: false }
   }
   const endWord = (at) => { if (word) { word.end = at; toks.push(word); word = null } }
-  // Set when text ends inside a quote, substitution or heredoc: the shell would not run it as written.
-  let incomplete = false
   const op = (o, s, e) => toks.push({ t: 'op', op: o, start: s, end: e })
   let i = 0
   while (i < str.length) {
@@ -97,16 +95,14 @@ function lex(str) {
       for (const hd of pending.splice(0)) {
         const bodyStart = i
         let bodyEnd = str.length
-        let terminated = false
         while (i < str.length) {
           let eol = str.indexOf('\n', i)
           if (eol < 0) eol = str.length
           const line = str.slice(i, eol)
           const lineStart = i
           i = Math.min(eol + 1, str.length)
-          if (line.trim() === hd.delim) { bodyEnd = lineStart; terminated = true; break }
+          if (line.trim() === hd.delim) { bodyEnd = lineStart; break }
         }
-        if (!terminated) incomplete = true
         hd.body = str.slice(bodyStart, bodyEnd)
         hd.raw = str.slice(bodyStart, i)
       }
@@ -129,7 +125,6 @@ function lex(str) {
         word.text += str[j]
         j += 1
       }
-      if (j >= str.length) incomplete = true
       i = j + 1
       continue
     }
@@ -138,7 +133,6 @@ function lex(str) {
       word.quoted = true
       const end = str.indexOf("'", i + 1)
       const stop = end < 0 ? str.length : end
-      if (end < 0) incomplete = true
       word.text += str.slice(i + 1, stop)
       i = stop + 1
       continue
@@ -156,13 +150,11 @@ function lex(str) {
         }
         if (d === '$' && str[i + 1] === '(') {
           const end = readBalanced(str, i + 2)
-          if (end >= str.length) incomplete = true
           word.subs.push(str.slice(i + 2, end)); word.dyn = true
           word.text += str.slice(i, end + 1); i = end + 1; continue
         }
         if (d === '`') {
           const end = readBacktick(str, i + 1)
-          if (end >= str.length) incomplete = true
           word.subs.push(str.slice(i + 1, end)); word.dyn = true
           word.text += str.slice(i, end + 1); i = end + 1; continue
         }
@@ -170,14 +162,12 @@ function lex(str) {
         word.text += d
         i += 1
       }
-      if (i >= str.length) incomplete = true
       i += 1
       continue
     }
     if (c === '$' && next === '(') {
       startWord(i)
       const end = readBalanced(str, i + 2)
-      if (end >= str.length) incomplete = true
       word.subs.push(str.slice(i + 2, end)); word.dyn = true
       word.text += str.slice(i, end + 1); i = end + 1; continue
     }
@@ -189,14 +179,12 @@ function lex(str) {
     if (c === '`') {
       startWord(i)
       const end = readBacktick(str, i + 1)
-      if (end >= str.length) incomplete = true
       word.subs.push(str.slice(i + 1, end)); word.dyn = true
       word.text += str.slice(i, end + 1); i = end + 1; continue
     }
     if ((c === '<' || c === '>') && next === '(') {
       startWord(i)
       const end = readBalanced(str, i + 2)
-      if (end >= str.length) incomplete = true
       word.subs.push(str.slice(i + 2, end)); word.dyn = true
       word.text += str.slice(i, end + 1); i = end + 1; continue
     }
@@ -217,7 +205,6 @@ function lex(str) {
             quoted = true
             const end = str.indexOf(q, i + 1)
             const stop = end < 0 ? str.length : end
-            if (end < 0) incomplete = true
             delim += str.slice(i + 1, stop)
             i = stop + 1
             continue
@@ -252,7 +239,6 @@ function lex(str) {
   }
   endWord(str.length)
   for (const w of toks) if (w.t === 'word' && (w.text === '[' || w.text === '[[')) w.glob = false
-  toks.incomplete = incomplete || pending.length > 0
   return toks
 }
 
@@ -344,15 +330,11 @@ function resolveDir(base, arg) {
   return base == null ? null : resolve(base, arg.text)
 }
 
-const GIT_VALUE_OPTS = new Set(['--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--exec-path', '--attr-source'])
-// Global options that take no value. Any other option before the sub-command is not understood
-// (`unknownOpts`), and gates then scan the segment's raw text instead of trusting the parsed sub-command.
-const GIT_FLAG_OPTS = new Set(['-p', '-P', '--paginate', '--no-pager', '--no-replace-objects', '--bare', '--literal-pathspecs', '--glob-pathspecs', '--noglob-pathspecs', '--icase-pathspecs', '--no-optional-locks', '--no-advice', '--no-lazy-fetch'])
-const GIT_EQ_OPTS = ['--git-dir=', '--work-tree=', '--namespace=', '--super-prefix=', '--config-env=', '--exec-path=', '--attr-source=']
+const GIT_VALUE_OPTS = new Set(['--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env', '--exec-path'])
 const opaqueWord = (w) => Boolean(w && (w.dyn || w.escaped || w.ansi || w.glob))
 
 function parseGit(args, baseDir) {
-  const info = { sub: null, args: [], configs: [], targetUnresolved: false, aliased: false, dynamicSub: false, unknownOpts: false }
+  const info = { sub: null, args: [], configs: [], targetUnresolved: false, aliased: false, dynamicSub: false }
   let dir = baseDir
   let i = 0
   for (; i < args.length; i += 1) {
@@ -366,7 +348,7 @@ function parseGit(args, baseDir) {
     else if (a.startsWith('--git-dir=')) dir = null
     else if (a === '--git-dir') { dir = null; i += 1 }
     else if (GIT_VALUE_OPTS.has(a)) i += 1
-    else if (a.startsWith('-')) { if (!GIT_FLAG_OPTS.has(a) && !GIT_EQ_OPTS.some((o) => a.startsWith(o))) info.unknownOpts = true }
+    else if (a.startsWith('-')) continue
     else break
   }
   info.sub = args[i]?.text ?? null
@@ -440,9 +422,9 @@ class State {
 
 const rawOf = (node, cx) => [cx.src.slice(node.start, node.end), ...node.heredocs.map((h) => h.raw)].filter(Boolean).join('\n')
 // `$(...)` and backtick substitutions in the body of an unquoted heredoc: the shell runs them.
-function heredocSubs(body) {
+function heredocSubs({ quoted, body }) {
   const subs = []
-  for (let i = 0; i < body.length; i += 1) {
+  for (let i = 0; !quoted && i < body.length; i += 1) {
     const c = body[i]
     if (c === '\\') i += 1
     else if (c === '$' && body[i + 1] === '(') { const end = readBalanced(body, i + 2); subs.push(body.slice(i + 2, end)); i = end }
@@ -480,49 +462,22 @@ function runChain(chain, st, stdin, cx) {
   }
 }
 
-// Redirections that write a file. /dev/null and descriptor duplications (2>&1, >&2, >&-) do not.
-const WRITE_OPS = new Set(['>', '>>', '>|', '&>', '&>>', '<>', '>&'])
-function writesFile(cmd) {
-  return cmd.redirs.some((r) => WRITE_OPS.has(r.op)
-    && !(r.target && (r.target.text === '/dev/null' || (r.op === '>&' && /^(?:\d+|-)$/.test(r.target.text)))))
-}
-// Programs that only read their input and print: a pipe into them does not carry text anywhere else.
-const PURE_FILTERS = new Set(['head', 'tail', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'cat', 'nl', 'cut', 'tr', 'jq', 'column'])
-const pureFilter = (cmd) => cmd.kind === 'simple' && !writesFile(cmd)
-  && PURE_FILTERS.has(basename(cmd.words.find((w) => !ASSIGN.test(w.text))?.text ?? ''))
-
 function runPipeline({ cmds }, st, stdin, cx) {
   if (cmds.length === 1) { runCommand(cmds[0], st, stdin, cx); return }
   const raw = [cx.src.slice(cmds[0].start, cmds[cmds.length - 1].end), ...cmds.flatMap((c) => c.heredocs.map((h) => h.raw))].join('\n')
   cmds.forEach((cmd, n) => {
     const s = st.clone()
-    const from = cx.out.length
     runCommand(cmd, s, n === 0 ? stdin : raw, cx)
-    // Output that goes on into anything but a plain filter is "piped": gates keep scanning the raw text.
-    if (n < cmds.length - 1 && !cmds.slice(n + 1).every(pureFilter)) for (const seg of cx.out.slice(from)) seg.piped = true
     // Some shells run the last element in the current shell: its cd is unknown.
     if (n === cmds.length - 1 && s.dir !== st.dir) st.dir = null
   })
 }
 
 function runCommand(cmd, st, stdin, cx) {
-  const from = cx.out.length
-  runCommandInner(cmd, st, stdin, cx)
-  // Everything this command produced (a group's or a loop's body included) goes to a file.
-  if (writesFile(cmd)) for (const seg of cx.out.slice(from)) seg.writes = true
-}
-
-function runCommandInner(cmd, st, stdin, cx) {
-  if (cmd.kind === 'subshell' || cmd.kind === 'group') {
-    // The shell expands an unquoted heredoc attached to a group or subshell; callers must scan its text.
-    if (cmd.heredocs.length) {
-      cx.out.heredocCarrier = true
-      for (const hd of cmd.heredocs) {
-        if (!hd.quoted) for (const sub of heredocSubs(hd.body)) parse(sub, st.clone(), cx.depth + 1, cx.out)
-      }
-    }
-    runSeq(cmd.list, cmd.kind === 'subshell' ? st.clone() : st, stdin, cx)
-  } else processSimple(cmd, st, stdin, cx)
+  for (const sub of cmd.heredocs.flatMap(heredocSubs)) parse(sub, st.clone(), cx.depth + 1, cx.out)
+  if (cmd.kind === 'subshell') runSeq(cmd.list, st.clone(), stdin, cx)
+  else if (cmd.kind === 'group') runSeq(cmd.list, st, stdin, cx)
+  else processSimple(cmd, st, stdin, cx)
 }
 
 function processSimple(node, st, stdin, cx) {
@@ -530,9 +485,6 @@ function processSimple(node, st, stdin, cx) {
   const raw = rawOf(node, cx)
   for (const w of [...node.words, ...node.redirs.map((r) => r.target).filter(Boolean)]) {
     for (const sub of w.subs) parse(sub, st.clone(), depth + 1, out)
-  }
-  for (const hd of node.heredocs) {
-    if (!hd.quoted) for (const sub of heredocSubs(hd.body)) parse(sub, st.clone(), depth + 1, out)
   }
   let words = node.words.slice()
   while (words.length && KEYWORDS.has(words[0].text)) words = words.slice(1)
@@ -544,8 +496,6 @@ function processSimple(node, st, stdin, cx) {
     local[words[0].text.slice(0, eq)] = words[0].text.slice(eq + 1)
     words = words.slice(1)
   }
-  if ((node.heredocs.length || writesFile(node)) && (words.length === 0 || KEYWORDS.has(node.words[0]?.text))) out.heredocCarrier = true
-  if (Object.values(local).some((v) => mentionsGit(v))) out.gitAssign = true
   if (words.length === 0) { Object.assign(st.env, local); return }
   Object.assign(env, local)
 
@@ -587,11 +537,7 @@ function processSimple(node, st, stdin, cx) {
     return
   }
   if (prog === 'export' || prog === 'declare' || prog === 'readonly' || prog === 'typeset') {
-    for (const a of args) {
-      if (!ASSIGN.test(a.text)) continue
-      st.env[a.text.slice(0, a.text.indexOf('='))] = a.text.slice(a.text.indexOf('=') + 1)
-      if (mentionsGit(a.text.slice(a.text.indexOf('=') + 1))) out.gitAssign = true
-    }
+    for (const a of args) if (ASSIGN.test(a.text)) st.env[a.text.slice(0, a.text.indexOf('='))] = a.text.slice(a.text.indexOf('=') + 1)
     return
   }
   if (prog === 'cd' || prog === 'pushd' || prog === 'popd') {
@@ -650,9 +596,7 @@ function processSimple(node, st, stdin, cx) {
 }
 
 function parse(command, st, depth, out) {
-  const toks = lex(command)
-  if (toks.incomplete) out.incomplete = true
-  runSeq(parseTokens(toks), st, null, { depth, out, src: command })
+  runSeq(parseTokens(lex(command)), st, null, { depth, out, src: command })
 }
 
 /**
@@ -666,7 +610,7 @@ export function parseShell(command, { cwd = null } = {}) {
   if (typeof command !== 'string') return { segments }
   const base = typeof cwd === 'string' && cwd ? cwd : null
   parse(command.replace(/\\\r?\n/g, ' '), new State(base), 0, segments)
-  return { segments, incomplete: segments.incomplete === true, heredocCarrier: segments.heredocCarrier === true, gitAssign: segments.gitAssign === true }
+  return { segments }
 }
 
 export function isGitSegment(seg, ...subs) {
