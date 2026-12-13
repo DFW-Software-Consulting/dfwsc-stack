@@ -96,11 +96,35 @@ dfwsc-stack init [--target PATH] [--dry-run]
 dfwsc-stack doctor [--target PATH]
 dfwsc-stack verify [--target PATH]
 dfwsc-stack verify-worktree [--target PATH]
+dfwsc-stack status [--target PATH] [--json]
 dfwsc-stack preflight [--target PATH] [--base REF]
 dfwsc-stack pr-ready --repo OWNER/REPO --pr NUMBER [--coderabbit auto|required|off]
 dfwsc-stack rollback --operation UUID [--target PATH]
 dfwsc-stack uninstall [--target PATH] [--dry-run]
 ```
+
+### Status
+
+`status` is a read-only report for other tools. It always prints one JSON object (`--json` is accepted for clarity and is only valid on this command). It runs no project checks and writes nothing, including the git index.
+
+```json
+{
+  "ok": true, "command": "status", "schemaVersion": 1, "stackVersion": "0.2.0",
+  "target": "<git top level>", "head": "<full sha>",
+  "installed": true, "configPath": "<path or null>",
+  "gates": { "verificationBeforePush": true, "secrets": false, "pr": false,
+             "completion": { "enabled": false, "hosts": null } },
+  "records": {
+    "publication": { "valid": true, "recordVersion": 1, "reason": "Verified at ..." },
+    "worktree": { "valid": false, "recordVersion": null, "reason": "No worktree verification receipt exists." }
+  }
+}
+```
+
+- `installed` means a readable `.dfwsc/install-manifest.json` owned by `dfwsc-stack`, found next to the config the hooks would use (target top level, then the main worktree).
+- `gates` use the hooks' own rules: a flag is on only when the config says `true`; absent means off. `completion.hosts` is `null` when not set.
+- `records` reuse the push gate's check (`publication`) and the working-tree receipt check (`worktree`). `recordVersion` is the record file's `schemaVersion`, or `null` when there is no readable record.
+- Exit 0 with `ok: true` whenever the state could be read, including when the stack is not installed, a gate is off or a record is invalid. Exit 1 with `ok: false` and an `error` string when it could not: not a git repository, no commit yet, or a malformed config.
 
 ### Verification stamps
 

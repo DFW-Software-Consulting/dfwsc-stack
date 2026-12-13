@@ -5,6 +5,7 @@ import { doctorProject, installProject, uninstallProject, verifyProject } from '
 import { preflightProject } from '../scripts/preflight.mjs';
 import { rollbackProject } from '../scripts/recovery.mjs';
 import { prReady } from '../scripts/pr-ready.mjs';
+import { statusProject } from '../scripts/status.mjs';
 
 function usage() {
   return `DFWSC Stack
@@ -14,6 +15,7 @@ Usage:
   dfwsc-stack doctor [--target PATH]
   dfwsc-stack verify [--target PATH]
   dfwsc-stack verify-worktree [--target PATH]
+  dfwsc-stack status [--target PATH] [--json]
   dfwsc-stack preflight [--target PATH] [--base REF]
   dfwsc-stack pr-ready --repo OWNER/REPO --pr NUMBER [--coderabbit auto|required|off]
   dfwsc-stack rollback --operation UUID [--target PATH]
@@ -27,6 +29,7 @@ function parse(argv) {
   for (let index = 0; index < rest.length; index += 1) {
     const argument = rest[index];
     if (argument === '--dry-run') options.dryRun = true;
+    else if (argument === '--json' && command === 'status') continue; // status always prints JSON
     else if (['--repo', '--pr', '--coderabbit'].includes(argument)) {
       if (!rest[index + 1] || rest[index + 1].startsWith('--')) throw new Error(`${argument} requires a value.`);
       options[argument.slice(2)] = rest[++index];
@@ -62,6 +65,7 @@ try {
   else if (command === 'doctor') print(doctorProject(options.target));
   else if (command === 'verify') print(verifyProject(options.target));
   else if (command === 'verify-worktree') print(verifyProject(options.target, { worktree: true }));
+  else if (command === 'status') print(statusProject(options.target));
   else if (command === 'preflight') print(preflightProject(options.target, options));
   else if (command === 'pr-ready') print(prReady({ ...options, cwd: options.target }));
   else if (command === 'rollback') print(rollbackProject(options.target, options.operation));
@@ -71,7 +75,9 @@ try {
     if (!['help', '--help', '-h'].includes(command)) process.exitCode = 1;
   }
 } catch (error) {
-  if (process.argv[2] === 'pr-ready') {
+  if (process.argv[2] === 'status') {
+    console.log(JSON.stringify({ ok: false, command: 'status', error: error.message }, null, 2));
+  } else if (process.argv[2] === 'pr-ready') {
     console.log(JSON.stringify({ ok: false, ready: false, missing: ['lookup-or-input-error'], error: error.message }, null, 2));
   } else {
     console.error(error.message);

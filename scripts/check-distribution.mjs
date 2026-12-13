@@ -16,6 +16,7 @@ const required = [
   'templates/.opencode/plugins/dfwsc-safety/index.js',
   'templates/.opencode/plugins/dfwsc-safety/plugin.mjs',
   'scripts/host-config.mjs',
+  'scripts/status.mjs',
   'templates/.dfwsc/hooks/dfwsc-hook.mjs',
   'templates/.dfwsc/hooks/adapters/claude.mjs',
   'templates/.dfwsc/hooks/adapters/codex.mjs',
