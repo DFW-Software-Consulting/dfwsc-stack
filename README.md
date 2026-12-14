@@ -89,9 +89,124 @@ and interrupted work. Neither requires permanent project documentation.
 
 Each host can delegate review work to `dfwsc-reviewer`, which is restricted or instructed not to modify files according to that host's capabilities. On OpenCode its agent file is configured to deny every action by default and allow only `read`, `glob`, and `grep`, with `read` denied for `.env` and `.env.*` files (`.env.example` allowed). Edits, commands, subagents, questions, web access, MCP tools, and Code Mode are configured to be denied. `npm run check` verifies that policy statically from the file alone; it is not runtime proof of what OpenCode enforces after merging global and project configuration. The file sets no model; choose its model in your own configuration. See the reviewer items under "Threat model and limits".
 
+### Automatic updates when launching a host
+
+From a trusted checkout (or an installed release containing this command), run:
+
+```sh
+node bin/dfwsc-stack.mjs setup-launchers
+```
+
+Setup creates an isolated user installation under `~/.local/share/dfwsc-stack`
+and wrappers for the supported clients already on `PATH`. It does not replace
+their binaries or edit any host configuration. Put its bin directory **first**
+in your shell configuration, then open a new shell:
+
+```sh
+export PATH="$HOME/.local/share/dfwsc-stack/bin:$PATH"
+```
+
+Launching `opencode`, `claude`, or `codex` through these wrappers:
+
+1. Checks this repository's latest stable GitHub Release at most hourly.
+2. Downloads `dfwsc-stack-bundle.json`, checks its identity, tag, file paths and
+   SHA-256 hashes, and atomically switches to the complete new CLI installation.
+3. In the current Git repository, reads only `.dfwsc/install-manifest.json`. If
+   the project's stack version is older than the installed one, it prints one
+   line on stderr naming both versions. It never changes the project: no
+   files are written, no lock is taken and the installer is not run. To apply
+   the update, run `dfwsc-stack init` in a worktree or branch and commit the
+   result. Unmanaged repositories, same or newer versions and unreadable
+   manifests print nothing.
+4. Replaces itself with the original client (`exec`), so its arguments, working
+   directory, open file descriptors, stdin, environment, signals and exit code
+   are the client's own. Steps 1 to 3 run first with no stdin and nothing on
+   stdout, so they cannot consume piped input or add to the client's output.
+   Ctrl-C (or another stop signal) during them cancels the launch instead of
+   starting the client.
+
+Install and authenticate the GitHub CLI (`gh auth login`) with access to
+`DFW-Software-Consulting/dfwsc-stack`. Each GitHub request times out after five
+seconds; failed checks are cached too. Any update error (a failed
+release check, a busy update lock, a rejected bundle) prints a warning of its
+own, in addition to the project notice, and the host still launches. When the
+active stack version cannot run, the client still starts and one line names the
+next step: `dfwsc-stack update`, or `setup-launchers` from your checkout when
+the version cannot load at all. The first launch uses the locally bootstrapped
+stack even if no release is available.
+
+A downloaded CLI is run once with `--help` as a smoke check before it is
+activated. A lock left by a crashed update whose process id has since been
+reused by another process is never removed automatically. It is safe to remove
+`~/.local/share/dfwsc-stack/update.lock` by hand only when no `dfwsc-stack`
+launch or setup is running (check `ps`) and the process id in its
+`owner-<pid>.json` file does not belong to one.
+
+A release is only downloaded when its version is strictly higher than the
+installed one; an equal version is never replaced by a download. Running
+`setup-launchers` at an equal version switches the installation to the checkout
+it was run from.
+
+`dfwsc-stack update` forces an immediate release check. `DFWSC_NO_UPDATE=1 claude`
+(or another host) skips both the release check and the project notice for that launch. Remove the PATH
+line to disable wrappers; the original clients are untouched. Dead updater
+owners are recovered automatically (unknown/live owners are never stolen).
+A wrapper starts the client path captured at setup while it is still an
+executable file. If the client has moved, it uses the first one found on
+`PATH` (absolute entries only, skipping its own directory). If there is none it
+prints one line naming the client and `dfwsc-stack setup-launchers` and exits
+127. Without Node.js on `PATH` the update step is skipped and the client starts.
+The only variable added to the client's environment is `DFWSC_LAUNCH_DEPTH`,
+which stops a client shim that runs the next `claude` on `PATH` from looping
+back into its own wrapper: the 21st nested start is refused with a message.
+
+`setup-launchers` also honours `DFWSC_UPDATE_HOME`. It repairs a damaged
+installation: an unreadable `current.json` is treated as absent, an active
+version that is missing or no longer runs is replaced by the one being set up,
+and an installed version directory that was edited or is incomplete is moved
+aside (as `versions/.replaced-*`) and staged again. If `config.json` itself is
+unreadable, setup still refuses to overwrite launchers it cannot prove it owns
+and names the ones to remove. Setup can rediscover moved or newly installed
+binaries and repair only unchanged, hash-owned launchers. Previously configured
+executable hosts remain available when absent from the current shell's PATH.
+Wrappers require Node.js 20+ on PATH for the update step.
+
+**Upgrading from 0.3.0.** Launchers installed by 0.3.0 are not replaced by an
+update, and they still call the active version through `dfwsc-stack launch`,
+which keeps working but prints one line asking you to run `setup-launchers`.
+Before starting any client, run `dfwsc-stack update` once, then
+`dfwsc-stack setup-launchers`. If a client is started first, 0.3.0 updates the
+checked-out project once, all or nothing per project: it edits that checkout, and
+a single customized file that 0.4.0 also changes blocks the whole upgrade of
+that project until you resolve it.
+
+**Scope:** terminal launches through these wrappers only, in the repository
+you start from. Desktop applications, absolute binary paths, shell aliases,
+existing sessions, and hosts selecting another project via arguments do not
+receive this guarantee. Codex may require `/hooks` re-trust after hook updates.
+This updates the DFWSC stack, not the host applications themselves.
+
+**Release trust:** hashes detect corruption, not a compromised publisher.
+The fixed GitHub repository, its release permissions and HTTPS/`gh` authentication
+are the trust boundary. No downloaded shell command or archive is executed.
+The downloaded stack is executable code once activated, so anyone who can
+publish a release in the repository can ship code to these machines. The release
+workflow's tests and checks do not apply to a release created by hand. The
+previous version pointer and version directories are retained; automatic
+downgrades are refused.
+
+**Publishing (maintainers):** increment `package.json` to a new stable version
+and push its matching `vX.Y.Z` tag after review and verification. The release
+workflow runs the tests and distribution check, builds the dependency-free JSON
+bundle and publishes it as a GitHub Release asset. No published release means
+there is no newer version for launchers to download.
+
 ## CLI
 
 ```sh
+dfwsc-stack setup-launchers
+dfwsc-stack update
+dfwsc-stack launch <opencode|claude|codex> -- [HOST ARGS...]
 dfwsc-stack init [--target PATH] [--dry-run]
 dfwsc-stack doctor [--target PATH]
 dfwsc-stack verify [--target PATH]
@@ -109,7 +224,7 @@ dfwsc-stack uninstall [--target PATH] [--dry-run]
 
 ```json
 {
-  "ok": true, "command": "status", "schemaVersion": 1, "stackVersion": "0.2.0",
+  "ok": true, "command": "status", "schemaVersion": 1, "stackVersion": "0.4.0",
   "target": "<git top level>", "head": "<full sha>",
   "installed": true, "configPath": "<path or null>",
   "gates": { "verificationBeforePush": true, "secrets": false, "pr": false,
