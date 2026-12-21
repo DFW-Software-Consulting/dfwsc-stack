@@ -64,12 +64,15 @@ export async function handle(host, raw, { evaluate, load, event: hint } = {}) {
     }
     if (delegation && delegation.enforceable === false) {
       // Codex runs only bare OpenAI slugs: hint the runnable form, and say so when the tier has no such model.
-      const codexSlug = host === 'codex' && delegation.model === HOST_REVIEWER_MODELS.codex ? HOST_REVIEWER_PINS.codex : null
+      // A cross-pair request (`pair` set) hints the host's own member of the requested model's tier.
+      const target = delegation.pair ?? delegation.model
+      const codexSlug = host === 'codex' && target === HOST_REVIEWER_MODELS.codex ? HOST_REVIEWER_PINS.codex : null
+      const foreign = delegation.pair ? `Requested model "${delegation.model}" belongs to another host. ` : ''
       const reason = host !== 'codex'
-        ? `Resolved model cannot be enforced; this host cannot inject it, so request model "${delegation.model}" explicitly`
+        ? `${foreign}Resolved model cannot be enforced; this host cannot inject it, so request model "${target}" explicitly`
         : codexSlug
-          ? `Resolved model cannot be enforced; this host cannot inject it, so request model "${codexSlug}" explicitly`
-          : `The ${delegation.tier} tier cannot run on Codex: its model "${delegation.model}" is not a bare OpenAI model slug, and Codex runs only bare OpenAI slugs (the standard tier runs as "${HOST_REVIEWER_PINS.codex}"). Choose the standard tier, or delegate from a host that can run it`
+          ? `${foreign}Resolved model cannot be enforced; this host cannot inject it, so request model "${codexSlug}" explicitly`
+          : `${foreign}The ${delegation.tier} tier cannot run on Codex: its model "${target}" is not a bare OpenAI model slug, and Codex runs only bare OpenAI slugs (the standard tier runs as "${HOST_REVIEWER_PINS.codex}"). Choose the standard tier, or delegate from a host that can run it`
       return {
         code: 0,
         stderr: '',

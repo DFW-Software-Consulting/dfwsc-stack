@@ -305,6 +305,15 @@ test('model-less reviewer resolves the host-pinned model; explicit conflicts sta
   assert.equal(resolveConfigDelegation({ delegation: { tier: 'high' } }, { subagent_type: 'dfwsc-reviewer' }, { host: 'claude' }).enforceable, false)
   assert.equal(resolveConfigDelegation({ delegation: { overrides: { reviewer: 'Fable' } } }, { subagent_type: 'dfwsc-reviewer' }, { host: 'claude' }).enforceable, false)
   assert.equal(resolveConfigDelegation(config, { subagent_type: 'dfwsc-reviewer', model: 'Haiku' }, { host: 'claude' }).compatible, false)
+  // An explicit model is enforceable only when it is the host's own; the other side of a pair carries the host's member as `pair`.
+  const cross = (model, host) => resolveConfigDelegation({ delegation: { fallback: ['standard'] } }, { subagent_type: 'worker', model }, { host })
+  assert.deepEqual([cross('Sonnet', 'claude').enforceable, cross('Sonnet', 'claude').pair], [true, undefined])
+  assert.deepEqual([cross('gpt-5.6-sol', 'codex').enforceable, cross('openai-codex/gpt-5.6-sol', 'codex').pair], [true, undefined])
+  assert.deepEqual([cross('openai-codex/gpt-5.6-sol', 'claude').enforceable, cross('openai-codex/gpt-5.6-sol', 'claude').pair], [false, 'Sonnet'])
+  assert.deepEqual([cross('Sonnet', 'codex').enforceable, cross('Sonnet', 'codex').pair], [false, 'openai-codex/gpt-5.6-sol'])
+  assert.equal(resolveConfigDelegation({}, { model: 'Fable' }, { host: 'codex' }), null)
+  assert.equal(resolveConfigDelegation({ delegation: { tier: 'high' } }, { model: 'Fable' }, { host: 'codex' }).pair, 'Astra')
+  assert.equal(resolveConfigDelegation({ delegation: { tier: 'high' } }, { model: 'Fable' }).enforceable, true)
 })
 
 test('model-less requests of every role resolve to the calling host\'s own model for the tier', () => {

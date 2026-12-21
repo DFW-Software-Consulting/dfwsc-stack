@@ -97,6 +97,12 @@ test('subagent: OpenCode injects a providerID/modelID default and refuses bare p
     assert.match(await run(explicit), /high tier cannot run on OpenCode.*resolved "Fable".*standard or small tier/);
     writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, delegation: { tier: 'standard' } }));
     assert.equal(await run({ tool: 'subagent', input: { agent: 'worker', model: 'openai-codex/gpt-5.6-sol' } }), null);
+    const sonnet = { tool: 'subagent', input: { agent: 'worker', model: 'Sonnet' } };
+    const sonnetDeny = await run(sonnet);
+    assert.match(sonnetDeny, /Model "Sonnet" cannot run on OpenCode.*"openai-codex\/gpt-5\.6-sol"/);
+    assert.doesNotMatch(sonnetDeny, /tier cannot run/);
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, delegation: { tier: 'small' } }));
+    assert.match(await run({ tool: 'subagent', input: { agent: 'worker', model: 'Haiku' } }), /Model "Haiku" cannot run on OpenCode.*"opencode-go\/subq-savant-1\.4-free"/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

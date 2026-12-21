@@ -292,7 +292,10 @@ export function resolveConfigDelegation(config = {}, request = {}, { host } = {}
   const reason = overrideConflict ? 'Requested model conflicts with the configured delegation override'
     : tierConflict ? `Requested model, tier, or preset conflicts with the configured ${policyTier} tier`
     : undefined
-  return { ...resolved, valid: true, compatible: !incompatible, enforceable: Boolean(requestedModel) || hostPinned, ...(reason ? { reason } : {}) }
+  // An explicit model from the other side of a pair is not the host's own: it cannot run here, so it is not enforceable
+  // and `pair` names the host's member of that tier for the deny hint.
+  const pair = !incompatible && requestedModel && pairedModel(requestedModel, host) !== requestedModel ? pairedModel(requestedModel, host) : null
+  return { ...resolved, valid: true, compatible: !incompatible, enforceable: Boolean(requestedModel && !pair) || hostPinned, ...(pair ? { pair } : {}), ...(reason ? { reason } : {}) }
 }
 
 export function delegationNotice(resolved) {

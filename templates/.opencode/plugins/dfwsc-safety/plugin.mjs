@@ -63,7 +63,7 @@ export async function setup(ctx) {
   let libError = null
   try {
     const [config, core, delegation] = await Promise.all([import('./lib/config.mjs'), import('./lib/core.mjs'), import('./lib/delegation.mjs')])
-    lib = { loadConfig: config.loadConfig, evaluate: core.evaluate, patchFilePaths: core.patchFilePaths, delegationNotice: delegation.delegationNotice, resolveConfigDelegation: delegation.resolveConfigDelegation }
+    lib = { loadConfig: config.loadConfig, evaluate: core.evaluate, patchFilePaths: core.patchFilePaths, delegationNotice: delegation.delegationNotice, resolveConfigDelegation: delegation.resolveConfigDelegation, pairedModel: delegation.pairedModel }
   } catch (error) {
     libError = error
   }
@@ -111,9 +111,12 @@ export async function setup(ctx) {
       throw new Error(`[dfwsc-safety:delegation] ${delegation.reason ?? 'Unsupported requested model'}`)
     }
     // OpenCode's subagent `model` input only accepts "providerID/modelID[#variant]"; a bare pool name is rejected at run time.
-    // Only the high tier fails this: both its models are bare names. Every other pool member is providerID/modelID.
+    // Only the high tier's models are bare for every request; an explicit bare Sonnet/Haiku (the other side of a pair) fails the same way.
     if (delegation && !OPENCODE_MODEL.test(delegation.model)) {
-      throw new Error(`[dfwsc-safety:delegation] The ${delegation.tier} tier cannot run on OpenCode: its approved models are bare names ("Astra", "Fable"; resolved "${delegation.model}"), and OpenCode requires a providerID/modelID value for a subagent model. Choose the standard or small tier`)
+      if (delegation.tier === 'high') {
+        throw new Error(`[dfwsc-safety:delegation] The high tier cannot run on OpenCode: its approved models are bare names ("Astra", "Fable"; resolved "${delegation.model}"), and OpenCode requires a providerID/modelID value for a subagent model. Choose the standard or small tier`)
+      }
+      throw new Error(`[dfwsc-safety:delegation] Model "${delegation.model}" cannot run on OpenCode: it is a bare name, and OpenCode requires a providerID/modelID value for a subagent model. Request its OpenCode pair "${lib.pairedModel(delegation.model, 'opencode')}" instead`)
     }
     if (delegation && (delegation.enforceable === false || event.input?.model !== delegation.model)) {
       try {

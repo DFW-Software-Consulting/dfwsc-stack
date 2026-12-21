@@ -91,18 +91,24 @@ for (const host of ['claude', 'codex']) {
   test(`${host}: delegation entrypoint notices the resolved model and denies incompatible overrides`, () => {
     const root = repo({ delegation: { tier: 'high' } });
     try {
+      const [own, other] = host === 'claude' ? ['Fable', 'Astra'] : ['Astra', 'Fable'];
       const allowed = run(host, {
-        cwd: root, tool_name: 'Agent', tool_input: { model: 'Fable', subagent_type: 'reviewer', prompt: 'review' },
+        cwd: root, tool_name: 'Agent', tool_input: { model: own, subagent_type: 'reviewer', prompt: 'review' },
         hook_event_name: 'PreToolUse', session_id: 's1',
       }, root);
       assert.equal(allowed.status, 0, allowed.stderr);
-      assert.match(allowed.stderr, /Delegating: reviewer → Fable \(high\)/);
+      assert.match(allowed.stderr, new RegExp(`Delegating: reviewer → ${own} \\(high\\)`));
       const canonical = run(host, {
-        cwd: root, tool_name: 'Agent', tool_input: { model: 'astra', subagent_type: 'reviewer', prompt: 'review' },
+        cwd: root, tool_name: 'Agent', tool_input: { model: own.toLowerCase(), subagent_type: 'reviewer', prompt: 'review' },
         hook_event_name: 'PreToolUse', session_id: 's1',
       }, root);
       assert.equal(canonical.status, 0, canonical.stderr);
-      assert.match(canonical.stderr, /Delegating: reviewer → Astra \(high\)/);
+      assert.match(canonical.stderr, new RegExp(`Delegating: reviewer → ${own} \\(high\\)`));
+      const crossed = run(host, {
+        cwd: root, tool_name: 'Agent', tool_input: { model: other.toLowerCase(), subagent_type: 'reviewer', prompt: 'review' },
+        hook_event_name: 'PreToolUse', session_id: 's1',
+      }, root);
+      assert.match(JSON.parse(crossed.stdout).hookSpecificOutput.permissionDecisionReason, new RegExp(`"${other}" belongs to another host.*"${own}"`));
       const conflictRoot = repo({ delegation: { overrides: { 'openai-codex/gpt-5.6-sol': 'Fable' } } });
       try {
         const denied = run(host, {
@@ -133,11 +139,17 @@ for (const host of ['claude', 'codex']) {
       const omitted = run(host, { cwd: root, tool_name: 'Agent', tool_input: { subagent_type: 'reviewer' }, hook_event_name: 'PreToolUse', session_id: 's1' }, root);
       assert.match(reason(omitted), host === 'claude' ? /Resolved model cannot be enforced.*"Fable"/ : /high tier cannot run on Codex.*"Fable"/);
       const explicit = run(host, { cwd: root, tool_name: 'Agent', tool_input: { subagent_type: 'reviewer', model: 'fable' }, hook_event_name: 'PreToolUse', session_id: 's1' }, root);
-      assert.equal(explicit.stdout, '');
-      assert.match(explicit.stderr, /Delegating: reviewer → Fable \(high\)/);
-      const roleless = run(host, { cwd: root, tool_name: 'Agent', tool_input: { model: 'Sonnet' }, hook_event_name: 'PreToolUse', session_id: 's1' }, root);
+      if (host === 'claude') {
+        assert.equal(explicit.stdout, '');
+        assert.match(explicit.stderr, /Delegating: reviewer → Fable \(high\)/);
+      } else {
+        assert.match(reason(explicit), /"Fable" belongs to another host.*high tier cannot run on Codex.*"Astra"/);
+        assert.equal(explicit.stderr, '');
+      }
+      const hostOwn = host === 'claude' ? 'Sonnet' : 'gpt-5.6-sol';
+      const roleless = run(host, { cwd: root, tool_name: 'Agent', tool_input: { model: hostOwn }, hook_event_name: 'PreToolUse', session_id: 's1' }, root);
       assert.equal(roleless.stdout, '');
-      assert.match(roleless.stderr, /Delegating: unspecified → Sonnet \(standard\)/);
+      assert.match(roleless.stderr, host === 'claude' ? /Delegating: unspecified → Sonnet \(standard\)/ : /Delegating: unspecified → openai-codex\/gpt-5\.6-sol \(standard\)/);
     } finally { rmSync(root, { recursive: true, force: true }); }
     const tierRoot = repo({ delegation: { tier: 'high' } });
     try {
@@ -177,6 +189,28 @@ for (const host of ['claude', 'codex']) {
       const hint = decision(call(small, { subagent_type: 'dfwsc-reviewer' })).permissionDecisionReason;
       assert.match(hint, host === 'claude' ? /"Haiku"/ : /small tier cannot run on Codex.*"opencode-go\/subq-savant-1\.4-free"/);
     } finally { rmSync(small, { recursive: true, force: true }); }
+  });
+
+  test(`${host}: an explicit model from the other side of a pair is denied with the host's pair as the hint`, () => {
+    const root = repo({ delegation: { fallback: ['standard'] } });
+    try {
+      const reason = out => JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
+      const call = model => run(host, { cwd: root, tool_name: 'Agent', tool_input: { subagent_type: 'worker', model }, hook_event_name: 'PreToolUse', session_id: 's1' }, root);
+      const cross = host === 'claude'
+        ? { 'gpt-5.6-sol': /"openai-codex\/gpt-5\.6-sol" belongs to another host.*request model "Sonnet" explicitly/ }
+        : { Sonnet: /"Sonnet" belongs to another host.*request model "gpt-5\.6-sol" explicitly/ };
+      for (const [model, pattern] of Object.entries(cross)) {
+        const denied = call(model);
+        assert.match(reason(denied), pattern);
+        assert.equal(denied.stderr, '');
+      }
+      const own = call(host === 'claude' ? 'Sonnet' : 'gpt-5.6-sol');
+      assert.equal(own.stdout, '');
+      assert.match(own.stderr, host === 'claude' ? /Delegating: worker → Sonnet \(standard\)/ : /Delegating: worker → openai-codex\/gpt-5\.6-sol \(standard\)/);
+      // High and small models of the other host: Claude hints its own member; Codex has no runnable member for those tiers.
+      assert.match(reason(call(host === 'claude' ? 'Astra' : 'Fable')), host === 'claude' ? /"Astra" belongs to another host.*request model "Fable" explicitly/ : /"Fable" belongs to another host.*high tier cannot run on Codex.*"Astra"/);
+      assert.match(reason(call(host === 'claude' ? 'opencode-go/subq-savant-1.4-free' : 'Haiku')), host === 'claude' ? /request model "Haiku" explicitly/ : /small tier cannot run on Codex.*"opencode-go\/subq-savant-1\.4-free"/);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   test(`${host}: enabled false keeps delegation silent`, () => {
