@@ -13,6 +13,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { validateConfig } from '../templates/.dfwsc/hooks/lib/validate-config.mjs';
+import { migrateDelegationConfig } from '../templates/.dfwsc/hooks/lib/delegation.mjs';
 import { atomicEvidence, evidencePath, sourceIdentity } from '../templates/.dfwsc/hooks/lib/evidence.mjs';
 import { runCheck } from './check-runner.mjs';
 import { applyTransaction, managedName, needsAttention, recoveryStatus, withInstallerLock } from './recovery.mjs';
@@ -258,8 +259,15 @@ function installUnlocked(target, { dryRun = false } = {}) {
     result.projectRoot = root;
     const previous = loadManifest(root);
     const width = prettierWidth(root);
-    const existingConfig = read(root, configName);
+    let existingConfig = read(root, configName);
+    let delegationMigration = null;
     if (existingConfig) {
+      delegationMigration = migrateDelegationConfig({ path: resolve(root, configName), expectedHash: hash(existingConfig), write: false });
+      if (!delegationMigration.ok) result.warnings.push(`Delegation migration refused: ${delegationMigration.reason}`);
+      else {
+        result.warnings.push(...delegationMigration.warnings.map(warning => `Delegation config: ${warning}`));
+        if (delegationMigration.changed) existingConfig = Buffer.from(delegationMigration.content);
+      }
       try {
         result.config = validateConfig(parseJson(existingConfig, configName));
       } catch (error) {
@@ -319,6 +327,9 @@ function installUnlocked(target, { dryRun = false } = {}) {
 
     if (read(root, configName) && !next.files[configName]) {
       next.files[configName] = previous?.files?.[configName] ?? hash(read(root, configName));
+    }
+    if (delegationMigration?.ok && delegationMigration.changed) {
+      operations.push({ path: configName, content: Buffer.from(delegationMigration.content) });
     }
 
     // Host hook files are merged, never owned: only our entries are added or updated.
@@ -381,14 +392,17 @@ function installUnlocked(target, { dryRun = false } = {}) {
     result.warnings.push(CODEX_TRUST_NOTICE);
     result.warnings.push('Commit opencode.json with the other installed files: linked worktrees only get it from Git. OpenCode Code Mode (execute) is disabled by design.');
 
-    result.changes = operations.map((operation) => ({
-      path: operation.path,
-      action: operation.content === null ? 'remove' : read(root, operation.path) ? 'update' : 'create',
-    }));
     const fileConflicts = result.conflicts.filter((conflict) => !conflict.host);
     result.ok = result.conflicts.length === 0;
     if (hostErrors.length) result.error = hostErrors.join(' ');
-    if (fileConflicts.length === 0 && !dryRun) result.warnings.push(...apply(root, operations).warnings);
+    const applyOperations = result.conflicts.length
+      ? operations.filter(operation => operation.path !== configName)
+      : operations;
+    result.changes = applyOperations.map((operation) => ({
+      path: operation.path,
+      action: operation.content === null ? 'remove' : read(root, operation.path) ? 'update' : 'create',
+    }));
+    if (fileConflicts.length === 0 && !dryRun) result.warnings.push(...apply(root, applyOperations).warnings);
     result.warnings.push('Review .dfwsc/config.json and confirm every verification command is valid for this project.');
   } catch (error) {
     result.ok = false;

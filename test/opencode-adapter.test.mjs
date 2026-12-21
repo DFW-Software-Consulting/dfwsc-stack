@@ -42,6 +42,83 @@ function fixture() {
   return { base, primary, linked };
 }
 
+test('subagent: OpenCode agent role does not inherit reviewer overrides', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-oc-delegation-')));
+  try {
+    mkdirSync(join(root, '.dfwsc'), { recursive: true });
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({
+      schemaVersion: 1,
+      delegation: { enabled: true, overrides: { reviewer: 'Fable' } },
+    }));
+    const run = await harness(root);
+    const event = { tool: 'subagent', input: { agent: 'general' } };
+    assert.equal(await run(event), null);
+    assert.equal(event.input.model, 'openai-codex/gpt-5.6-sol');
+    assert.notEqual(event.input.model, 'Fable');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+})
+
+test('subagent: OpenCode injects a configured override for an omitted model and denies tier conflicts', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-oc-override-')));
+  try {
+    mkdirSync(join(root, '.dfwsc'), { recursive: true });
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({
+      schemaVersion: 1,
+      safety: { subagents: { requireModel: true } },
+      delegation: { roles: { worker: {} }, overrides: { worker: 'Fable' } },
+    }));
+    const run = await harness(root);
+    const event = { tool: 'subagent', input: { agent: 'worker' } };
+    assert.equal(await run(event), null);
+    assert.equal(event.input.model, 'Fable');
+    const conflict = { tool: 'subagent', input: { agent: 'worker', model: 'Haiku' } };
+    assert.match(await run(conflict), /conflicts with the configured delegation override/);
+    assert.equal(conflict.input.model, 'Haiku');
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, delegation: { tier: 'high' } }));
+    const tier = { tool: 'subagent', input: { agent: 'worker', model: 'Haiku' } };
+    assert.match(await run(tier), /configured high tier/);
+    assert.equal(tier.input.model, 'Haiku');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+})
+
+test('subagent: unsupported explicit model is denied before OpenCode injection', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-oc-unsupported-')));
+  try {
+    mkdirSync(join(root, '.dfwsc'), { recursive: true });
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({
+      schemaVersion: 1,
+      delegation: { tier: 'small' },
+    }));
+    const run = await harness(root);
+    const event = { tool: 'subagent', input: { subagent_type: 'general', model: 'gpt-4' } };
+    assert.equal(await run(event), '[dfwsc-safety:delegation] Unsupported requested model');
+    assert.equal(event.input.model, 'gpt-4');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+})
+
+test('subagent: lowercase approved model is forwarded canonically', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-oc-canonical-')));
+  try {
+    mkdirSync(join(root, '.dfwsc'), { recursive: true });
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({
+      schemaVersion: 1,
+      delegation: { tier: 'high' },
+    }));
+    const run = await harness(root);
+    const event = { tool: 'subagent', input: { subagent_type: 'general', model: 'astra' } };
+    assert.equal(await run(event), null);
+    assert.equal(event.input.model, 'Astra');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+})
+
 test('shell: workdir (absolute or relative to the session dir) decides the worktree gate; absent means the session dir', async () => {
   const { base, primary, linked } = fixture();
   try {

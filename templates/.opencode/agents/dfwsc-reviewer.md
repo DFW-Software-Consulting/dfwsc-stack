@@ -1,6 +1,11 @@
 ---
 description: Reviews DFWSC changes for correctness, regressions, security, and missing verification without editing files
 mode: subagent
+tier: standard
+preset: standard
+fallback:
+  - small
+  - high
 permissions:
   - action: "*"
     resource: "*"

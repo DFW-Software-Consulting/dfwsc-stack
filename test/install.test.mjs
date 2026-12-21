@@ -75,6 +75,45 @@ test('install is idempotent and detects project checks', () => {
   }
 });
 
+test('delegation config migration is applied transactionally and is a second-run no-op', () => {
+  const root = fixture();
+  try {
+    mkdirSync(join(root, '.dfwsc'), { recursive: true });
+    const configPath = join(root, '.dfwsc/config.json');
+    writeFileSync(configPath, JSON.stringify({
+      schemaVersion: 1,
+      delegation: { role: 'review', overrides: { review: 'Fable' } },
+    }, null, 2) + '\n');
+    assert.equal(installProject(root).ok, true);
+    const migrated = JSON.parse(readFileSync(configPath, 'utf8'));
+    assert.equal(migrated.delegation.role, 'reviewer');
+    assert.deepEqual(migrated.delegation.overrides, { reviewer: 'Fable' });
+    assert.equal(installProject(root).changes.length, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('install warns about invalid delegation values and preserves them', () => {
+  const root = fixture();
+  try {
+    mkdirSync(join(root, '.dfwsc'), { recursive: true });
+    const configPath = join(root, '.dfwsc/config.json');
+    writeFileSync(configPath, JSON.stringify({
+      schemaVersion: 1,
+      delegation: { role: 'review', tier: 'standrad', override: 'Fabel' },
+    }, null, 2) + '\n');
+    const result = installProject(root);
+    assert.ok(result.warnings.some((warning) => warning.startsWith('Delegation config: delegation.tier:') && warning.includes('"standrad"')));
+    assert.ok(result.warnings.some((warning) => warning.includes('delegation.override:') && warning.includes('"Fabel"')));
+    assert.equal(result.config.valid, false);
+    const kept = JSON.parse(readFileSync(configPath, 'utf8')).delegation;
+    assert.deepEqual(kept, { role: 'reviewer', tier: 'standrad', override: 'Fabel' });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('install refuses to overwrite a customized managed file', () => {
   const root = fixture();
   try {

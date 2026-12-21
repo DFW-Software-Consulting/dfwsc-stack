@@ -87,6 +87,79 @@ for (const host of ['claude', 'codex']) {
   });
 }
 
+for (const host of ['claude', 'codex']) {
+  test(`${host}: delegation entrypoint notices the resolved model and denies incompatible overrides`, () => {
+    const root = repo({ delegation: { tier: 'high' } });
+    try {
+      const allowed = run(host, {
+        cwd: root, tool_name: 'Agent', tool_input: { model: 'Fable', subagent_type: 'reviewer', prompt: 'review' },
+        hook_event_name: 'PreToolUse', session_id: 's1',
+      }, root);
+      assert.equal(allowed.status, 0, allowed.stderr);
+      assert.match(allowed.stderr, /Delegating: reviewer → Fable \(high\)/);
+      const canonical = run(host, {
+        cwd: root, tool_name: 'Agent', tool_input: { model: 'astra', subagent_type: 'reviewer', prompt: 'review' },
+        hook_event_name: 'PreToolUse', session_id: 's1',
+      }, root);
+      assert.equal(canonical.status, 0, canonical.stderr);
+      assert.match(canonical.stderr, /Delegating: reviewer → Astra \(high\)/);
+      const conflictRoot = repo({ delegation: { overrides: { 'openai-codex/gpt-5.6-sol': 'Fable' } } });
+      try {
+        const denied = run(host, {
+          cwd: conflictRoot, tool_name: 'Agent', tool_input: { model: 'openai-codex/gpt-5.6-sol', subagent_type: 'reviewer' },
+          hook_event_name: 'PreToolUse', session_id: 's1',
+        }, conflictRoot);
+        assert.equal(denied.status, 0, denied.stderr);
+        assert.equal(JSON.parse(denied.stdout).hookSpecificOutput.permissionDecision, 'deny');
+        assert.equal(denied.stderr, '');
+      const unsupportedRoot = repo({ delegation: { overrides: { reviewer: 'Fable' } } });
+      try {
+        const unsupported = run(host, {
+          cwd: unsupportedRoot, tool_name: 'Agent', tool_input: { model: 'gpt-4', subagent_type: 'reviewer' },
+          hook_event_name: 'PreToolUse', session_id: 's1',
+        }, unsupportedRoot);
+        assert.equal(unsupported.status, 0, unsupported.stderr);
+        assert.equal(JSON.parse(unsupported.stdout).hookSpecificOutput.permissionDecision, 'deny');
+        assert.equal(unsupported.stderr, '');
+      } finally { rmSync(unsupportedRoot, { recursive: true, force: true }); }
+      } finally { rmSync(conflictRoot, { recursive: true, force: true }); }
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test(`${host}: delegation override for an omitted model asks for the resolved model; tier conflicts and role-less requests behave`, () => {
+    const root = repo({ delegation: { overrides: { reviewer: 'Fable' } } });
+    try {
+      const reason = out => JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
+      const omitted = run(host, { cwd: root, tool_name: 'Agent', tool_input: { subagent_type: 'reviewer' }, hook_event_name: 'PreToolUse', session_id: 's1' }, root);
+      assert.match(reason(omitted), /Resolved model cannot be enforced.*"Fable"/);
+      const explicit = run(host, { cwd: root, tool_name: 'Agent', tool_input: { subagent_type: 'reviewer', model: 'fable' }, hook_event_name: 'PreToolUse', session_id: 's1' }, root);
+      assert.equal(explicit.stdout, '');
+      assert.match(explicit.stderr, /Delegating: reviewer → Fable \(high\)/);
+      const roleless = run(host, { cwd: root, tool_name: 'Agent', tool_input: { model: 'Sonnet' }, hook_event_name: 'PreToolUse', session_id: 's1' }, root);
+      assert.equal(roleless.stdout, '');
+      assert.match(roleless.stderr, /Delegating: unspecified → Sonnet \(standard\)/);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+    const tierRoot = repo({ delegation: { tier: 'high' } });
+    try {
+      const result = run(host, { cwd: tierRoot, tool_name: 'Agent', tool_input: { subagent_type: 'reviewer', model: 'Haiku' }, hook_event_name: 'PreToolUse', session_id: 's1' }, tierRoot);
+      assert.match(JSON.parse(result.stdout).hookSpecificOutput.permissionDecisionReason, /configured high tier/);
+    } finally { rmSync(tierRoot, { recursive: true, force: true }); }
+  });
+
+  test(`${host}: enabled false keeps delegation silent`, () => {
+    const root = repo({ delegation: { enabled: false, tier: 'high' } });
+    try {
+      const result = run(host, {
+        cwd: root, tool_name: 'Agent', tool_input: { model: 'Fable', subagent_type: 'reviewer' },
+        hook_event_name: 'PreToolUse', session_id: 's1',
+      }, root);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, '');
+      assert.equal(result.stderr, '');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+}
+
 test('claude adapter maps tools', () => {
   const base = { cwd: '/p', hook_event_name: 'PreToolUse' };
   assert.equal(normalizeClaude({ ...base, tool_name: 'Bash', tool_input: { command: 'ls' } }).kind, 'shell');

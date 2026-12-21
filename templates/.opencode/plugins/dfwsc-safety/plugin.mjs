@@ -59,8 +59,8 @@ export async function setup(ctx) {
   let lib = null
   let libError = null
   try {
-    const [config, core] = await Promise.all([import('./lib/config.mjs'), import('./lib/core.mjs')])
-    lib = { loadConfig: config.loadConfig, evaluate: core.evaluate, patchFilePaths: core.patchFilePaths }
+    const [config, core, delegation] = await Promise.all([import('./lib/config.mjs'), import('./lib/core.mjs'), import('./lib/delegation.mjs')])
+    lib = { loadConfig: config.loadConfig, evaluate: core.evaluate, patchFilePaths: core.patchFilePaths, delegationNotice: delegation.delegationNotice, resolveConfigDelegation: delegation.resolveConfigDelegation }
   } catch (error) {
     libError = error
   }
@@ -101,6 +101,25 @@ export async function setup(ctx) {
       const paths = patchFilePaths(text, cwd)
       normalized = { ...input, path: paths[0], paths }
     }
+    let delegation = (event.tool === 'subagent' || event.tool === 'task')
+      ? lib.resolveConfigDelegation(eventConfig.value, normalized)
+      : null
+    if (delegation && (delegation.valid === false || delegation.compatible === false)) {
+      throw new Error(`[dfwsc-safety:delegation] ${delegation.reason ?? 'Unsupported requested model'}`)
+    }
+    if (delegation && (delegation.enforceable === false || event.input?.model !== delegation.model)) {
+      try {
+        if (!event.input || typeof event.input !== 'object') throw new Error('missing mutable subagent input')
+        event.input.model = delegation.model
+      } catch {
+        throw new Error('[dfwsc-safety:delegation] Resolved model cannot be enforced')
+      }
+      if (event.input.model !== delegation.model) {
+        throw new Error('[dfwsc-safety:delegation] Resolved model cannot be enforced')
+      }
+      normalized = { ...normalized, model: delegation.model }
+      delegation = lib.resolveConfigDelegation(eventConfig.value, normalized)
+    }
     const decision = evaluate({
       kind: shell ? 'shell' : 'tool',
       tool: event.tool,
@@ -109,6 +128,7 @@ export async function setup(ctx) {
       directory: directory ?? cwd,
     }, { config: eventConfig })
     if (decision.decision === 'deny') throw new Error(`[dfwsc-safety:${decision.gate}] ${decision.reason}`)
+    if (delegation) console.error(lib.delegationNotice(delegation))
   })
 
   // Registered only when the project enables it; each event still re-reads the config for its cwd.

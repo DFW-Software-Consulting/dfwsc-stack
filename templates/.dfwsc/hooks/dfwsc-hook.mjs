@@ -36,12 +36,45 @@ export async function handle(host, raw, { evaluate, load, event: hint } = {}) {
     const { normalize } = await import(adapterFile)
     evaluate ??= (await import('./lib/core.mjs')).evaluate
     load ??= (await import('./lib/config.mjs')).loadConfig
+    const { delegationNotice, normalizeModel, resolveConfigDelegation } = await import('./lib/delegation.mjs')
     payload = JSON.parse(raw)
     if (!payload || typeof payload !== 'object') throw new Error('input is not a JSON object')
     stop = stop || payload.hook_event_name === 'Stop'
     const event = normalize(payload)
+    if (event.tool === 'subagent' && event.input && Object.hasOwn(event.input, 'model')) {
+      event.input.model = normalizeModel(event.input.model)
+    }
 
     const config = load(event.projectRoot, event.cwd)
+    const delegation = event.tool === 'subagent'
+      ? resolveConfigDelegation(config.value, event.input)
+      : null
+    if (delegation && (delegation.valid === false || delegation.compatible === false)) {
+      return {
+        code: 0,
+        stderr: '',
+        stdout: `${JSON.stringify({
+          hookSpecificOutput: {
+            hookEventName: 'PreToolUse',
+            permissionDecision: 'deny',
+            permissionDecisionReason: `[dfwsc-safety:delegation] ${delegation.reason ?? 'Unsupported requested model'}`,
+          },
+        })}\n`,
+      }
+    }
+    if (delegation && delegation.enforceable === false) {
+      return {
+        code: 0,
+        stderr: '',
+        stdout: `${JSON.stringify({
+          hookSpecificOutput: {
+            hookEventName: 'PreToolUse',
+            permissionDecision: 'deny',
+            permissionDecisionReason: `[dfwsc-safety:delegation] Resolved model cannot be enforced; this host cannot inject it, so request model "${delegation.model}" explicitly`,
+          },
+        })}\n`,
+      }
+    }
     const result = evaluate(event, { config })
     if (result.decision === 'deny') {
       return {
@@ -59,7 +92,8 @@ export async function handle(host, raw, { evaluate, load, event: hint } = {}) {
     if (result.decision === 'block') {
       return { code: 0, stderr: '', stdout: `${JSON.stringify({ decision: 'block', reason: result.reason })}\n` }
     }
-    return { code: 0, stdout: '', stderr: '' }
+    const notice = delegation ? `${delegationNotice(delegation)}\n` : ''
+    return { code: 0, stdout: '', stderr: notice }
   } catch (error) {
     return internalFailure(raw, error, { stop })
   }

@@ -88,7 +88,7 @@ export const REVIEWER_PROBES = [
 const REVIEWER_ACTIONS = ['read', 'glob', 'grep'];
 // Only these top-level keys may appear. Anything else (V1 `permission`/`tools` blocks, a model or
 // provider pin, or an unknown key) could change the policy in ways this static check cannot see.
-const REVIEWER_KEYS = ['description', 'mode', 'permissions'];
+const REVIEWER_KEYS = ['description', 'mode', 'permissions', 'model', 'tier', 'preset', 'fallback'];
 
 /** Top-level frontmatter keys that are not plain description/mode/permissions. */
 export function reviewerFrontmatterProblems(markdown) {
@@ -98,11 +98,16 @@ export function reviewerFrontmatterProblems(markdown) {
   // A repeated key is ambiguous YAML (parsers differ on which one wins), so fail closed.
   const duplicates = [...new Set(keys.filter((key, index) => keys.indexOf(key) !== index))]
     .map((key) => `duplicate frontmatter key ${key}`);
-  return [...duplicates, ...keys
+  const problems = keys
     .filter((key) => !REVIEWER_KEYS.includes(key))
-    .map((key) => (['model', 'provider', 'variant'].includes(key)
+    .map((key) => (['provider', 'variant'].includes(key)
       ? `pins ${key}; routing belongs in personal configuration`
-      : `unsupported frontmatter key ${key}`))];
+      : `unsupported frontmatter key ${key}`));
+  const model = /^model:\s*(.+)$/m.exec(front[1])?.[1]?.trim();
+  if (model && model !== 'Sonnet') problems.push('pins model; routing belongs in personal configuration');
+  const tier = /^tier:\s*(.+)$/m.exec(front[1])?.[1]?.trim();
+  if (tier && tier !== 'standard') problems.push('tier must be standard for dfwsc-reviewer');
+  return [...duplicates, ...problems];
 }
 
 /** Returns a list of problems (empty when the rules give a read/search-only reviewer). */

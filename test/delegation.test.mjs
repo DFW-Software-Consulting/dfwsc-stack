@@ -1,0 +1,255 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { validateConfig } from '../templates/.dfwsc/hooks/lib/validate-config.mjs'
+import {
+  delegationIssues,
+  delegationNotice,
+  migrateDelegationConfig,
+  normalizeRole,
+  resolveDelegation,
+  resolveConfigDelegation,
+} from '../templates/.dfwsc/hooks/lib/delegation.mjs'
+
+test('delegation resolves approved pools, aliases, overrides, and fallback', () => {
+  assert.equal(normalizeRole('dfwscReviewer'), 'reviewer')
+  assert.equal(normalizeRole('my-role'), 'myRole')
+  assert.equal(normalizeRole(normalizeRole('my-role')), 'myRole')
+  assert.deepEqual(resolveDelegation({ preset: 'fast', model: 'not-approved', fallback: ['high'] }), {
+    role: null, tier: 'small', preset: 'small', override: null, fallback: ['high'], model: 'opencode-go/subq-savant-1.4-free',
+  })
+  assert.equal(resolveDelegation({ tier: 'high', model: 'Fable' }).model, 'Fable')
+  assert.equal(resolveDelegation({ model: 'astra' }).model, 'Astra')
+  assert.equal(resolveConfigDelegation({ delegation: { presets: { careful: { tier: 'high' } }, preset: 'careful' } }).tier, 'high')
+  assert.equal(delegationNotice(resolveDelegation({ role: 'reviewer' })), 'Delegating: reviewer → openai-codex/gpt-5.6-sol (standard)')
+  assert.equal(resolveConfigDelegation({ delegation: { overrides: { reviewer: 'Fable' } } }, { role: 'reviewer', model: 'gpt-4' }).valid, false)
+})
+
+test('delegation migration preserves unrelated keys and is idempotent/hash checked', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dfwsc-delegation-'))
+  const path = join(root, 'config.json')
+  const initial = JSON.stringify({ unrelated: { keep: true }, delegation: { role: 'reviewer', model: 'unsafe', fallback: ['small', 'bogus'] } }, null, 2) + '\n'
+  writeFileSync(path, initial)
+  const first = migrateDelegationConfig({ path })
+  assert.equal(first.ok, true)
+  assert.equal(JSON.parse(readFileSync(path, 'utf8')).unrelated.keep, true)
+  const second = migrateDelegationConfig({ path })
+  assert.equal(second.changed, false)
+  assert.equal(migrateDelegationConfig({ path, expectedHash: 'bad' }).ok, false)
+  writeFileSync(path, '{malformed')
+  assert.equal(migrateDelegationConfig({ path }).ok, false)
+})
+
+test('configured role override wins tier and requested aliases normalize before lookup', () => {
+  const config = {
+    safety: {
+      delegation: {
+        roles: { dfwscReviewer: { tier: 'small' } },
+        overrides: { REVIEW: 'Fable' },
+      },
+    },
+  }
+  const resolved = resolveConfigDelegation(config, { subagent_type: 'DFWSCREVIEWER', model: 'haiku' })
+  assert.equal(resolved.valid, true)
+  assert.equal(resolved.compatible, false)
+  assert.equal(resolved.model, 'Fable')
+  assert.equal(resolveConfigDelegation(config, { subagent_type: 'review', model: 'Fable' }).model, 'Fable')
+  assert.equal(normalizeRole(normalizeRole('DFWSC_REVIEWER')), 'reviewer')
+})
+
+test('agent takes deterministic precedence over subagent_type', () => {
+  const resolved = resolveConfigDelegation(
+    { delegation: { roles: { agentRole: { tier: 'small' }, reviewer: { tier: 'high' } } } },
+    { agent: 'agent-role', subagent_type: 'reviewer' },
+  )
+  assert.equal(resolved.role, 'agentRole')
+  assert.equal(resolved.tier, 'small')
+})
+
+test('normalization preserves model-keyed overrides, canonicalizes lowercase models, and is idempotent', () => {
+  const input = {
+    roles: { reviewer: { model: 'sonnet' } },
+    presets: { careful: { model: 'SONNET' } },
+    overrides: { 'openai-codex/gpt-5.6-sol': 'Fable' },
+  }
+  const normalized = resolveConfigDelegation({ delegation: input }, { model: 'openai-codex/gpt-5.6-sol' })
+  assert.equal(normalized.model, 'Fable')
+  assert.equal(normalized.valid, true)
+  const root = mkdtempSync(join(tmpdir(), 'dfwsc-delegation-model-'))
+  const path = join(root, 'config.json')
+  writeFileSync(path, JSON.stringify({ delegation: input }, null, 2) + '\n')
+  const migrated = migrateDelegationConfig({ path })
+  assert.equal(migrated.ok, true)
+  const afterFirst = readFileSync(path, 'utf8')
+  assert.equal(JSON.parse(afterFirst).delegation.overrides['openai-codex/gpt-5.6-sol'], 'Fable')
+  assert.equal(JSON.parse(afterFirst).delegation.roles.reviewer.model, 'Sonnet')
+  assert.equal(JSON.parse(afterFirst).delegation.presets.careful.model, 'Sonnet')
+  const second = migrateDelegationConfig({ path })
+  assert.equal(second.changed, false)
+  assert.equal(readFileSync(path, 'utf8'), afterFirst)
+})
+
+test('unrequested custom presets cannot match a null requested preset', () => {
+  const resolved = resolveConfigDelegation({
+    delegation: { presets: { fast: { override: 'Fable' } } },
+  }, {})
+  assert.equal(resolved.model, 'openai-codex/gpt-5.6-sol')
+})
+
+test('unsupported requests are invalid and disabled delegation emits no resolution', () => {
+  assert.equal(resolveConfigDelegation({ delegation: { tier: 'small' } }, { model: 'gpt-4' }).valid, false)
+  assert.equal(resolveConfigDelegation({ delegation: { enabled: false } }, { model: 'Haiku' }), null)
+  assert.equal(resolveConfigDelegation({ safety: { delegation: { enabled: true } } }, { model: 'Haiku' }), null)
+  assert.equal(resolveConfigDelegation({}, { model: 'Haiku' }), null)
+})
+
+test('role-less requests do not inherit reviewer configuration', () => {
+  const config = { delegation: { roles: { reviewer: { tier: 'small' } }, overrides: { reviewer: 'Fable' } } }
+  const roleless = resolveConfigDelegation(config, {})
+  assert.equal(roleless.role, null)
+  assert.equal(roleless.model, 'openai-codex/gpt-5.6-sol')
+  assert.equal(roleless.tier, 'standard')
+  assert.equal(delegationNotice(roleless), 'Delegating: unspecified → openai-codex/gpt-5.6-sol (standard)')
+  assert.equal(resolveConfigDelegation(config, { role: 'reviewer' }).model, 'Fable')
+  assert.equal(resolveConfigDelegation(config, { agent: 'review' }).model, 'Fable')
+  assert.equal(resolveConfigDelegation(config, { subagent_type: 'general' }).model, 'openai-codex/gpt-5.6-sol')
+  assert.equal(resolveDelegation({}).role, null)
+})
+
+test('configured tier and preset constrain requested models, tiers, and presets', () => {
+  const high = { delegation: { tier: 'high' } }
+  assert.equal(resolveConfigDelegation(high, { model: 'Haiku' }).compatible, false)
+  assert.equal(resolveConfigDelegation(high, { tier: 'small' }).compatible, false)
+  assert.equal(resolveConfigDelegation(high, { preset: 'fast' }).compatible, false)
+  const inside = resolveConfigDelegation(high, { model: 'Fable' })
+  assert.equal(inside.compatible, true)
+  assert.equal(inside.model, 'Fable')
+  assert.equal(resolveConfigDelegation(high, {}).model, 'Astra')
+  const role = { delegation: { tier: 'high', roles: { worker: { tier: 'small' } } } }
+  assert.equal(resolveConfigDelegation(role, { role: 'worker', model: 'Fable' }).compatible, false)
+  assert.equal(resolveConfigDelegation(role, { role: 'worker', model: 'Haiku' }).compatible, true)
+  const preset = { delegation: { preset: 'small' } }
+  assert.equal(resolveConfigDelegation(preset, { model: 'Sonnet' }).compatible, false)
+  assert.equal(resolveConfigDelegation(preset, { model: 'Haiku' }).compatible, true)
+})
+
+test('explicit overrides supply an omitted model; conflicting or unsupported models stay denied', () => {
+  const config = { delegation: { roles: { worker: {} }, overrides: { worker: 'Fable' } } }
+  const omitted = resolveConfigDelegation(config, { role: 'worker' })
+  assert.equal(omitted.valid, true)
+  assert.equal(omitted.compatible, true)
+  assert.equal(omitted.model, 'Fable')
+  assert.equal(omitted.enforceable, false)
+  assert.equal(resolveConfigDelegation(config, { role: 'worker', model: 'Fable' }).enforceable, true)
+  assert.equal(resolveConfigDelegation(config, { role: 'worker', model: 'Haiku' }).compatible, false)
+  assert.equal(resolveConfigDelegation(config, { role: 'worker', model: 'gpt-4' }).valid, false)
+})
+
+test('misspelled configured delegation values are reported, never silently accepted', () => {
+  const delegation = {
+    tier: 'standrad',
+    preset: 'fastt',
+    model: 'Sonet',
+    fallback: ['small', 'bogus'],
+    override: 'gpt-4',
+    roles: { reviewer: { tier: 'hgh', model: 'Haiku', fallback: 'small' } },
+    presets: { careful: { override: 'Fabel' } },
+    overrides: { reviewer: 'Fabel' },
+  }
+  const issues = delegationIssues(delegation)
+  for (const path of ['tier', 'preset', 'model', 'fallback[1]', 'override', 'roles.reviewer.tier', 'roles.reviewer.fallback', 'presets.careful.override', 'overrides.reviewer']) {
+    assert.ok(issues.some(issue => issue.startsWith(`delegation.${path}:`)), path)
+  }
+  assert.equal(issues.some(issue => issue.includes('roles.reviewer.model')), false)
+  const validated = validateConfig({ safety: { delegation } })
+  assert.equal(validated.valid, false)
+  assert.ok(validated.errors.some(error => error.startsWith('safety.delegation.tier:')))
+  assert.deepEqual(delegationIssues({ tier: 'Standard', preset: 'fast', model: 'sonnet', fallback: ['SMALL'] }), [])
+  assert.equal(validateConfig({ delegation: { tier: 'standard', override: 'Fable' } }).valid, true)
+})
+
+test('resolver fails closed when configuration holds an invalid value', () => {
+  for (const delegation of [{ tier: 'standrad' }, { roles: { reviewer: { override: 'Fabel' } } }, { overrides: { reviewer: 'nope' } }, { fallback: ['smal'] }]) {
+    const resolved = resolveConfigDelegation({ delegation }, { role: 'reviewer' })
+    assert.equal(resolved.valid, false)
+    assert.equal(resolved.compatible, false)
+    assert.match(resolved.reason, /^Invalid delegation configuration: /)
+  }
+})
+
+test('migration keeps invalid configured values verbatim and warns', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dfwsc-delegation-invalid-'))
+  const path = join(root, 'config.json')
+  const delegation = { role: 'review', model: 'unsafe', override: 'Fabel', fallback: ['SMALL', 'bogus'], roles: { reviewer: { model: 'nope', tier: 'hgh' } }, overrides: { reviewer: 'bad' } }
+  writeFileSync(path, JSON.stringify({ delegation }, null, 2) + '\n')
+  const result = migrateDelegationConfig({ path })
+  assert.equal(result.ok, true)
+  assert.ok(result.warnings.some(warning => warning.includes('delegation.model') && warning.includes('"unsafe"')))
+  assert.ok(result.warnings.some(warning => warning.includes('delegation.fallback[1]')))
+  const after = JSON.parse(readFileSync(path, 'utf8')).delegation
+  assert.equal(after.role, 'reviewer')
+  assert.equal(after.model, 'unsafe')
+  assert.equal(after.override, 'Fabel')
+  assert.deepEqual(after.fallback, ['small', 'bogus'])
+  assert.deepEqual(after.roles.reviewer, { model: 'nope', tier: 'hgh' })
+  assert.deepEqual(after.overrides, { reviewer: 'bad' })
+  assert.equal(migrateDelegationConfig({ path }).changed, false)
+})
+
+test('malformed shapes and unknown keys fail closed with explicit diagnostics', () => {
+  const cases = [
+    [{ roles: 'x' }, 'delegation.roles: expected an object'],
+    [{ presets: [] }, 'delegation.presets: expected an object'],
+    [{ overrides: 'Fable' }, 'delegation.overrides: expected an object'],
+    [{ enabled: 'false' }, 'delegation.enabled: expected a boolean'],
+    [{ teir: 'high' }, 'delegation.teir: unknown delegation key'],
+    [{ roles: { reviewer: { modle: 'Fable' } } }, 'delegation.roles.reviewer.modle: unknown delegation key'],
+    [{ roles: { reviewer: { roles: {} } } }, 'delegation.roles.reviewer.roles: unknown delegation key'],
+    [{ roles: { reviewer: 'Fable' } }, 'delegation.roles.reviewer: expected an object'],
+    [{ presets: { fastt: { tier: 'small' } } }, 'delegation.presets.fastt: unknown preset'],
+    [{ overrides: { reviewr: 'Fable' } }, 'delegation.overrides.reviewr: unknown override key'],
+    [{ roles: { review: {}, reviewer: {} } }, 'duplicates roles.review after normalization'],
+    [{ overrides: { review: 'Fable', reviewer: 'Haiku' } }, 'duplicates overrides.review after normalization'],
+    ['x', 'delegation: expected an object or boolean'],
+  ]
+  for (const [delegation, expected] of cases) {
+    const issues = delegationIssues(delegation)
+    assert.ok(issues.some(issue => issue.includes(expected)), JSON.stringify(delegation) + ' -> ' + issues.join('|'))
+    const validated = validateConfig({ delegation })
+    assert.equal(validated.valid, false, JSON.stringify(delegation))
+    assert.ok(validated.errors.some(error => error.includes(expected)))
+    const resolved = resolveConfigDelegation({ delegation }, { role: 'reviewer' })
+    assert.equal(resolved.valid, false)
+    assert.equal(resolved.compatible, false)
+  }
+  assert.deepEqual(delegationIssues({ enabled: false, roles: { worker: { tier: 'small' } }, overrides: { worker: 'Haiku', high: 'Fable', Sonnet: 'Sonnet' } }), [])
+})
+
+test('an invalid safety.delegation block is not bypassed by a valid top-level block (and vice versa)', () => {
+  const good = { tier: 'high' }
+  for (const config of [{ delegation: good, safety: { delegation: { tier: 'standrad' } } }, { delegation: { teir: 'high' }, safety: { delegation: good } }, { delegation: 'x', safety: { delegation: good } }]) {
+    const resolved = resolveConfigDelegation(config, { role: 'reviewer' })
+    assert.equal(resolved.valid, false)
+    assert.match(resolved.reason, /^Invalid delegation configuration: /)
+  }
+  assert.equal(resolveConfigDelegation({ delegation: good, safety: { delegation: { tier: 'small' } } }, {}).valid, true)
+  const validated = validateConfig({ delegation: good, safety: { delegation: { teir: 'x' } } })
+  assert.ok(validated.errors.some(error => error.startsWith('safety.delegation.teir:')))
+})
+
+test('migration keeps malformed shapes and colliding aliases verbatim', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dfwsc-delegation-shape-'))
+  const path = join(root, 'config.json')
+  const delegation = { role: 'review', teir: 'high', roles: 'x', overrides: { review: 'Fable', reviewer: 'Haiku', reviewr: 'Sonnet' } }
+  writeFileSync(path, JSON.stringify({ delegation }, null, 2) + '\n')
+  const result = migrateDelegationConfig({ path })
+  assert.equal(result.ok, true)
+  for (const part of ['delegation.teir', 'delegation.roles', 'delegation.overrides.reviewr', 'duplicates overrides.review']) assert.ok(result.warnings.some(w => w.includes(part)), part)
+  const after = JSON.parse(readFileSync(path, 'utf8')).delegation
+  assert.equal(after.teir, 'high')
+  assert.equal(after.roles, 'x')
+  assert.deepEqual(after.overrides, { review: 'Fable', reviewer: 'Haiku', reviewr: 'Sonnet' })
+  assert.equal(migrateDelegationConfig({ path }).changed, false)
+})

@@ -90,7 +90,7 @@ and interrupted work. Neither requires permanent project documentation.
 - **Codex:** mention `$dfwsc` in the request or select it through `/skills`.
 - **OpenCode:** run `/dfwsc <request>`, mention `@dfwsc`, or let OpenCode load the skill when relevant.
 
-Each host can delegate review work to `dfwsc-reviewer`, which is restricted or instructed not to modify files according to that host's capabilities. On OpenCode its agent file is configured to deny every action by default and allow only `read`, `glob`, and `grep`, with `read` denied for `.env` and `.env.*` files (`.env.example` allowed). Edits, commands, subagents, questions, web access, MCP tools, and Code Mode are configured to be denied. `npm run check` verifies that policy statically from the file alone; it is not runtime proof of what OpenCode enforces after merging global and project configuration. The file sets no model; choose its model in your own configuration. See the reviewer items under "Threat model and limits".
+Each host can delegate review work to `dfwsc-reviewer`, which is restricted or instructed not to modify files according to that host's capabilities. On OpenCode its agent file is configured to deny every action by default and allow only `read`, `glob`, and `grep`, with `read` denied for `.env` and `.env.*` files (`.env.example` allowed). Edits, commands, subagents, questions, web access, MCP tools, and Code Mode are configured to be denied. `npm run check` verifies that policy statically from the file alone; it is not runtime proof of what OpenCode enforces after merging global and project configuration. The Claude and Codex reviewer files pin `model: Sonnet` (the OpenCode file sets no `model`, so it inherits yours); all three declare `tier: standard`, `preset: standard`, and `fallback: [small, high]`. These pins are defaults you may edit; a reviewer request must stay inside any tier you configure under `delegation`. See the reviewer items under "Threat model and limits".
 
 ### Automatic updates when launching a host
 
@@ -370,9 +370,37 @@ OpenCode's `execute` tool (Code Mode) can schedule shell commands through `tools
 - `uninstall` removes a key only if install added it and it still holds `false`; it deletes the file only if install created it.
 - Plugin backstop (any config, no safety flag needed): tool ids `automation*` are denied, as is `execute` code matching `tools.automation` or `experimental/automation`. The shell rule denies `curl`, `wget`, `http`, `httpie` or `opencode api` with an argument containing `experimental/automation`; `grep`, `cat`, `git` and other paths are allowed.
 
+### Delegation configuration
+
+Subagent requests resolve to an approved model. `safety.delegation` (or a top-level `delegation`) in `.dfwsc/config.json` accepts:
+
+| Key | Value |
+| --- | --- |
+| `enabled` | `false` turns the policy off; otherwise it applies once any other key is set |
+| `role`, `tier`, `preset`, `model`, `override` | one non-empty string each |
+| `fallback` | array of tiers tried in order |
+| `roles`, `presets` | objects keyed by role or preset name, each holding `tier`, `preset`, `model`, `override`, `fallback` |
+| `overrides` | object mapping a role, preset, or model to an approved model |
+
+Approved models by tier (case-insensitive; stored in canonical case):
+
+| Tier | Models |
+| --- | --- |
+| `high` | `Astra`, `Fable` |
+| `standard` | `openai-codex/gpt-5.6-sol`, `Sonnet` |
+| `small` | `opencode-go/subq-savant-1.4-free`, `Haiku` |
+
+Presets map to tiers: `high` and `careful` to `high`; `standard` and `default` to `standard`; `small` and `fast` to `small`. The role `review` or `dfwscReviewer` means `reviewer`.
+
+Resolution precedence: a configured `override` (role, then preset, then top-level, then model-keyed) wins; otherwise the requested model, tier, or preset, then the configured ones, then `fallback`, then `standard`. A configured tier or preset is policy: a request outside it is denied. A model outside the approved list is denied.
+
+Invalid configured values fail closed. A wrong-shaped block or entry (for example `roles: "x"` or `enabled: "false"`), an unknown key (`teir`, `roles.reviewer.modle`), a misspelled tier, preset, model, override, or fallback entry, an unknown preset name under `presets`, an `overrides` key that is not a preset, a configured role, `reviewer`, or an approved model (`overrides.reviewr`), and keys that would collide after normalization are reported by `doctor` and `init` as `path: reason`. Both `delegation` and `safety.delegation` are checked, so one invalid block is never bypassed by a valid other one; every subagent request is denied until it is fixed. `init` normalizes valid values inside each block: the `role`, `tier`, `preset`, `model`, `override`, and `fallback` fields (for example `review` to `reviewer`, `sonnet` to `Sonnet`) and `overrides` keys that name a preset, a reviewer alias, or a model. Keys under `roles` and `presets` are kept as written, and `overrides` keys that would collide are left as written. `init` never deletes an invalid value; it keeps it as written and warns: `Delegation config: delegation.tier: unsupported tier "standrad"; use high, standard, small (kept unchanged; delegation requests are denied until fixed)`. A second run changes nothing.
+
+Each resolved request is announced as `Delegating: <role> → <model> (<tier>)`, with `unspecified` when no role was named.
+
 ### Gate configuration
 
-Gates read `.dfwsc/config.json` under `safety`. A new install writes explicit values; an existing config is never rewritten, so an older install keeps whatever it had and missing keys take the default below.
+Gates read `.dfwsc/config.json` under `safety`. A new install writes explicit values; `init` leaves an existing config's gate settings as they are, so an older install keeps whatever it had and missing keys take the default below. The only rewrite of an existing config is the delegation normalization above, which touches nothing else.
 
 | Key | New install | Missing key (old install) |
 | --- | --- | --- |
