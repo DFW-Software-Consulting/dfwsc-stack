@@ -231,28 +231,6 @@ function updateEdits(text, host, event, found) {
       if (text.slice(node.start, node.end) !== next) edits.push([node.start, node.end, next]);
     }
   }
-  if (event === 'PreToolUse') {
-    const matcher = member(found.group, 'matcher')?.node?.value;
-    let functional = matcher === undefined || matcher === '' || matcher === '*' || matcher === '.*';
-    if (typeof matcher === 'string' && !functional) {
-      try {
-        const expression = new RegExp(`^(?:${matcher})$`);
-        const required = host === 'claude'
-          ? ['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Read', 'Agent', 'Task', 'mcp__probe']
-          : ['Bash', 'apply_patch', 'Agent', 'mcp__probe'];
-        functional = required.every(tool => expression.test(tool));
-      } catch { functional = false; }
-    }
-    if (!functional) {
-      const memberNode = member(found.group, 'matcher');
-      if (memberNode) edits.push([memberNode.node.start, memberNode.node.end, JSON.stringify(HOSTS[host].preToolMatcher)]);
-      else {
-        const groupText = JSON.parse(text.slice(found.group.start, found.group.end));
-        groupText.matcher = HOSTS[host].preToolMatcher;
-        edits.push([found.group.start, found.group.end, JSON.stringify(groupText)]);
-      }
-    }
-  }
   return edits;
 }
 

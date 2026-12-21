@@ -105,6 +105,9 @@ export function changeSet(directory, { stage = false, tracked = stage, untracked
   const skipped = []
   let error = null
   const fail = (what, r) => { error ??= `${what} failed${r.err ? `: ${r.err.trim().split('\n')[0]}` : ''}` }
+  // Diff paths are relative to the repository root, so check-attr must run there too.
+  const top = run(directory, ['rev-parse', '--show-toplevel'])
+  const attrDir = (top.ok && top.out.trim()) || directory
   const collect = (args) => {
     const diff = run(directory, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '-U0', '--diff-filter=d', ...args])
     if (diff.ok) lines.push(...addedLines(diff.out))
@@ -115,7 +118,7 @@ export function changeSet(directory, { stage = false, tracked = stage, untracked
       files.forEach((n) => names.add(n))
       if (files.length) {
         // Paths go over stdin: a large change set would overflow the argv limit.
-        const attrs = run(directory, ['check-attr', '--stdin', '-z', 'diff'], 10_000, `${files.join('\0')}\0`)
+        const attrs = run(attrDir, ['check-attr', '--stdin', '-z', 'diff'], 10_000, `${files.join('\0')}\0`)
         if (!attrs.ok) fail('git check-attr diff', attrs)
         else if (hasExternalDiffDriver(directory, attrs.out)) {
           error ??= 'configured external diff driver cannot be used for secret scanning'
