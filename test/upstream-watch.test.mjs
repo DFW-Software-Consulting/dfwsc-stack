@@ -78,7 +78,7 @@ test('compare responses at the 300-file cap are partial and prevent baseline adv
   await assert.rejects(() => advanceBaseline({ cwd, configPath: join(cwd, '.github-upstreams.json'), baselinePath: 'baseline.json', fetchImpl, env: { CRAFTSTACK_GITHUB_TOKEN: 'x' } }), /partial upstream comparison/);
 });
 
-test('compare response with a next link is not paginated or marked partial below the cap', async (t) => {
+test('compare response with a next link is partial and prevents baseline advancement', async (t) => {
   const cwd = fixture(t, { schemaVersion: 1, upstreams: { craft: { sha: 'old' }, cyc: { release: null, tag: null } } });
   const calls = [];
   const fetchImpl = async (url) => {
@@ -90,9 +90,11 @@ test('compare response with a next link is not paginated or marked partial below
   };
   const report = await inspectUpstreams({ cwd, configPath: join(cwd, '.github-upstreams.json'), baselinePath: 'baseline.json', fetchImpl, env: { CRAFTSTACK_GITHUB_TOKEN: 'x' } });
   const craft = report.results.find((result) => result.id === 'craft');
-  assert.equal(craft.state, 'changed');
-  assert.equal(craft.partial, undefined);
+  assert.equal(craft.state, 'partial');
+  assert.equal(craft.partial, true);
+  assert.equal(craft.partialReason, 'compare-file-cap-or-malformed');
   assert.equal(calls.filter((url) => url.includes('/compare/')).length, 1);
+  await assert.rejects(() => advanceBaseline({ cwd, configPath: join(cwd, '.github-upstreams.json'), baselinePath: 'baseline.json', fetchImpl, env: { CRAFTSTACK_GITHUB_TOKEN: 'x' } }), /partial upstream comparison/);
 });
 test('malformed compare files are partial', async (t) => {
   const cwd = fixture(t, { schemaVersion: 1, upstreams: { craft: { sha: 'old' }, cyc: { release: null, tag: null } } });

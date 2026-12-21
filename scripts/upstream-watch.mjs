@@ -77,7 +77,8 @@ async function compareAll(fetchImpl, path, token, timer) {
   const separator = path.includes('?') ? '&' : '?';
   const response = await request(fetchImpl, `${path}${separator}per_page=${COMPARE_PAGE_SIZE}`, token, { ...timer, withHeaders: true });
   const files = response.value?.files;
-  return { files: Array.isArray(files) ? files : [], partial: !Array.isArray(files) || files.length >= MAX_COMPARE_FILES };
+  const hasNextPage = response.headers?.get?.('link')?.match(/;\s*rel=(?:"next"|'next'|next)(?:\s*[,]|$)/i);
+  return { files: Array.isArray(files) ? files : [], partial: !Array.isArray(files) || files.length >= MAX_COMPARE_FILES || Boolean(hasNextPage) };
 }
 async function inspect(item, baseline, options) {
   const tokenName = item.kind === 'craft' ? 'CRAFTSTACK_GITHUB_TOKEN' : null;
