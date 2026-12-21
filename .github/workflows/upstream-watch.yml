@@ -1,0 +1,32 @@
+name: Upstream watch
+
+on:
+  schedule:
+    - cron: '17 9 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-watch
+  cancel-in-progress: true
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+      - name: Require CraftStack token
+        env:
+          CRAFTSTACK_GITHUB_TOKEN: ${{ secrets.CRAFTSTACK_GITHUB_TOKEN }}
+        run: test -n "$CRAFTSTACK_GITHUB_TOKEN"
+      - name: Check upstreams
+        env:
+          CRAFTSTACK_GITHUB_TOKEN: ${{ secrets.CRAFTSTACK_GITHUB_TOKEN }}
+        run: node bin/dfwsc-stack.mjs upstream status --markdown >> "$GITHUB_STEP_SUMMARY"

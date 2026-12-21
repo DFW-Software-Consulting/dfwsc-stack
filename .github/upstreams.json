@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "baselinePath": ".github/upstream-baseline.json",
+  "upstreams": [
+    {
+      "id": "cyc",
+      "repository": "TheDThompsonDev/cyc-stack",
+      "kind": "cyc",
+      "watchedPaths": [],
+      "localMappings": []
+    },
+    {
+      "id": "craft-stack",
+      "repository": "Craft-Digital-Ai/craft-stack",
+      "kind": "craft",
+      "watchedPaths": [],
+      "localMappings": []
+    }
+  ]
+}
