@@ -77,7 +77,8 @@ export function addedLines(diff) {
   for (const row of diff.split('\n')) {
     if (row.startsWith('diff --git ')) { file = null; inHunk = false; continue }
     if (!inHunk) {
-      if (row.startsWith('+++ ')) file = row.slice(4).replace(/^"|"$/g, '').replace(/^b\//, '')
+      // Git appends a TAB after the name when it contains a space; quoted-path form is `"b/..."`.
+      if (row.startsWith('+++ ')) file = row.slice(4).replace(/\t+$/, '').replace(/^"|"$/g, '').replace(/^b\//, '')
       else if (row.startsWith('@@')) inHunk = true
       continue
     }
@@ -92,19 +93,33 @@ export function addedLines(diff) {
  * (git add -A / . / paths). `stage` is the old name for both.
  * `error` is set when a diff or listing could not be produced (failed, timed out,
  * over the output limit): the caller must not treat the change set as complete.
+ * Untracked entries whose content is not scanned (nested repositories, which Git lists
+ * as `dir/`; files over 1 MB; binary files; unreadable files) are skipped, as documented,
+ * and listed in `skipped` as `{ name, reason }` so callers can disclose the limit.
+ * Their names are still in `names`, so name-based rules (`.env`, `*.pem`) apply.
  */
 export function changeSet(directory, { stage = false, tracked = stage, untracked = stage } = {}) {
   const names = new Set()
   const lines = []
+  const skipped = []
   let error = null
   const fail = (what, r) => { error ??= `${what} failed${r.err ? `: ${r.err.trim().split('\n')[0]}` : ''}` }
   const collect = (args) => {
-    const diff = run(directory, ['diff', '--no-color', '-U0', '--diff-filter=d', ...args])
+    const diff = run(directory, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '-U0', '--diff-filter=d', ...args])
     if (diff.ok) lines.push(...addedLines(diff.out))
     else fail(`git diff ${args.join(' ')}`.trim(), diff)
-    const list = run(directory, ['diff', '--name-only', '--diff-filter=d', ...args])
-    if (list.ok) list.out.split('\n').filter(Boolean).forEach((n) => names.add(n))
-    else fail(`git diff --name-only ${args.join(' ')}`.trim(), list)
+    const list = run(directory, ['diff', '--no-ext-diff', '--no-textconv', '--name-only', '--diff-filter=d', ...args])
+    if (list.ok) {
+      const files = list.out.split('\n').filter(Boolean)
+      files.forEach((n) => names.add(n))
+      if (files.length) {
+        const attrs = run(directory, ['check-attr', 'diff', '--', ...files])
+        if (!attrs.ok) fail('git check-attr diff', attrs)
+        else if (hasExternalDiffDriver(directory, attrs.out)) {
+          error ??= 'configured external diff driver cannot be used for secret scanning'
+        }
+      }
+    } else fail(`git diff --name-only ${args.join(' ')}`.trim(), list)
   }
   collect(['--cached'])
   if (tracked) collect([])
@@ -116,14 +131,31 @@ export function changeSet(directory, { stage = false, tracked = stage, untracked
       names.add(name)
       const path = resolve(root, name)
       try {
-        if (statSync(path).size > 1_000_000) continue
+        const stat = statSync(path)
+        if (stat.isDirectory()) { skipped.push({ name, reason: 'nested repository' }); continue }
+        if (stat.size > 1_000_000) { skipped.push({ name, reason: 'over 1 MB' }); continue }
         const content = readFileSync(path, 'utf8')
-        if (content.includes('\0')) continue
+        if (content.includes('\0')) { skipped.push({ name, reason: 'binary' }); continue }
         for (const line of content.split('\n')) lines.push({ file: name, line })
-      } catch { /* unreadable file: skip */ }
+      } catch { skipped.push({ name, reason: 'unreadable' }) }
     }
   }
-  return { names: [...names], lines, error }
+  return { names: [...names], lines, skipped, error }
+}
+
+function hasExternalDiffDriver(directory, output) {
+  const drivers = new Set()
+  for (const line of output.split('\n')) {
+    const match = /: diff: ([^\s]+)$/.exec(line)
+    if (match && !['unspecified', 'unset'].includes(match[1])) drivers.add(match[1])
+  }
+  for (const driver of drivers) {
+    for (const key of [`diff.${driver}.external`, `diff.${driver}.textconv`]) {
+      const configured = run(directory, ['config', '--get', key])
+      if (configured.ok && configured.out.trim()) return true
+    }
+  }
+  return false
 }
 
 const BIG_FILE = 5 * 1024 * 1024

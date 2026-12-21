@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { githubLookupError, prReady } from '../scripts/pr-ready.mjs';
 
@@ -44,6 +47,57 @@ test('ready snapshot uses only read-only API calls and no local stamp', () => {
   assert.equal(result.ready, true);
   assert.equal(result.head, head);
   assert.equal(f.calls.every(args => args[0] === 'api' && !args.includes('--method')), true);
+});
+test('attribution records authoritative PR identity and unknown Deck metadata explicitly', () => {
+  const f = fixture({ pull: { ...fixture().values.pull, number: 1, head: { sha: head, ref: 'feature', repo: { full_name: repo } } } });
+  const result = prReady({ repo, pr: 1, run: f.run });
+  assert.deepEqual(result.attribution, {
+    deckId: null, repository: repo, issuePrNumber: 1, branch: 'feature', headSha: head,
+    source: 'github-pr', consistency: 'validated',
+    diagnostics: [
+      'Local checkout is not bound to the PR repository; local attribution was not used.',
+      'Deck ID is unknown; no authoritative Deck/Craft metadata source is configured.',
+    ],
+  });
+});
+
+test('conflicting and malformed attribution cannot authorize readiness', () => {
+  assert.equal(check({ pull: { ...fixture().values.pull, number: 2 } }).missing.includes('attribution-conflict'), true);
+  assert.equal(check({ pull: { ...fixture().values.pull, head: { sha: head, repo: { full_name: 'other/repo' } } } }).missing.includes('attribution-conflict'), true);
+  assert.throws(() => check({ pull: { ...fixture().values.pull, head: { sha: head, ref: 3 } } }), /branch/);
+  assert.throws(() => prReady({ repo, pr: 1, deckId: '!', run: fixture().run }), /Malformed Deck ID/);
+});
+
+function stalenessFixture(t, remote) {
+  const root = mkdtempSync(join(tmpdir(), 'dfwsc-attribution-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => { const r = spawnSync('git', args, { cwd: root, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  git('init'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'test@example.invalid');
+  git('checkout', '-b', 'feature');
+  if (remote) git('remote', 'add', 'origin', remote);
+  writeFileSync(join(root, 'file'), 'one'); git('add', '.'); git('commit', '-m', 'one');
+  const oldHead = git('rev-parse', 'HEAD');
+  writeFileSync(join(root, 'file'), 'two'); git('commit', '-am', 'two');
+  const f = fixture({ pull: { ...fixture().values.pull, head: { sha: oldHead, ref: 'feature', repo: { full_name: repo } } } });
+  return prReady({ repo, pr: 1, cwd: root, run: f.run });
+}
+
+test('local branch pushed past the observed PR head is stale and cannot authorize publication', t => {
+  for (const remote of ['git@github.com:Example/Project.git', 'https://github.com/example/project']) {
+    const result = stalenessFixture(t, remote);
+    assert.equal(result.ready, false);
+    assert.equal(result.attribution.consistency, 'stale');
+    assert.ok(result.missing.includes('attribution-stale'));
+  }
+});
+
+test('a checkout of a different or unknown repository is never reported stale', t => {
+  for (const remote of [null, 'git@github.com:other/project.git']) {
+    const result = stalenessFixture(t, remote);
+    assert.equal(result.missing.includes('attribution-stale'), false);
+    assert.notEqual(result.attribution.consistency, 'stale');
+    assert.ok(result.attribution.diagnostics.some(d => /not bound/.test(d)));
+  }
 });
 
 test('no checks, missing required check, wrong integration, pending and failure cannot pass', () => {

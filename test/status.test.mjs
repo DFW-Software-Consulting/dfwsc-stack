@@ -55,7 +55,8 @@ test('valid publication record after a real verify', (t) => {
   verify(root, 'verify');
   const { code, json } = status(root);
   assert.equal(code, 0);
-  assert.deepEqual(Object.keys(json), ['ok', 'command', 'schemaVersion', 'stackVersion', 'target', 'head', 'installed', 'configPath', 'gates', 'records']);
+  assert.deepEqual(Object.keys(json), ['ok', 'command', 'schemaVersion', 'stackVersion', 'target', 'head', 'installed', 'configPath', 'gates', 'records', 'recovery']);
+  assert.equal(json.recovery.schemaVersion, 1);
   assert.equal(json.ok, true);
   assert.equal(json.command, 'status');
   assert.equal(json.schemaVersion, 1);

@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
+import { localAttribution } from './attribution.mjs';
 
 export function preflightProject(root, { base } = {}) {
-  const result = { ok: false, action: 'preflight', projectRoot: root };
+  const result = { ok: false, action: 'preflight', projectRoot: root, attribution: localAttribution(root) };
   let cwd = root;
   const git = args => {
     const r = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 10000, maxBuffer: 32 * 1024 * 1024 });

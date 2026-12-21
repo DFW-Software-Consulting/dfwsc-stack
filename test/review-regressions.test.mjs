@@ -13,7 +13,17 @@ import { loadConfig } from '../templates/.dfwsc/hooks/lib/config.mjs';
 import { evaluate } from '../templates/.dfwsc/hooks/lib/core.mjs';
 import { inspectSharedDatabase } from '../templates/.dfwsc/hooks/lib/gates/shared-db.mjs';
 import { evidencePath, receiptStatus } from '../templates/.dfwsc/hooks/lib/evidence.mjs';
-import { verificationStatus } from '../templates/.dfwsc/hooks/lib/git.mjs';
+import { verificationStatus, worktreeIdentity } from '../templates/.dfwsc/hooks/lib/git.mjs';
+
+test('detached HEAD retains worktree identity without impersonating a branch', t => {
+  const { root } = fixture(t);
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim();
+  spawnSync('git', ['checkout', '--detach', '-q', 'HEAD'], { cwd: root });
+  const identity = worktreeIdentity(root);
+  assert.equal(identity.branch, null);
+  assert.equal(identity.head, head);
+  assert.notEqual(identity.branch, 'main');
+});
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'dfwsc-review-regression-'));

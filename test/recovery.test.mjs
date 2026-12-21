@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { acquireInstallerLock, applyTransaction, rollbackProject } from '../scripts/recovery.mjs';
-import { installProject, uninstallProject } from '../scripts/install.mjs';
+import { acquireInstallerLock, applyTransaction, recoveryStatus, rollbackProject } from '../scripts/recovery.mjs';
+import { doctorProject, installProject, uninstallProject } from '../scripts/install.mjs';
 import { activationStatus, recordObservation } from '../scripts/activation.mjs';
 
 function fixture(t) {
@@ -42,6 +42,20 @@ test('injected write failure restores originals and retains recovery journal', t
     assert.equal(JSON.parse(readFileSync(journal(root).path)).status, 'rolled-back');
   } finally { lock.release(); }
 });
+test('legacy journals without identity roll back only managed paths on the owning root', t => {
+  const root = fixture(t);
+  applyTransaction(root, [{ path: '.dfwsc/config.json', content: Buffer.from('legacy') }]);
+  const record = journal(root);
+  const value = JSON.parse(readFileSync(record.path, 'utf8'));
+  delete value.identity;
+  value.status = 'pending';
+  writeFileSync(record.path, JSON.stringify(value));
+  assert.equal(rollbackProject(root, record.id).ok, true);
+  assert.equal(existsSync(join(root, '.dfwsc/config.json')), false);
+  const foreign = fixture(t);
+  assert.equal(rollbackProject(foreign, record.id).ok, false);
+});
+
 test('rollback preserves unrelated host bytes, rejects later managed edits and unsafe paths', t => {
   const root = fixture(t), lock = acquireInstallerLock(root);
   mkdirSync(join(root, '.claude'));
@@ -175,4 +189,112 @@ test('linked activation becomes stale when fallback main config changes', t => {
   recordObservation(linked, { host: 'codex', session: 'fixture', surface: 'cli', source: 'simulation', capabilities: {} });
   writeFileSync(join(root, '.dfwsc/config.json'), '{}');
   assert.equal(activationStatus(linked, 'codex').status, 'stale');
+});
+
+test('activation keeps CLI and desktop observations separate and rejects unredacted fields', t => {
+  const root = fixture(t);
+  installProject(root);
+  assert.throws(() => recordObservation(root, { host: 'claude', session: 's', surface: 'cli', source: 'live-session-report', capabilities: {}, secret: 'nope' }), /Invalid/);
+  assert.throws(() => recordObservation(root, { host: 'claude', session: 's', surface: 'cli', source: 'live-session-report', capabilities: { gate: { status: 'observed', evidence: 'x', token: 'nope' } } }), /redacted/);
+  recordObservation(root, { host: 'claude', session: 'cli-session', surface: 'cli', source: 'live-session-report', capabilities: { gate: { status: 'observed', evidence: 'cli-fixture' } } });
+  recordObservation(root, { host: 'claude', session: 'desktop-session', surface: 'desktop', source: 'live-session-report', capabilities: { gate: { status: 'observed', evidence: 'desktop-fixture' } } });
+  assert.equal(activationStatus(root, 'claude', { session: 'cli-session', surface: 'cli' }).status, 'observed');
+  assert.equal(activationStatus(root, 'claude', { session: 'desktop-session', surface: 'desktop' }).status, 'observed');
+});
+
+test('all-unverified live capabilities remain unverified', t => {
+  const root = fixture(t);
+  installProject(root);
+  recordObservation(root, { host: 'codex', session: 's', surface: 'cli', source: 'live-session-report', capabilities: { gate: { status: 'unverified', evidence: 'caller-did-not-observe' } } });
+  assert.equal(activationStatus(root, 'codex', { session: 's', surface: 'cli' }).status, 'unverified');
+});
+test('recovery status is read-only, bounded, redacted, and distinguishes terminal and pending records', t => {
+  const root = fixture(t), lock = acquireInstallerLock(root);
+  applyTransaction(root, [{ path: '.dfwsc/config.json', content: Buffer.from('installed') }]);
+  lock.release();
+  const before = readdirSync(join(root, '.git/dfwsc-installer')).sort();
+  const first = recoveryStatus(root);
+  assert.equal(first.state, 'clear');
+  assert.equal(first.records[0].state, 'completed');
+  assert.deepEqual(first.records[0].affectedPaths, ['.dfwsc/config.json']);
+  const id = first.records[0].operation;
+  const path = join(root, '.git/dfwsc-installer', `${id}.json`);
+  const value = JSON.parse(readFileSync(path));
+  value.status = 'pending';
+  writeFileSync(path, JSON.stringify(value));
+  const pending = recoveryStatus(root);
+  assert.equal(pending.state, 'pending');
+  assert.equal(pending.records[0].state, 'pending');
+  assert.match(pending.records[0].nextAction, /rollback/);
+  assert.deepEqual(readdirSync(join(root, '.git/dfwsc-installer')).sort(), before);
+});
+test('recovery status safely surfaces corrupt, temporary, foreign, and symlink records', t => {
+  const root = fixture(t), other = fixture(t);
+  const directory = join(root, '.git/dfwsc-installer');
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, '00000000-0000-0000-0000-000000000000.json'), '{not-json');
+  writeFileSync(join(directory, '00000000-0000-0000-0000-000000000001.12345678.tmp'), 'partial');
+  const foreign = join(other, '.git/dfwsc-installer');
+  mkdirSync(foreign, { recursive: true });
+  writeFileSync(join(foreign, '00000000-0000-0000-0000-000000000002.json'), JSON.stringify({ schemaVersion: 1, owner: 'dfwsc-stack', root, entries: [], status: 'completed' }));
+  try { symlinkSync(join(foreign, '00000000-0000-0000-0000-000000000002.json'), join(directory, '00000000-0000-0000-0000-000000000003.json')); } catch { return; }
+  const report = recoveryStatus(root);
+  assert.ok(report.records.some(record => record.state === 'corrupt'));
+  assert.ok(report.records.some(record => record.state === 'temporary'));
+  assert.ok(!JSON.stringify(report).includes(root));
+});
+test('recovery lock reports alive, dead and unknown ownership without removal', t => {
+  const root = fixture(t), directory = join(root, '.git/dfwsc-installer');
+  mkdirSync(join(directory, 'lock'), { recursive: true });
+  writeFileSync(join(directory, 'lock/owner.json'), JSON.stringify({ pid: process.pid }));
+  assert.equal(recoveryStatus(root).lock.state, 'alive');
+  writeFileSync(join(directory, 'lock/owner.json'), JSON.stringify({ pid: 999999999 }));
+  assert.equal(recoveryStatus(root).lock.state, 'dead');
+  writeFileSync(join(directory, 'lock/owner.json'), '{bad');
+  assert.equal(recoveryStatus(root).lock.state, 'unknown');
+  assert.equal(existsSync(join(directory, 'lock')), true);
+});
+
+test('non-git journals are not mislabeled legacy; legacy and temporary guidance matches rollback', t => {
+  const plain = mkdtempSync(join(tmpdir(), 'dfwsc-nogit-'));
+  t.after(() => rmSync(plain, { recursive: true, force: true }));
+  const lock = acquireInstallerLock(plain);
+  lock.release();
+  applyTransaction(plain, [{ path: '.dfwsc/config.json', content: Buffer.from('x') }]);
+  const nonGit = recoveryStatus(plain);
+  assert.ok(nonGit.records.length > 0);
+  assert.ok(nonGit.records.every(record => record.state !== 'legacy'));
+  const root = fixture(t);
+  applyTransaction(root, [{ path: '.dfwsc/config.json', content: Buffer.from('x') }]);
+  const record = journal(root), value = JSON.parse(readFileSync(record.path, 'utf8'));
+  delete value.identity;
+  value.status = 'pending';
+  writeFileSync(record.path, JSON.stringify(value));
+  writeFileSync(join(root, '.git/dfwsc-installer/00000000-0000-0000-0000-000000000001.12345678.tmp'), 'partial');
+  const report = recoveryStatus(root);
+  const legacy = report.records.find(item => item.state === 'legacy');
+  assert.match(legacy.nextAction, /rollback with this operation ID/);
+  const temporary = report.records.find(item => item.state === 'temporary');
+  assert.match(temporary.nextAction, /rollback cannot use it/);
+  assert.equal(report.state, 'attention');
+  assert.equal(doctorProject(root).checks.find(c => c.name === 'recovery records').ok, false);
+});
+
+test('terminal legacy and terminal foreign journals are informational, pending legacy still needs attention', t => {
+  const root = fixture(t), other = fixture(t);
+  applyTransaction(root, [{ path: '.dfwsc/config.json', content: Buffer.from('x') }]);
+  const record = journal(root), value = JSON.parse(readFileSync(record.path, 'utf8'));
+  for (const status of ['completed', 'rolled-back']) {
+    const legacy = { ...value, status };
+    delete legacy.identity;
+    writeFileSync(record.path, JSON.stringify(legacy));
+    const foreignId = '00000000-0000-0000-0000-0000000000f1';
+    writeFileSync(join(root, '.git/dfwsc-installer', `${foreignId}.json`), JSON.stringify({ ...value, status, root: other }));
+    const report = recoveryStatus(root);
+    assert.equal(report.records.length, 2, status);
+    assert.equal(report.state, 'clear', status);
+    for (const item of report.records) assert.doesNotMatch(item.nextAction, /rollback with this operation ID/, status);
+    assert.equal(doctorProject(root).checks.find(c => c.name === 'recovery records').ok, true, status);
+    rmSync(join(root, '.git/dfwsc-installer', `${foreignId}.json`));
+  }
 });

@@ -5,6 +5,7 @@ import { doctorProject, installProject, uninstallProject, verifyProject } from '
 import { preflightProject } from '../scripts/preflight.mjs';
 import { rollbackProject } from '../scripts/recovery.mjs';
 import { prReady } from '../scripts/pr-ready.mjs';
+import { unknownAttribution } from '../scripts/attribution.mjs';
 import { statusProject } from '../scripts/status.mjs';
 import { launchHost, prelaunch, refreshUpdates, setupUpdates, defaultHome } from '../scripts/updates.mjs';
 import { inspectUpstreams, advanceBaseline, markdown as upstreamMarkdown } from '../scripts/upstream-watch.mjs';
@@ -22,7 +23,7 @@ Usage:
   dfwsc-stack verify-worktree [--target PATH]
   dfwsc-stack status [--target PATH] [--json]
   dfwsc-stack preflight [--target PATH] [--base REF]
-  dfwsc-stack pr-ready --repo OWNER/REPO --pr NUMBER [--coderabbit auto|required|off]
+  dfwsc-stack pr-ready --repo OWNER/REPO --pr NUMBER [--deck-id ID] [--coderabbit auto|required|off]
   dfwsc-stack rollback --operation UUID [--target PATH]
   dfwsc-stack uninstall [--target PATH] [--dry-run]
   dfwsc-stack upstream status [--target PATH] [--markdown]
@@ -55,9 +56,10 @@ function parse(argv) {
     const argument = rest[index];
     if (argument === '--dry-run') options.dryRun = true;
     else if (argument === '--json' && command === 'status') continue; // status always prints JSON
-    else if (['--repo', '--pr', '--coderabbit'].includes(argument)) {
+    else if (['--repo', '--pr', '--coderabbit', '--deck-id'].includes(argument)) {
       if (!rest[index + 1] || rest[index + 1].startsWith('--')) throw new Error(`${argument} requires a value.`);
-      options[argument.slice(2)] = rest[++index];
+      const key = argument === '--deck-id' ? 'deckId' : argument.slice(2);
+      options[key] = rest[++index];
     }
     else if (argument === '--base') {
       if (!rest[index + 1]) throw new Error('--base requires a ref.');
@@ -121,7 +123,7 @@ try {
   if (process.argv[2] === 'status') {
     console.log(JSON.stringify({ ok: false, command: 'status', error: error.message }, null, 2));
   } else if (process.argv[2] === 'pr-ready') {
-    console.log(JSON.stringify({ ok: false, ready: false, missing: ['lookup-or-input-error'], error: error.message }, null, 2));
+    console.log(JSON.stringify({ ok: false, ready: false, missing: ['lookup-or-input-error'], attribution: unknownAttribution('GitHub lookup or attribution input was unavailable.'), error: error.message }, null, 2));
   } else if (process.argv[2] === 'upstream') {
     console.error(error.message);
     process.exitCode = 1;

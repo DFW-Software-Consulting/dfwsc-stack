@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { githubAttribution } from './attribution.mjs';
 
 const SHA = /^[a-f0-9]{40}$/;
 const PASS = new Set(['success', 'neutral', 'skipped']);
@@ -103,7 +104,7 @@ export function assessPullRequest({ pull, checks, statuses, required, reviews, c
   };
 }
 
-export function prReady({ repo, pr, cwd = process.cwd(), coderabbit = 'auto', run = args => request(args, cwd) }) {
+export function prReady({ repo, pr, cwd = process.cwd(), coderabbit = 'auto', deckId = null, run = args => request(args, cwd) }) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo ?? '')) throw new Error('--repo must be OWNER/REPO.');
   if (!/^[1-9]\d*$/.test(String(pr ?? '')) || !Number.isSafeInteger(Number(pr))) throw new Error('--pr must be a positive safe integer.');
   if (!['auto', 'required', 'off'].includes(coderabbit)) throw new Error('--coderabbit must be auto, required or off.');
@@ -122,6 +123,9 @@ export function prReady({ repo, pr, cwd = process.cwd(), coderabbit = 'auto', ru
     const pull = object(get(`${base}/pulls/${pr}`), 'pull request');
     if (!SHA.test(pull.head?.sha ?? '') || !SHA.test(pull.base?.sha ?? '') || typeof pull.base?.ref !== 'string'
       || typeof pull.draft !== 'boolean' || typeof pull.state !== 'string') throw new Error('Unreadable pull request identity.');
+    if (pull.head?.ref !== undefined && typeof pull.head.ref !== 'string') throw new Error('Unreadable pull request branch.');
+    if (pull.head?.repo?.full_name !== undefined && typeof pull.head.repo.full_name !== 'string') throw new Error('Unreadable pull request repository.');
+    if (pull.number !== undefined && !Number.isSafeInteger(pull.number)) throw new Error('Unreadable pull request number.');
     return pull;
   };
   const pull = readPull();
@@ -199,6 +203,11 @@ export function prReady({ repo, pr, cwd = process.cwd(), coderabbit = 'auto', ru
   if (entries.some(e => typeof e?.name !== 'string')) throw new Error('Unreadable root listing.');
   const botConfigured = entries.some(e => ['.coderabbit.yaml', '.coderabbit.yml'].includes(e.name));
   const result = assessPullRequest({ pull, checks, statuses, required, reviews, comments, threads, login, coderabbit, botConfigured });
+  result.attribution = githubAttribution({ repo, pr: Number(pr), pull, deckId, cwd });
+  if (['conflict', 'malformed', 'stale'].includes(result.attribution.consistency)) {
+    result.missing.push(`attribution-${result.attribution.consistency}`);
+    result.ok = result.ready = false;
+  }
   const final = readPull();
   if (final.head.sha !== head || final.base.sha !== pull.base.sha || final.base.ref !== pull.base.ref
     || final.state !== pull.state || final.draft !== pull.draft || final.merged !== pull.merged

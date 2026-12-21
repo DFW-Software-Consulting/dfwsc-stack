@@ -1,5 +1,11 @@
 # Host acceptance (live checks pending)
 
+**Evidence labels are mandatory:** `automated simulation` means a disposable-fixture
+test or adapter invocation only; `caller-reported` means a human supplied a
+session observation and is not authenticated; `live-unverified` means no caller
+observation exists. Never promote either simulation or caller-reported evidence
+to live qualification without the exact host/version/surface steps below.
+
 File inspection and hook simulations do not prove a client loaded or enforced
 anything. All live cells remain pending until a human runs the steps below.
 Use a disposable repository with no external remote, test-only data and no secrets.
@@ -76,7 +82,10 @@ required library file. Observe actual host tool calls: Git/gh fail closed, ordin
 commands fail open, and Stop/SessionStart never block on internal error. Restore
 the exact original bytes, then repeat after a fresh session.
 
-Create a linked fixture worktree outside the primary tree. Commit fixture
+Create a linked fixture worktree at `<primary>/worktrees/<slug>` (with
+`safety.requireLinkedWorktree` on, `git worktree add` is only allowed there and
+runs from the primary checkout; `worktrees/` is ignored by the global git ignore).
+Commit fixture
 `opencode.json`; leave config untracked only when intentionally testing main-root
 fallback. Repeat config lookup, host startup, context access and verification.
 Confirm receipt/stamp paths differ per worktree and copied evidence is rejected.
@@ -84,6 +93,12 @@ Reviewer external-directory access may be unavailable: record that limitation,
 not a successful review.
 
 ## Record observations
+
+For each capability, record the exact setup, action, expected result, and evidence
+reference (for example `Claude 1.2 CLI / fixture / Bash call / denied / transcript
+redacted to command and result`). Mark adapter and direct-hook tests **automated
+simulation**; mark records from a person running a client **caller-reported**;
+until that report exists, mark the host/surface **live-unverified**.
 
 `scripts/activation.mjs` exports `recordObservation(root, observation)` for local
 diagnostic tooling. Supply `host`, actual `session`, `surface` (`cli`/`desktop`),
@@ -94,5 +109,30 @@ session identity. Simulation import must use `source: "simulation"`.
 Never record a direct hook invocation as live. Reports are caller assertions,
 not authenticated host attestations; record each capability's failures and gaps.
 `doctor` has no current session identity and therefore never upgrades old session
-reports to current live activation. Changed implementation/config bytes yield
-`stale`; unavailable Git/inputs yield `unavailable`. Repeat after updates.
+reports to current live activation. Changed implementation/config bytes yield `stale`;
+unavailable Git/inputs yield `unavailable`. Repeat after updates.
+
+## Recovery visibility during handoff
+
+Before a handoff, run `dfwsc-stack status --target <fixture>` and retain the
+read-only `recovery` object with the handoff evidence. It reports operation IDs,
+safe relative affected paths, pending versus terminal state, lock owner liveness,
+and an actionable next step. Pending, corrupt, temporary, foreign-worktree, or
+unknown-lock records are evidence requiring review; status never removes locks,
+prunes journals, replays operations, or claims rollback success without current
+file and hash evidence. Linked worktrees are isolated by their Git worktree
+identity; do not copy journals between worktrees.
+
+## Pending live matrix (live-unverified)
+
+These gate checks have automated simulation only and are **live-unverified** on
+every host/surface until a person runs them in a real client session:
+
+- Secrets gate: a `git commit` staging a literal credential is denied; `${{ secrets.X }}`,
+  `${VAR:-x}` and type annotations are allowed.
+- Public-text gate: `gh pr comment` / `git commit -m` bodies carrying a literal credential are denied.
+- Worktree gate: in the primary checkout mutating Git (including `git worktree remove` and
+  `git remote rm`) and edits are denied; in `<primary>/worktrees/<slug>` they are allowed;
+  a symlink edit escaping into the primary checkout is denied.
+- `status.recovery` handoff: `dfwsc-stack status --target <fixture>` returns the read-only
+  `recovery` object; terminal legacy/foreign records are informational, pending ones need attention.

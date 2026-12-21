@@ -1,33 +1,53 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  RELEASE_DIRECTORIES,
+  RELEASE_REQUIRED_FILES,
+  RELEASE_ROOT_FILES,
+  RELEASE_DOCUMENTS,
+} from './distribution-contract.mjs';
 
 export const RELEASE_REPOSITORY = 'DFW-Software-Consulting/dfwsc-stack';
 export const RELEASE_ASSET = 'dfwsc-stack-bundle.json';
 export const digest = content => createHash('sha256').update(content).digest('hex');
 
-function allowed(name) {
-  return /^(?:bin|scripts|templates|docs)\/[^\\]+$/.test(name)
-    && name.split('/').every(part => part && part !== '.' && part !== '..')
-    || ['package.json', 'README.md'].includes(name);
+function addFile(root, files, name) {
+  const path = join(root, name);
+  const stat = lstatSync(path);
+  if (!stat.isFile()) throw new Error(`Release path is not a regular file: ${name}`);
+  const content = readFileSync(path);
+  files[name] = { content: content.toString('base64'), sha256: digest(content) };
 }
 
 export function buildBundle(root) {
   const files = {};
-  function visit(name) {
-    const path = join(root, name);
-    const stat = lstatSync(path);
-    if (stat.isSymbolicLink()) throw new Error(`Release contains a symlink: ${name}`);
-    if (stat.isDirectory()) {
-      for (const child of readdirSync(path).sort()) visit(`${name}/${child}`);
-    } else if (stat.isFile()) {
-      const content = readFileSync(path);
-      files[name] = { content: content.toString('base64'), sha256: digest(content) };
-    } else throw new Error(`Not a regular release file: ${name}`);
+  for (const name of RELEASE_DIRECTORIES) {
+    const directory = join(root, name);
+    const entries = (awaitableWalk(directory, name));
+    for (const entry of entries) addFile(root, files, entry);
   }
-  for (const name of ['bin', 'scripts', 'templates', 'docs', 'package.json', 'README.md']) visit(name);
+  for (const name of [...RELEASE_ROOT_FILES, ...RELEASE_DOCUMENTS]) addFile(root, files, name);
   const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   return { schemaVersion: 1, repository: RELEASE_REPOSITORY, version, files };
+}
+
+function awaitableWalk(directory, prefix) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    const name = `${prefix}/${entry.name}`;
+    if (entry.isSymbolicLink()) throw new Error(`Release contains a symlink: ${name}`);
+    if (entry.isDirectory()) return awaitableWalk(join(directory, entry.name), name);
+    if (entry.isFile()) return [name];
+    throw new Error(`Not a regular release file: ${name}`);
+  }).sort();
+}
+
+function allowed(name) {
+  if (typeof name !== 'string' || name.includes('\\')) return false;
+  if (RELEASE_REQUIRED_FILES.includes(name)) return true;
+  if (RELEASE_DOCUMENTS.includes(name)) return true;
+  return RELEASE_DIRECTORIES.some(directory => name.startsWith(`${directory}/`))
+    && name.split('/').every(part => part && part !== '.' && part !== '..' && !part.includes('\\'));
 }
 
 export function validateBundle(bundle) {
@@ -50,8 +70,7 @@ export function validateBundle(bundle) {
     if (size > 12 * 1024 * 1024 || digest(content) !== record.sha256) throw new Error(`Release hash/size mismatch: ${name}`);
     files.set(name, content);
   }
-  for (const required of ['package.json', 'bin/dfwsc-stack.mjs', 'scripts/install.mjs', 'scripts/updates.mjs',
-    'templates/.dfwsc/hooks/dfwsc-hook.mjs']) {
+  for (const required of RELEASE_REQUIRED_FILES) {
     if (!files.has(required)) throw new Error(`Release missing ${required}`);
   }
   const pkg = JSON.parse(files.get('package.json'));

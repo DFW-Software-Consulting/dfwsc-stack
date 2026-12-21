@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { doctorProject, installProject, uninstallProject } from '../scripts/install.mjs';
-import { hookCommand, legacyHookCommand } from '../scripts/host-config.mjs';
+import { HOSTS, hookCommand, inspectHostFile, legacyHookCommand, mergeHostFile } from '../scripts/host-config.mjs';
 
 const settings = '.claude/settings.json';
 const codex = '.codex/hooks.json';
@@ -383,6 +383,29 @@ test('a user-changed timeout survives install and is not flagged by doctor', () 
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('re-init preserves a user-edited matcher and hook extras while updating only generated command fields', () => {
+  const root = fixture();
+  const path = join(root, settings);
+  const original = { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: hookCommand('claude', 'PreToolUse'), timeout: 7, label: 'keep-me' }, { type: 'command', command: 'echo sibling', timeout: 4 }] }] } };
+  seed(root, settings, original);
+  const result = mergeHostFile('claude', readFileSync(path, 'utf8'));
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /incompatible.*matcher/i);
+  const value = JSON.parse(readFileSync(path, 'utf8'));
+  const group = value.hooks.PreToolUse[0];
+  assert.equal(group.matcher, 'Bash');
+  assert.equal(group.hooks[0].timeout, 7);
+  assert.equal(group.hooks[0].label, 'keep-me');
+  assert.equal(group.hooks[1].command, 'echo sibling');
+});
+
+test('doctor anchors matcher coverage instead of accepting substrings', () => {
+  const text = JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'ash|dit|rite|ultiEdit|NotebookEdit|ead|gent|ask|mcp__.*', hooks: [{ type: 'command', command: hookCommand('claude', 'PreToolUse'), timeout: 30 }] }], Stop: [{ hooks: [{ type: 'command', command: hookCommand('claude', 'Stop'), timeout: 30 }] }], SessionStart: [{ hooks: [{ type: 'command', command: hookCommand('claude', 'SessionStart'), timeout: 30 }] }] } });
+  const result = inspectHostFile('claude', text);
+  assert.equal(result.status, 'modified');
+  assert.match(result.detail, /matcher/);
+});
+
 test('a UTF-8 BOM is preserved through install and uninstall', () => {
   const root = fixture();
   try {
@@ -560,4 +583,20 @@ test('duplicate JSON keys in a host file are a conflict and the file is untouche
     assert.equal(readFileSync(join(root, settings), 'utf8'), dup);
     assert.ok(existsSync(join(root, codex)));
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('stack-owned PreToolUse group with absent or empty matcher is match-all and is not refused', () => {
+  for (const host of ['claude', 'codex']) {
+    for (const matcher of [undefined, '']) {
+      const name = HOSTS[host].path;
+      const group = { hooks: [{ type: 'command', command: hookCommand(host, 'PreToolUse'), timeout: 5 }] };
+      if (matcher !== undefined) group.matcher = matcher;
+      const text = `${JSON.stringify({ hooks: { PreToolUse: [group] } }, null, 2)}\n`;
+      const merged = mergeHostFile(host, text, name);
+      assert.equal(merged.ok, true, `${host} ${JSON.stringify(matcher)}`);
+      assert.equal(JSON.parse(merged.text).hooks.PreToolUse.length, 1);
+      assert.equal(JSON.parse(merged.text).hooks.PreToolUse[0].matcher, matcher);
+      assert.doesNotMatch(inspectHostFile(host, text).detail ?? '', /PreToolUse matcher/);
+    }
+  }
 });

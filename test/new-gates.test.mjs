@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { evaluate } from '../templates/.dfwsc/hooks/lib/core.mjs';
 import { loadConfig } from '../templates/.dfwsc/hooks/lib/config.mjs';
+import { secretText } from '../templates/.dfwsc/hooks/lib/gates/secrets.mjs';
+import { inspectPublicText } from '../templates/.dfwsc/hooks/lib/gates/public-text.mjs';
 
 function git(root, ...args) {
   const result = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
@@ -113,6 +115,153 @@ test('secrets: denies secret patterns in -m and -F message text', () => {
     assert.equal(run(root, 'git commit -F msg.txt').decision, 'deny');
     assert.equal(run(root, 'git commit -m "fine message"').decision, 'allow');
   } finally { rm(root); }
+});
+
+test('secrets: scans JSON, YAML and env credential assignments without exposing values', () => {
+  for (const line of [
+    `{"api_key":"${'q'.repeat(20)}"}`,
+    `token: ${'r'.repeat(20)}`,
+    `PASSWORD=${'s'.repeat(20)}`,
+    `GITHUB_TOKEN=${'t'.repeat(20)}`,
+    `DB_PASSWORD=${'u'.repeat(20)}`,
+    `export TOKEN=${'v'.repeat(20)}`,
+    `db_password = ${'w'.repeat(20)}`,
+    `SECRET_KEY=${'y'.repeat(20)}`,
+  ]) {
+    const { root } = repo();
+    try {
+      writeFileSync(join(root, 'config.txt'), `${line}\n`);
+      git(root, 'add', 'config.txt');
+      const r = run(root, 'git commit -m config');
+      assert.equal(r.gate, 'secrets', line);
+      assert.ok(!r.reason.includes(line), 'diagnostic must not echo content');
+    } finally { rm(root); }
+  }
+});
+
+test('secrets: catches common multi-part credential names but ignores placeholders, references, comments and expressions', () => {
+  for (const line of [
+    `MYSQL_ROOT_PASSWORD=${'a'.repeat(20)}`,
+    `STRIPE_WEBHOOK_SECRET: ${'b'.repeat(20)}`,
+    `AWS_SECRET_ACCESS_KEY=${'c'.repeat(20)}`,
+    `SUPABASE_SERVICE_ROLE_KEY=${'d'.repeat(20)}`,
+    `NEXT_AUTH_SECRET=${'e'.repeat(20)}`,
+  ]) assert.equal(secretText(line), 'a hard-coded credential', line)
+  for (const line of [
+    'MYSQL_ROOT_PASSWORD=replace-with-your-secret',
+    'STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}',
+    '# AWS_SECRET_ACCESS_KEY=literal-but-commented',
+    'NEXT_AUTH_SECRET: https://example.invalid/secret-value',
+    'SUPABASE_SERVICE_ROLE_KEY: makeSecret(value)',
+  ]) assert.equal(secretText(line), null, line)
+  // The base gate denied any quoted literal, so a quoted value stays a credential in code too.
+  assert.equal(secretText('const MYSQL_ROOT_PASSWORD = "not-an-env-assignment";'), 'a hard-coded credential')
+});
+
+test('public text: credential assignments in -m/--body/--title values are denied, prose and references stay allowed', () => {
+  const literal = 'Zk39dh38dh38dh38dhq'
+  for (const command of [
+    `gh pr comment 1 --body "password: ${literal}"`,
+    `gh pr comment 1 --body "token: ${literal}"`,
+    `gh pr create --title "password: ${literal}" --body ok`,
+    `gh pr create --body="password: ${literal}"`,
+    `git commit -m "password: ${literal}"`,
+    `git commit -am "token: ${literal}"`,
+    `git commit --message "password: ${literal}"`,
+    `git commit -m "DB_PASSWORD=${literal}"`,
+    `git commit -m "API_KEY=${literal}"`,
+  ]) assert.equal(inspectPublicText(command, {}), 'credential', command)
+  for (const command of [
+    'gh pr comment 1 --body "Token: refresh handled in middleware"',
+    'gh pr comment 1 --body "password: {{ vault_x }}"',
+    'git commit -m "password: ${DB_PASSWORD}"',
+    'git commit -m "fix password reset flow"',
+  ]) assert.equal(inspectPublicText(command, {}), null, command)
+});
+
+test('secrets: ${VAR:?msg} and ${VAR?msg} are references, not literals', () => {
+  for (const line of [
+    'POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}',
+    'POSTGRES_PASSWORD: ${POSTGRES_PASSWORD?set POSTGRES_PASSWORD}',
+    'POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-}',
+  ]) assert.equal(secretText(line), null, line)
+});
+
+test('secrets: dotted credential keys in .properties/.ini/.conf/.env files are caught, code is not', () => {
+  const literal = 'Zk39dh38dh38dh38dhq'
+  for (const file of ['application.properties', 'app.ini', 'db.conf', 'x.env', 'config/.env.local']) {
+    assert.equal(secretText(`spring.datasource.password=${literal}`, file), 'a hard-coded credential', file)
+    assert.equal(secretText('spring.datasource.password=${DB_PASSWORD}', file), null, file)
+    assert.equal(secretText('spring.datasource.password=otherVar', file), null, file)
+  }
+  for (const file of ['a.js', 'a.ts', undefined]) {
+    assert.equal(secretText(`obj.password = ${literal}`, file), null, String(file))
+    assert.equal(secretText('obj.password = otherVar', file), null, String(file))
+  }
+});
+
+test('secrets: staged .properties dotted password is denied end to end', () => {
+  const { root } = repo();
+  try {
+    writeFileSync(join(root, 'application.properties'), 'spring.datasource.password=Zk39dh38dh38dh38dhq\n');
+    git(root, 'add', 'application.properties');
+    assert.equal(run(root, 'git commit -m config').gate, 'secrets');
+  } finally { rm(root); }
+});
+
+test('secrets: staged .properties with a space in the name is denied end to end', () => {
+  const { root } = repo();
+  try {
+    writeFileSync(join(root, 'my app.properties'), 'spring.datasource.password=Zk39dh38dh38dh38dhq\n');
+    git(root, 'add', 'my app.properties');
+    assert.equal(run(root, 'git commit -m config').gate, 'secrets');
+  } finally { rm(root); }
+});
+
+test('secrets: empty-default and Maven-filtered placeholders in config files are references', () => {
+  for (const file of ['application.properties', 'my app.properties']) {
+    assert.equal(secretText('jwt.secret=${JWT_SECRET:}', file), null, file);
+    assert.equal(secretText('jwt.secret=${JWT_SECRET:-}', file), null, file);
+    assert.equal(secretText('spring.datasource.password=@db.password@', file), null, file);
+    assert.equal(secretText('spring.datasource.password=${DB_PASSWORD:placeholder}', file), null, file);
+    // a literal default is still a literal credential
+    assert.equal(secretText('jwt.secret=${X:Zq8vK3mP9xT2wN5rB7yH}', file), 'a hard-coded credential', file);
+    assert.equal(secretText('jwt.secret=${X:-Zq8vK3mP9xT2wN5rB7yH}', file), 'a hard-coded credential', file);
+  }
+});
+
+test('secrets: Maven filter tokens are dotted property names and ${...} references are brace-balanced', () => {
+  const lit = 'Zq8vK3mP9xT2wN5rB7yH';
+  const denied = [
+    `password=@${lit}@`,
+    `password: @${lit}@`,
+    `password: "@${lit}@"`,
+    `spring.datasource.password=@${lit}@`,
+    `password=\${X:@${lit}@}`,
+    `password=\${X:-@${lit}@}`,
+    'password: ${DB_PASSWORD:-${OTHER_VARIABLE}' + lit + '}',
+    'PASSWORD=${DB_PASSWORD}' + lit,
+    'PASSWORD=${DB_PASSWORD:-}' + lit,
+    'spring.datasource.password=${DB_PASSWORD:${OTHER_VARIABLE}' + lit + '}',
+  ];
+  for (const text of denied) {
+    for (const file of [undefined, 'application.properties']) {
+      assert.equal(secretText(text, file), 'a hard-coded credential', `${text} ${file}`);
+    }
+  }
+  const allowed = [
+    'spring.datasource.password=@db.password@',
+    'password: ${X:${Y}}',
+    'password=${X:-${Y}}',
+    'spring.datasource.password=${DB_PASSWORD:${OTHER_VARIABLE}}',
+    'PASSWORD=${DB_PASSWORD:-}',
+    'PASSWORD=${DB_PASSWORD}',
+  ];
+  for (const text of allowed) {
+    for (const file of [undefined, 'application.properties']) {
+      assert.equal(secretText(text, file), null, `${text} ${file}`);
+    }
+  }
 });
 
 test('secrets: staged deletion of a secret-looking file is allowed', () => {
@@ -423,4 +572,155 @@ test('item9: an edit in a not-yet-existing directory is judged at the nearest ex
     );
     assert.equal(r.gate, 'worktree', reasonOf(r));
   } finally { rm(root); }
+});
+
+// ---------------------------------------------------------------- secrets: fail-closed value parsing
+// A credential-named assignment is benign only when every character of its value is a recognised
+// benign token; anything left over (stray braces, glued or re-quoted text) is judged as a literal.
+const GLUED_LITERAL = 'Zq8vK3mP9xT2wN5rB7yH';
+const gluedProbes = (L) => [
+  'password: ${{ secrets.X }}' + L,
+  'password: ${{ secrets.X }}}' + L,
+  'password: ${{ secrets.X }}"' + L + '"',
+  'PASSWORD=${X:-' + L,
+  'password=${' + L,
+  'password=${X}}' + L,
+  'password=${X}}}' + L,
+  'password="${X}"' + L,
+  'password=${X}"' + L + '"',
+  "password=${X}'" + L + "'",
+  'password="${X}" "' + L + '"',
+];
+
+test('secrets: literals glued to or around a reference, and unbalanced braces, are denied (secretText)', () => {
+  for (const text of gluedProbes(GLUED_LITERAL)) {
+    assert.equal(secretText(text), 'a hard-coded credential', text);
+  }
+});
+
+test('secrets: literals glued to or around a reference, and unbalanced braces, are denied (staged commit)', () => {
+  for (const [i, text] of gluedProbes(GLUED_LITERAL).entries()) {
+    const { root } = repo();
+    try {
+      writeFileSync(join(root, 'settings.yml'), `${text}\n`);
+      git(root, 'add', 'settings.yml');
+      const r = run(root, 'git commit -m settings');
+      assert.equal(r.decision, 'deny', `${i} ${text}`);
+      assert.equal(r.gate, 'secrets', `${i} ${text}`);
+    } finally { rm(root); }
+  }
+});
+
+const REALISTIC_LITERAL = 'Zq8vK3mP9xT2wN5rB7yH';
+const realisticProbes = (Z) => [
+  // A: a quote directly before the name
+  `- "POSTGRES_PASSWORD=${Z}"`,
+  `docker run -e "DB_PASSWORD=${Z}" img`,
+  `["DB_PASSWORD=${Z}"]`,
+  // B: backtick literals
+  `const password = \`${Z}\``,
+  `password := \`${Z}\``,
+  // C: quoted literals inside template expressions
+  `password: {{ "${Z}" }}`,
+  `password: {{ .Values.pw | default "${Z}" }}`,
+  `password: \${{ '${Z}' }}`,
+  // D: a benign run longer than the value window, then a literal
+  `password=${'${A}'.repeat(200)}${Z}`,
+  `password: "${'${A}'.repeat(200)}${Z}"`,
+];
+
+test('secrets: quote-prefixed, backtick, template-expression and window-exhausting literals are denied (secretText)', () => {
+  for (const text of realisticProbes(REALISTIC_LITERAL)) {
+    assert.equal(secretText(text), 'a hard-coded credential', text);
+  }
+});
+
+test('secrets: quote-prefixed, backtick, template-expression and window-exhausting literals are denied (staged commit)', () => {
+  for (const [i, text] of realisticProbes(REALISTIC_LITERAL).entries()) {
+    const { root } = repo();
+    try {
+      writeFileSync(join(root, 'settings.yml'), `${text}\n`);
+      git(root, 'add', 'settings.yml');
+      const r = run(root, 'git commit -m settings');
+      assert.equal(r.decision, 'deny', `${i} ${text}`);
+      assert.equal(r.gate, 'secrets', `${i} ${text}`);
+    } finally { rm(root); }
+  }
+});
+
+test('secrets: references in quotes, backticks and template expressions stay allowed', () => {
+  for (const text of [
+    '- "POSTGRES_PASSWORD=${DB_PASSWORD}"',
+    'docker run -e "DB_PASSWORD=$DB_PASSWORD" img',
+    'const password = `${process.env.DB_PASSWORD}`',
+    'const password = `${a}${b}`',
+    'DB_PASSWORD=`gh auth token`',
+    'password: {{ .Values.x }}',
+    'password: {{ Z }}',
+    'password: ${{ secrets.X }}',
+    'password: {{ .Values.pw | default "changeme" }}',
+    'password: "${A}"',
+  ]) assert.equal(secretText(text), null, text);
+});
+
+test('secrets: benign shapes stay allowed next to the fail-closed parser', () => {
+  for (const text of [
+    'password: ${{ secrets.X }}',
+    'password="${X}"',
+    'password="${X}" ',
+    '{ password: ${X} }',
+    'password=${X:-${Y}}',
+    'echo "password=${DB_PASSWORD}" "some-long-image-name:latest"',
+    'password: ${X} # Zq8vK3mP9xT2wN5rB7yH',
+  ]) assert.equal(secretText(text), null, text);
+});
+
+test('secrets: very long lines are scanned in well under a second', () => {
+  const hex = 'a1b2c3d4e5f60718'.repeat(9375);
+  assert.equal(hex.length, 150000);
+  let t = process.hrtime.bigint();
+  assert.equal(secretText(hex), null);
+  const hexMs = Number(process.hrtime.bigint() - t) / 1e6;
+  assert.ok(hexMs < 1000, `hex line took ${hexMs} ms`);
+
+  const assignment = `password=${GLUED_LITERAL}${'a'.repeat(150000)}`;
+  t = process.hrtime.bigint();
+  assert.equal(secretText(assignment), 'a hard-coded credential');
+  const assignMs = Number(process.hrtime.bigint() - t) / 1e6;
+  assert.ok(assignMs < 1000, `assignment line took ${assignMs} ms`);
+
+  const names = 'a_'.repeat(75000);
+  t = process.hrtime.bigint();
+  secretText(`${names}: ${names}`);
+  secretText(`${'${'.repeat(75000)}`);
+  secretText(`password=${'${{'.repeat(50000)}`);
+  const oddMs = Number(process.hrtime.bigint() - t) / 1e6;
+  assert.ok(oddMs < 1000, `pathological lines took ${oddMs} ms`);
+});
+
+// ---------------------------------------------------------------- secrets: quoted strings inside expressions
+test('secrets: quoted messages, template names, refs and bracket keys inside expressions stay allowed', () => {
+  for (const text of [
+    'password: {{ required "A valid password is required" .Values.password | b64enc }}',
+    'jwtSecret: {{ required "jwtSecret is required!" .Values.x }}',
+    'existingSecret: {{ include "myapp.fullname" . }}-secret',
+    "token: ${{ github.ref == 'refs/heads/main' && secrets.A || secrets.B }}",
+    'password: {{ include `myapp.fullname` . }}',
+    'const password = `${process.env["GITHUB_TOKEN"]}`',
+    'const password = `${config.get("database.password")}`',
+    'const authorization = `${ctx.request.headers["authorization"]}`',
+  ]) assert.equal(secretText(text), null, text);
+});
+
+test('secrets: credential-shaped or defaulted literals inside expressions stay denied', () => {
+  for (const text of [
+    `password: {{ "${GLUED_LITERAL}" | quote }}`,
+    `password: {{ default "${GLUED_LITERAL}" .Values.x }}`,
+    `password: {{ .Values.x | default "${GLUED_LITERAL}" }}`,
+    `password: \${{ secrets.X || '${GLUED_LITERAL}' }}`,
+    `password: \${{ secrets.X ?? '${GLUED_LITERAL}' }}`,
+    `password: {{ \`${GLUED_LITERAL}\` | quote }}`,
+    `password: {{ default \`${GLUED_LITERAL}\` .Values.x }}`,
+    `const password = \`\${"${GLUED_LITERAL}"}\``,
+  ]) assert.equal(secretText(text), 'a hard-coded credential', text);
 });
