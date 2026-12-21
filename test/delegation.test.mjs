@@ -108,6 +108,12 @@ test('unsupported requests are invalid and disabled delegation emits no resoluti
   assert.equal(resolveConfigDelegation({}, { model: 'Haiku' }), null)
 })
 
+test('a present non-string model is invalid; absent, null and blank models stay model-less', () => {
+  const config = { delegation: { tier: 'small' } }
+  for (const model of [7, false, {}, ['Haiku']]) assert.equal(resolveConfigDelegation(config, { model }).valid, false)
+  for (const model of [undefined, null, '', '  ']) assert.equal(resolveConfigDelegation(config, { model }).valid, true)
+})
+
 test('role-less requests do not inherit reviewer configuration', () => {
   const config = { delegation: { roles: { reviewer: { tier: 'small' } }, overrides: { reviewer: 'Fable' } } }
   const roleless = resolveConfigDelegation(config, {})

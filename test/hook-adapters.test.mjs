@@ -153,6 +153,16 @@ for (const host of ['claude', 'codex']) {
         assert.equal(unsupported.status, 0, unsupported.stderr);
         assert.equal(JSON.parse(unsupported.stdout).hookSpecificOutput.permissionDecision, 'deny');
         assert.equal(unsupported.stderr, '');
+        for (const model of [7, true, { name: 'Haiku' }, ['Haiku']]) {
+          const nonString = run(host, {
+            cwd: unsupportedRoot, tool_name: 'Agent', tool_input: { model, subagent_type: 'reviewer' },
+            hook_event_name: 'PreToolUse', session_id: 's1',
+          }, unsupportedRoot);
+          assert.equal(nonString.status, 0, nonString.stderr);
+          const output = JSON.parse(nonString.stdout).hookSpecificOutput;
+          assert.equal(output.permissionDecision, 'deny', JSON.stringify(model));
+          assert.match(output.permissionDecisionReason, /Unsupported requested model/);
+        }
       } finally { rmSync(unsupportedRoot, { recursive: true, force: true }); }
       } finally { rmSync(conflictRoot, { recursive: true, force: true }); }
     } finally { rmSync(root, { recursive: true, force: true }); }

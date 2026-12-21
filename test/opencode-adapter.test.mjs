@@ -162,6 +162,10 @@ test('subagent: unsupported explicit model is denied before OpenCode injection',
     const event = { tool: 'subagent', input: { subagent_type: 'general', model: 'gpt-4' } };
     assert.equal(await run(event), '[dfwsc-safety:delegation] Unsupported requested model');
     assert.equal(event.input.model, 'gpt-4');
+    for (const model of [7, true, { name: 'Haiku' }, ['Haiku']]) {
+      const nonString = { tool: 'subagent', input: { subagent_type: 'general', model } };
+      assert.equal(await run(nonString), '[dfwsc-safety:delegation] Unsupported requested model', JSON.stringify(model));
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

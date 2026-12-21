@@ -262,7 +262,9 @@ export function resolveConfigDelegation(config = {}, request = {}, { host } = {}
   if (configuredOverride) merged.override = configuredOverride
   const requested = string(request.model)
   const requestedModel = cleanModel(requested)
-  const unsupported = requested && !requestedModel
+  // A present non-string model (number, boolean, object, array) is never an approved model; absent/null/blank stay model-less.
+  const nonStringModel = request.model !== undefined && request.model !== null && typeof request.model !== 'string'
+  const unsupported = nonStringModel || (requested && !requestedModel)
   if (unsupported) {
     return { role, tier: null, preset: requestedPreset ?? null, override: null, fallback: [], model: null, valid: false, compatible: false, enforceable: false, reason: 'Unsupported requested model' }
   }
