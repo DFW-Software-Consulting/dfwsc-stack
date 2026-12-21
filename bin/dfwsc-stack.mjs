@@ -7,6 +7,7 @@ import { rollbackProject } from '../scripts/recovery.mjs';
 import { prReady } from '../scripts/pr-ready.mjs';
 import { statusProject } from '../scripts/status.mjs';
 import { launchHost, prelaunch, refreshUpdates, setupUpdates, defaultHome } from '../scripts/updates.mjs';
+import { inspectUpstreams, advanceBaseline, markdown as upstreamMarkdown } from '../scripts/upstream-watch.mjs';
 
 function usage() {
   return `DFWSC Stack
@@ -23,12 +24,32 @@ Usage:
   dfwsc-stack preflight [--target PATH] [--base REF]
   dfwsc-stack pr-ready --repo OWNER/REPO --pr NUMBER [--coderabbit auto|required|off]
   dfwsc-stack rollback --operation UUID [--target PATH]
-  dfwsc-stack uninstall [--target PATH] [--dry-run]`;
+  dfwsc-stack uninstall [--target PATH] [--dry-run]
+  dfwsc-stack upstream status [--target PATH] [--markdown]
+  dfwsc-stack upstream diff [--target PATH] [--markdown] [--advance-baseline]`;
 }
 
 function parse(argv) {
   const [command = 'help', ...rest] = argv;
   const options = { target: process.cwd(), dryRun: false };
+  if (command === 'upstream') {
+    const subcommand = rest.shift() ?? 'status';
+    options.upstreamCommand = subcommand;
+    options.markdown = false;
+    options.advanceBaseline = false;
+    for (let index = 0; index < rest.length; index += 1) {
+      const argument = rest[index];
+      if (argument === '--markdown') options.markdown = true;
+      else if (argument === '--advance-baseline') options.advanceBaseline = true;
+      else if (argument === '--target') {
+        if (!rest[index + 1]) throw new Error('--target requires a path.');
+        options.target = rest[++index];
+      } else throw new Error(`Unknown argument: ${argument}`);
+    }
+    if (!['status', 'diff'].includes(subcommand)) throw new Error(`Unknown upstream command: ${subcommand}`);
+    if (subcommand === 'status' && options.advanceBaseline) throw new Error('--advance-baseline is only valid with upstream diff.');
+    return { command, options };
+  }
 
   for (let index = 0; index < rest.length; index += 1) {
     const argument = rest[index];
@@ -83,6 +104,14 @@ try {
     else if (command === 'pr-ready') print(prReady({ ...options, cwd: options.target }));
     else if (command === 'rollback') print(rollbackProject(options.target, options.operation));
     else if (command === 'uninstall') print(uninstallProject(options.target, options));
+    else if (command === 'upstream') {
+      const report = options.upstreamCommand === 'diff' && options.advanceBaseline
+        ? await advanceBaseline({ cwd: options.target, command: 'diff' })
+        : await inspectUpstreams({ cwd: options.target, command: options.upstreamCommand });
+      if (options.markdown) console.log(upstreamMarkdown(report));
+      else console.log(JSON.stringify(report, null, 2));
+      if (report.results.some((result) => ['auth-error', 'rate-limit', 'unavailable', 'partial'].includes(result.state))) process.exitCode = 1;
+    }
     else {
       console.log(usage());
       if (!['help', '--help', '-h'].includes(command)) process.exitCode = 1;
@@ -93,6 +122,9 @@ try {
     console.log(JSON.stringify({ ok: false, command: 'status', error: error.message }, null, 2));
   } else if (process.argv[2] === 'pr-ready') {
     console.log(JSON.stringify({ ok: false, ready: false, missing: ['lookup-or-input-error'], error: error.message }, null, 2));
+  } else if (process.argv[2] === 'upstream') {
+    console.error(error.message);
+    process.exitCode = 1;
   } else if (['launch', 'prelaunch'].includes(process.argv[2])) {
     console.error(error.message);
   } else {
