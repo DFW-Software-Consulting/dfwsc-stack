@@ -42,6 +42,9 @@ Project-local engineering workflows for DFW Software Consulting across Claude Co
 
 The skill bodies are identical across all three hosts and use portable `name` and `description` frontmatter. Platform-specific agent metadata stays in its native directory.
 
+The publication workflow is `dfwsc-ship`, invoked as `/dfwsc/ship` where command
+routing supports it, or by saying "ship this".
+
 Additional portable methods include `dfwsc-impact`, `dfwsc-diagnose`,
 `dfwsc-preflight`, `dfwsc-review-fixes`, optional `dfwsc-local-ci` and context templates
 inside `dfwsc-context/references/`. They never auto-create project documentation.
@@ -213,7 +216,7 @@ dfwsc-stack verify [--target PATH]
 dfwsc-stack verify-worktree [--target PATH]
 dfwsc-stack status [--target PATH] [--json]
 dfwsc-stack preflight [--target PATH] [--base REF]
-dfwsc-stack pr-ready --repo OWNER/REPO --pr NUMBER [--coderabbit auto|required|off]
+dfwsc-stack pr-ready --repo OWNER/REPO --pr NUMBER [--deck-id ID] [--coderabbit auto|required|off]
 dfwsc-stack rollback --operation UUID [--target PATH]
 dfwsc-stack uninstall [--target PATH] [--dry-run]
 dfwsc-stack upstream status [--target PATH] [--markdown]
@@ -241,6 +244,7 @@ dfwsc-stack upstream diff [--target PATH] [--markdown] [--advance-baseline]
 - `installed` means a readable `.dfwsc/install-manifest.json` owned by `dfwsc-stack`, found next to the config the hooks would use (target top level, then the main worktree).
 - `gates` use the hooks' own rules: a flag is on only when the config says `true`; absent means off. `completion.hosts` is `null` when not set.
 - `records` reuse the push gate's check (`publication`) and the working-tree receipt check (`worktree`). `recordVersion` is the record file's `schemaVersion`, or `null` when there is no readable record.
+- `recovery` is a bounded, read-only view of installer journals and lock ownership. It distinguishes pending, completed, rolled-back, corrupt, temporary and foreign-worktree records, includes safe relative affected paths and a next action, and never removes, replays or marks a record successful.
 - Exit 0 with `ok: true` whenever the state could be read, including when the stack is not installed, a gate is off or a record is invalid. Exit 1 with `ok: false` and an `error` string when it could not: not a git repository, no commit yet, or a malformed config.
 
 ### Upstream watch
@@ -382,6 +386,8 @@ Gates read `.dfwsc/config.json` under `safety`. A new install writes explicit va
 
 `safety.protectedBranches` is an array of non-empty branch names that direct pushes may not update. It only adds to `main`, `master` and the push remote's default branch; it never removes them, and a malformed value blocks every `git push` until fixed. The remote's default branch is read from the local `refs/remotes/<remote>/HEAD` (for the push remote, falling back to `origin`); pushes by URL or path use only `main`, `master` and the config list. If that ref is unset (a manually added remote) a named push to a non-`main`/`master` default branch is allowed, so run `git remote set-head origin -a` or list the branch in `safety.protectedBranches`. That is different from a probe error (git missing, timeout, or any failure other than "unset"): a push that needs the probe is then denied, naming the cause. Refspecs with a wildcard or other non-literal destination (`refs/heads/*:refs/heads/*`) are denied. If the directory the push runs in cannot be resolved (dynamic `cd`/`-C`, `GIT_DIR`) a push that needs the probe is denied with that cause; a leading `~`/`~/` in `cd`/`-C` is expanded, and URL-remote or tags-only pushes need no directory. `git push --all` and `--mirror` are always blocked because they update the default branch.
 
+`safety.requireLinkedWorktree` rules: in the primary checkout (or on the default branch) every mutating Git command is denied, including `git worktree remove|prune|move|repair|lock|unlock` and `git remote add|rm|remove|rename|set-url|…`; the only exception is `git worktree add`, whose destination must be a literal direct child of `<primary>/worktrees/` (no variables or substitutions, never inside the repository's git directory). Read-only commands (`git status`, `log`, `diff`, `worktree list`, `remote -v`, …) are always allowed. File edits are judged by the worktree that holds the target: an edit in the primary checkout is denied, and so is a symlink that resolves into the primary checkout or another repository; a symlink inside a linked worktree that resolves inside that same worktree (for example `CLAUDE.md` -> `AGENTS.md`) is allowed.
+
 Config is found at the git toplevel of the working directory first, then the main worktree root, then the project root. A config that exists but is not valid JSON blocks mutating Git and `gh pr` commands until fixed.
 
 Explicit malformed policy values also use that failure behavior; missing optional
@@ -423,7 +429,12 @@ The gates guard against agent mistakes and common wrappers, not deliberate obfus
   - Grammar: commands joined by `&&`, `;`, newline, or `|` into `head`, `tail`, `wc`, `cat`, `grep` or `rg`; bare, single-quoted or double-quoted words; `2>&1` and redirects to `/dev/null`; one quoted heredoc fed to `git commit -F -` or `gh ... --body-file -`. Substitutions, variables, globs, backslashes outside single quotes, tabs, `!`, glued quotes (`'it'\''s'`), `||`, `&`, groups, nested shells and any other redirect are not recognised.
   - Still denied when the text names a guarded command: `git commit -m "$(cat <<'EOF' ...)"` (use `git commit -F - <<'EOF'`), `npm test && git commit -m "..."` and `git commit -m "..." && git push` (run them as separate commands), and writing a file through the shell (use the editor tool).
   - It assumes `bash`, `zsh` or `sh`, and trusts what was set up before the command: Git config and hooks, `PATH`, shell aliases and functions. A hook or config that executes a commit message is not detected.
-- The secrets gate skips values that are wholly a variable or `{env:NAME}` reference, exactly `$(gh auth token)`, an obvious placeholder (`your_token_here`) or a GitHub token whose body counts up in consecutive characters. Other lookups (`pass`, `op read`, `cat <path>`, `gh auth token --hostname ...`) take an argument a literal secret could ride in, so they are still denied. A repeated-character or realistic token is still denied.
+- The secrets gate scans known token families and bounded common credential names (including multi-part names such as `MYSQL_ROOT_PASSWORD`) in quoted JSON and unquoted YAML, INI and environment assignments. It skips values that are wholly a variable or `{env:NAME}` reference, exactly `$(gh auth token)`, an obvious placeholder (`your_token_here`) or a GitHub token whose body counts up in consecutive characters. Comments, URL/function expressions and ordinary code lines are not credential assignments. Other lookups (`pass`, `op read`, `cat <path>`, `gh auth token --hostname ...`) take an argument a literal secret could ride in, so they are still denied. A repeated-character or realistic token is still denied.
+- Secret scans read the content of nonignored untracked text files up to 1 MB. Nested repositories (listed by Git as `dir/`), binary files, files over 1 MB and unreadable files are skipped, not refused: their content is not scanned, but their names still go through the `.env`/key-file name rules. A scan that cannot run at all (failed `git diff`/`ls-files`, a configured external diff driver) still refuses the commit. Git diff scans disable external command drivers with `--no-ext-diff` and `--no-textconv`; no `diff.<driver>.external` configuration key is assumed.
+- The secrets gate does not scan these obfuscations or layouts: lines over 1 MiB (only the first and last halves are scanned); multi-line values (backslash continuations, YAML block scalars, a value on the next line); shell-escaped blanks inside a value; values glued to a command substitution `$(...)`; values that start with `{`, `[` or `(`; credentials embedded in unquoted URLs; and string concatenation of short pieces.
+- A backtick value that reads as a shell command (a lower-case word followed by arguments, such as `gh auth token`) is treated as command substitution and allowed, so a space-separated passphrase in backticks that starts with a lower-case word is not caught.
+- A credential value longer than 512 characters is denied even when it is benign, because only the first 512 characters of a value are judged.
+- The secrets gate does not deny unresolved segments.
 
 - `eval "$X"` and `bash -c "$(...)"` with no literal `git`/`gh` text are not inspected.
 - Script files (`sh x.sh`, `source`, `sh < file`) are not read.
@@ -472,6 +483,13 @@ worktree), or `.dfwsc/recovery` outside Git, with an ignore-all file. They conta
 original bytes, hashes and intended outputs before mutation; keep them private.
 The ten most recent terminal operations are retained; pending journals are not
 pruned. Pending/completed/rolled-back status distinguishes interrupted work.
+Outside Git, journals carry no worktree identity and are reported normally. Inside
+Git, an identity-less (legacy) journal is informational when terminal and needs
+attention when pending; `rollback
+--operation UUID` still restores only managed paths and only on the recorded root.
+A stale `*.tmp` file is an interrupted journal write with no operation ID: rollback
+cannot use it, nothing removes it automatically, and `doctor`/`status` report it as
+pending until you confirm no installer runs and delete that file yourself.
 An existing lock is never removed merely because it is old: inspect its owner and
 confirm no installer is running before manually clearing the exact lock.
 

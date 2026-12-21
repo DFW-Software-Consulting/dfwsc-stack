@@ -43,23 +43,40 @@ function observationPath(root, host) {
 // Explicit local diagnostic import, never called by hooks. The caller supplies
 // real session evidence; an assertion here is not authenticated host attestation.
 export function recordObservation(root, observation) {
-  if (!observation || !hosts.includes(observation.host) || typeof observation.session !== 'string' || !observation.session.trim() || !['simulation', 'live-session-report'].includes(observation.source) || !['cli', 'desktop'].includes(observation.surface) || !observation.capabilities || typeof observation.capabilities !== 'object' || Array.isArray(observation.capabilities)) throw new Error('Invalid activation observation.');
+  const allowed = new Set(['host', 'session', 'surface', 'source', 'capabilities']);
+  if (!observation || Object.keys(observation).some(key => !allowed.has(key)) || !hosts.includes(observation.host) || typeof observation.session !== 'string' || !observation.session.trim() || !['simulation', 'live-session-report'].includes(observation.source) || !['cli', 'desktop'].includes(observation.surface) || !observation.capabilities || typeof observation.capabilities !== 'object' || Array.isArray(observation.capabilities)) throw new Error('Invalid activation observation.');
   for (const [capability, result] of Object.entries(observation.capabilities)) {
-    if (!capability || !['observed', 'unverified', 'unavailable'].includes(result?.status) || typeof result.evidence !== 'string' || !result.evidence.trim()) throw new Error('Each capability needs an explicit status and evidence reference.');
+    if (!capability || Object.keys(result ?? {}).some(key => !['status', 'evidence'].includes(key)) || !['observed', 'unverified', 'unavailable'].includes(result?.status) || typeof result.evidence !== 'string' || !result.evidence.trim() || result.evidence.length > 512) throw new Error('Each capability needs an explicit status and redacted evidence reference.');
   }
-  const record = { schemaVersion: 1, ...observation, ...activationIdentity(root), observedAt: new Date().toISOString() };
-  atomicEvidence(observationPath(root, observation.host), record);
+  const record = { schemaVersion: 1, host: observation.host, session: observation.session, surface: observation.surface, source: observation.source, capabilities: Object.fromEntries(Object.entries(observation.capabilities).map(([name, result]) => [name, { status: result.status, evidence: result.evidence }])), ...activationIdentity(root), observedAt: new Date().toISOString() };
+  const path = observationPath(root, observation.host);
+  let records = [];
+  if (existsSync(path)) {
+    try {
+      const prior = JSON.parse(readFileSync(path, 'utf8'));
+      records = Array.isArray(prior) ? prior : Array.isArray(prior?.observations) ? prior.observations : prior?.schemaVersion === 1 ? [prior] : [];
+    } catch { records = []; }
+  }
+  const key = item => `${item.host}|${item.session}|${item.surface}|${item.source}`;
+  records = records.filter(item => key(item) !== key(record));
+  atomicEvidence(path, { schemaVersion: 1, observations: [...records, record].slice(-32) });
   return record;
 }
 export function activationStatus(root, host, { session, surface } = {}) {
   try {
     const identity = activationIdentity(root), path = observationPath(root, host);
     if (!existsSync(path)) return { status: 'unverified', detail: 'Configured files alone do not establish activation.' };
-    const record = JSON.parse(readFileSync(path, 'utf8'));
-    if (record.schemaVersion !== 1 || record.host !== host || !record.session || !record.surface || !Number.isFinite(Date.parse(record.observedAt)) || !record.capabilities) return { status: 'unverified', detail: 'Invalid observation record.' };
+    const stored = JSON.parse(readFileSync(path, 'utf8'));
+    const records = Array.isArray(stored) ? stored : Array.isArray(stored?.observations) ? stored.observations : [stored];
+    const candidates = records.filter(item => item?.host === host);
+    const matching = session && surface ? candidates.filter(item => item.session === session && item.surface === surface) : candidates;
+    const record = matching.sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
+    if (!record || record.schemaVersion !== 1 || record.host !== host || !record.session || !record.surface || !Number.isFinite(Date.parse(record.observedAt)) || !record.capabilities) return { status: 'unverified', detail: 'Invalid observation record.' };
     if (Object.keys(identity).some(key => record[key] !== identity[key])) return { status: 'stale', detail: 'Project, implementation or config changed.' };
     if (record.source === 'simulation') return { status: 'simulated', detail: 'Simulation does not certify host activation.' };
     if (record.source !== 'live-session-report' || !session || !surface || record.session !== session || record.surface !== surface) return { status: 'unverified', detail: 'Observation is not from the requested current host/session/surface.' };
+    const capabilities = Object.values(record.capabilities);
+    if (!capabilities.some(item => item?.status === 'observed')) return { status: 'unverified', capabilities: record.capabilities, detail: 'No capability was actually observed in the current caller report.' };
     return { status: 'observed', capabilities: record.capabilities, detail: 'Caller-reported live session observation, not authenticated certification.' };
   } catch (error) { return { status: 'unavailable', detail: error.message }; }
 }

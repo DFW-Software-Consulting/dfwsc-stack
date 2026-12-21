@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { loadConfig } from '../templates/.dfwsc/hooks/lib/config.mjs';
 import { receiptStatus, evidencePath } from '../templates/.dfwsc/hooks/lib/evidence.mjs';
 import { verificationStatus } from '../templates/.dfwsc/hooks/lib/git.mjs';
+import { recoveryStatus } from './recovery.mjs';
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const manifestName = '.dfwsc/install-manifest.json';
@@ -51,6 +52,7 @@ function safeStatus(target) {
 
   const publication = verificationStatus(root, config.content);
   const worktree = receiptStatus(root, config.content, 'worktree');
+  const recovery = recoveryStatus(root);
   // HEAD moving while the records were checked would pair them with the wrong commit.
   const after = git(root, ['rev-parse', '--verify', 'HEAD']);
   if (after.status !== 0 || after.stdout.trim() !== head.stdout.trim()) throw new Error('HEAD changed while the records were being checked; run status again.');
@@ -76,6 +78,7 @@ function safeStatus(target) {
       publication: { valid: publication.ok, recordVersion: recordVersion(root, 'publication', [1, 2]), reason: publication.reason },
       worktree: { valid: worktree.ok, recordVersion: recordVersion(root, 'worktree', [2]), reason: worktree.reason },
     },
+    recovery,
   };
 }
 
@@ -98,7 +101,8 @@ export function statusProject(target) {
   try {
     return safeStatus(target);
   } catch (error) {
-    return { ok: false, command: 'status', schemaVersion: 1, stackVersion: version, error: error.message };
+    const message = String(error.message ?? error).replaceAll(resolve(target), '<target>');
+    return { ok: false, command: 'status', schemaVersion: 1, stackVersion: version, error: message };
   } finally {
     for (const [name, value] of saved) {
       if (value === undefined) delete process.env[name];

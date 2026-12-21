@@ -15,7 +15,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { validateConfig } from '../templates/.dfwsc/hooks/lib/validate-config.mjs';
 import { atomicEvidence, evidencePath, sourceIdentity } from '../templates/.dfwsc/hooks/lib/evidence.mjs';
 import { runCheck } from './check-runner.mjs';
-import { applyTransaction, managedName, withInstallerLock } from './recovery.mjs';
+import { applyTransaction, managedName, needsAttention, recoveryStatus, withInstallerLock } from './recovery.mjs';
 import { activationStatus } from './activation.mjs';
 import {
   CODEX_TRUST_NOTICE,
@@ -181,7 +181,9 @@ function walk(directory, prefix = '') {
     if (entry.isSymbolicLink()) throw new Error(`Templates must not contain symlinks: ${entry.name}`);
     const name = `${prefix}${entry.name}`;
     if (entry.isDirectory()) return walk(join(directory, entry.name), `${name}/`);
-    return entry.isFile() ? [[name, readFileSync(join(directory, entry.name))]] : [];
+    if (!entry.isFile()) return [];
+    if (!managedName(name)) throw new Error(`Template path is outside managed-name policy: ${name}`);
+    return [[name, readFileSync(join(directory, entry.name))]];
   });
 }
 
@@ -410,6 +412,13 @@ export function doctorProject(target) {
     check('node', Number(process.versions.node.split('.')[0]) >= 20, process.versions.node);
     const manifest = loadManifest(root);
     check('manifest', Boolean(manifest), manifestName);
+    try {
+      const recovery = recoveryStatus(root);
+      const attention = recovery.records.filter(needsAttention);
+      check('recovery records', attention.length === 0, attention.length ? 'Corrupt, foreign or legacy recovery records require manual inspection; see `dfwsc-stack status` for next actions.' : recovery.state === 'pending' ? 'Pending or temporary recovery data requires review before another install; see `dfwsc-stack status` for next actions.' : 'Recovery records are readable.');
+    } catch {
+      check('recovery records', false, 'Recovery records are unavailable or unsafe; no recovery action was attempted.');
+    }
     const config = read(root, configName);
     const parsedConfig = config ? parseJson(config, configName) : null;
     const validation = validateConfig(parsedConfig);

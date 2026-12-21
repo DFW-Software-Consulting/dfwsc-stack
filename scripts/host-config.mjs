@@ -231,11 +231,6 @@ function updateEdits(text, host, event, found) {
       if (text.slice(node.start, node.end) !== next) edits.push([node.start, node.end, next]);
     }
   }
-  if (found.hooks.children.length === 1 && want.matcher) {
-    const matcher = member(found.group, 'matcher')?.node;
-    const next = JSON.stringify(want.matcher);
-    if (matcher && text.slice(matcher.start, matcher.end) !== next) edits.push([matcher.start, matcher.end, next]);
-  }
   return edits;
 }
 
@@ -287,6 +282,9 @@ export function mergeHostFile(host, text, name = HOSTS[host].path) {
       if (!found) {
         next = insertChild(next, eventMember.node, null, desiredGroup(host, event), style);
         continue;
+      }
+      if (event === 'PreToolUse' && !matcherCovers(host, member(found.group, 'matcher')?.node?.value)) {
+        return { ok: false, reason: `${name} has an incompatible user-owned PreToolUse matcher; refusing to widen it.` };
       }
       for (const [start, end, insert] of updateEdits(next, host, event, found).sort((x, y) => y[0] - x[0])) {
         next = splice(next, start, end, insert);
@@ -352,6 +350,20 @@ export function scanLeftovers(text) {
   return found;
 }
 
+function matcherCovers(host, matcher) {
+  if (matcher === undefined || matcher === '' || matcher === '*' || matcher === '.*' || matcher === HOSTS[host].preToolMatcher) return true;
+  if (typeof matcher !== 'string') return false;
+  try {
+    const expression = new RegExp(`^(?:${matcher})$`);
+    const required = host === 'claude'
+      ? ['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Read', 'Agent', 'Task', 'mcp__probe']
+      : ['Bash', 'apply_patch', 'Agent', 'mcp__probe'];
+    return required.every(tool => expression.test(tool));
+  } catch {
+    return false;
+  }
+}
+
 /** Health of our entries in a host file: { status: 'ok' | 'missing' | 'modified' | 'invalid', detail }. */
 export function inspectHostFile(host, text) {
   const value = parse(text);
@@ -371,7 +383,7 @@ export function inspectHostFile(host, text) {
       problems.push(`${event} entry modified`);
     }
     const group = groups.find((g) => Array.isArray(g?.hooks) && g.hooks.includes(match));
-    if (match && event === 'PreToolUse' && ![HOSTS[host].preToolMatcher, '*', '.*'].includes(group?.matcher)) {
+    if (match && event === 'PreToolUse' && !matcherCovers(host, group?.matcher)) {
       problems.push(`${event} matcher modified or missing`);
     }
     if (match && event !== 'PreToolUse' && group?.matcher !== undefined) {

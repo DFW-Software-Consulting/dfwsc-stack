@@ -3,12 +3,16 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, relative, sep } from 'node:path';
 import { reverseHostFile } from './host-config.mjs';
+import { isManagedTemplatePath } from './distribution-contract.mjs';
+import { worktreeIdentity } from '../templates/.dfwsc/hooks/lib/git.mjs';
 
 const hash = bytes => bytes === null ? null : createHash('sha256').update(bytes).digest('hex');
-export function managedName(name) {
-  return typeof name === 'string' && !name.includes('\\') && !name.split('/').some(p => !p || p === '.' || p === '..')
-    && /^(?:\.dfwsc\/(?:hooks\/.+|config\.json|install-manifest\.json|THIRD-PARTY-NOTICES\.md)|\.(?:opencode|claude|agents)\/skills\/dfwsc(?:-[a-z-]+)?\/.+|\.opencode\/(?:plugins\/dfwsc-safety\/.+|commands\/dfwsc\.md|agents\/dfwsc-reviewer\.md)|\.claude\/(?:agents\/dfwsc-reviewer\.md|settings\.json)|\.codex\/(?:agents\/dfwsc-reviewer\.toml|hooks\.json)|opencode\.json)$/.test(name);
-}
+export const managedName = isManagedTemplatePath;
+const terminalStates = new Set(['completed', 'rolled-back']);
+const journalName = /^[a-f0-9-]{36}\.json$/;
+// Journals are written as <operation>.json.<random-uuid>.tmp; retain the older
+// <operation>.<random-id>.tmp shape for interrupted upgrades.
+const tempJournalName = /^[a-f0-9-]{36}(?:\.json)?\.[a-f0-9-]{8,}(?:-[a-f0-9-]{4,})?\.tmp$/;
 export function guardedPath(root, name) {
   if (!managedName(name)) throw new Error(`Unsafe or unowned managed path: ${name}`);
   const path = resolve(root, name), rel = relative(root, path);
@@ -24,6 +28,84 @@ export function guardedPath(root, name) {
 function storage(root) {
   const r = spawnSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: root, encoding: 'utf8', timeout: 10000 });
   return r.status === 0 ? join(r.stdout.trim(), 'dfwsc-installer') : join(root, '.dfwsc/recovery');
+}
+function identityFor(root) {
+  return worktreeIdentity(root);
+}
+function sameIdentity(expected, actual) {
+  if (!expected || !actual) return expected === actual;
+  return ['root', 'gitDir', 'commonDir'].every(key => expected[key] === actual[key]);
+}
+function readOnlyDirectory(path) {
+  if (!existsSync(path)) return false;
+  let current = path;
+  while (true) {
+    const stat = lstatSync(current);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error('Unsafe recovery directory.');
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return true;
+}
+function ownerState(directory) {
+  const lock = join(directory, 'lock');
+  let stat;
+  try { stat = lstatSync(lock); } catch (error) { if (error.code === 'ENOENT') return { state: 'absent' }; throw error; }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) return { state: 'unknown', detail: 'unsafe lock' };
+  try {
+    const owner = JSON.parse(readFileSync(join(lock, 'owner.json'), 'utf8'));
+    if (!Number.isInteger(owner.pid) || owner.pid <= 0) return { state: 'unknown', detail: 'invalid owner' };
+    try { process.kill(owner.pid, 0); return { state: 'alive', stale: false }; }
+    catch (error) { return error.code === 'ESRCH' ? { state: 'dead', stale: true } : { state: 'unknown', stale: false }; }
+  } catch { return { state: 'unknown', detail: 'unreadable owner' }; }
+}
+function safeRecord(value, id, root, currentIdentity) {
+  if (!value || value.schemaVersion !== 1 || value.owner !== 'dfwsc-stack' || !Array.isArray(value.entries)) return { operation: id, state: 'corrupt', affectedPaths: [], intendedOutcome: 'unavailable', observedOutcome: 'unavailable', owner: 'unknown', nextAction: 'Do not replay; inspect the journal safely.' };
+  const terminal = terminalStates.has(value.status);
+  const foreign = () => ({ operation: id, state: 'foreign', terminal, affectedPaths: [], intendedOutcome: 'unavailable', observedOutcome: 'unavailable', owner: 'foreign-worktree', nextAction: terminal ? 'No action here; terminal record of another worktree.' : 'Inspect from the owning worktree; do not replay here.' });
+  if (value.root !== root) return foreign();
+  if (!value.identity && value.entries.some(entry => !managedName(entry?.path))) return { operation: id, state: 'corrupt', affectedPaths: [], intendedOutcome: 'unavailable', observedOutcome: 'unavailable', owner: 'unknown', nextAction: 'Do not replay; rollback refuses unmanaged paths. Inspect the journal safely.' };
+  // Outside Git there is no worktree identity to record, so identity-less journals are the normal non-git shape.
+  if (!value.identity && currentIdentity) return { operation: id, state: 'legacy', terminal, affectedPaths: value.entries.map(entry => entry.path), intendedOutcome: 'identity unavailable', observedOutcome: 'identity unavailable', owner: 'unknown', nextAction: terminal ? `No action; ${value.status} legacy record without worktree identity.` : 'Legacy record without worktree identity: do not replay. If it belongs to this checkout, review current hashes, then run rollback with this operation ID (managed paths only).' };
+  if (value.identity && !sameIdentity(value.identity, currentIdentity)) return foreign();
+  const paths = value.entries.map(entry => managedName(entry?.path) ? entry.path : '<redacted>');
+  const state = terminalStates.has(value.status) ? value.status : value.status === 'pending' ? 'pending' : 'corrupt';
+  return {
+    operation: id, state, affectedPaths: paths,
+    intendedOutcome: state === 'pending' ? 'Restore or complete managed files' : state === 'completed' ? 'Managed files installed' : 'Managed files restored',
+    observedOutcome: value.entries.map(entry => entry?.state).every(item => item === 'written') ? 'all writes observed' : 'partial or interrupted',
+    owner: 'dfwsc-stack',
+    nextAction: state === 'pending' ? 'Review current hashes, then run rollback with this operation ID if safe.' : state === 'rolled-back' ? 'No action; rollback is terminal.' : state === 'completed' ? 'No action unless a later change requires rollback.' : 'Do not replay; inspect the journal safely.',
+  };
+}
+/** Corrupt records, and foreign or legacy records that are not terminal, need a human. */
+export const needsAttention = item => item.state === 'corrupt' || (['foreign', 'legacy'].includes(item.state) && !item.terminal);
+export function recoveryStatus(target) {
+  const root = realpathSync(target), directory = storage(root), currentIdentity = identityFor(root);
+  try {
+    if (!readOnlyDirectory(directory)) return { schemaVersion: 1, state: 'clear', lock: { state: 'absent' }, records: [] };
+  } catch (error) {
+    return { schemaVersion: 1, state: 'attention', lock: { state: 'unknown', detail: error.message }, records: [] };
+  }
+  const records = [];
+  const lock = ownerState(directory);
+  for (const name of readdirSync(directory).sort()) {
+    if (name === 'lock' || name === '.gitignore') continue;
+    const path = join(directory, name);
+    if (tempJournalName.test(name)) {
+      records.push({ operation: name, state: 'temporary', affectedPaths: [], intendedOutcome: 'unavailable', observedOutcome: 'unavailable', owner: 'unknown', nextAction: lock.state === 'alive' ? 'An installer is running; wait for it to exit, then re-check status.' : 'Interrupted journal write with no operation ID, so rollback cannot use it. Nothing is replayed or removed automatically; after confirming no installer is running, inspect or delete only this temp file manually.' });
+      continue;
+    }
+    if (!journalName.test(name)) continue;
+    try {
+      if (lstatSync(path).isSymbolicLink() || !lstatSync(path).isFile()) throw new Error('unsafe record');
+      records.push(safeRecord(JSON.parse(readFileSync(path, 'utf8')), name.slice(0, -5), root, currentIdentity));
+    } catch {
+      records.push({ operation: name.slice(0, -5), state: 'corrupt', affectedPaths: [], intendedOutcome: 'unavailable', observedOutcome: 'unavailable', owner: 'unknown', nextAction: 'Do not replay; inspect or remove only through an explicit maintenance action.' });
+    }
+  }
+  return { schemaVersion: 1, state: records.some(needsAttention) ? 'attention' : records.some(item => ['pending', 'temporary'].includes(item.state)) ? 'pending' : 'clear', lock, records: records.slice(-64) };
 }
 function privateDirectory(path) {
   // No symlinked recovery ancestors, including dangling symlinks.
@@ -49,7 +131,7 @@ export function acquireInstallerLock(target) {
     if (error.code === 'EEXIST') throw new Error(`Installer locked: ${lock}. Inspect its owner; never remove a live/unknown lock based on age.`);
     throw error;
   }
-  try { writeFileSync(join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, root, startedAt: new Date().toISOString() }), { mode: 0o600, flag: 'wx' }); }
+  try { writeFileSync(join(lock, 'owner.json'), JSON.stringify({ pid: process.pid, root, identity: identityFor(root), startedAt: new Date().toISOString() }), { mode: 0o600, flag: 'wx' }); }
   catch (error) { rmdirSync(lock); throw error; }
   return { root, directory, release() { unlinkSync(join(lock, 'owner.json')); rmdirSync(lock); } };
 }
@@ -114,7 +196,7 @@ export function applyTransaction(root, operations, { failAfter, removeJournal = 
   privateDirectory(directory);
   const path = join(directory, `${randomUUID()}.json`);
   const journal = {
-    schemaVersion: 1, owner: 'dfwsc-stack', root, status: 'pending', startedAt: new Date().toISOString(),
+    schemaVersion: 1, owner: 'dfwsc-stack', root, identity: identityFor(root), status: 'pending', startedAt: new Date().toISOString(),
     entries: operations.map(operation => {
       const name = guardedPath(root, operation.path), before = read(name), after = operation.content;
       const mode = before === null ? undefined : lstatSync(name).mode & 0o777;
@@ -161,7 +243,11 @@ export function rollbackProject(target, id) {
     if (lstatSync(path).isSymbolicLink()) throw new Error('Symlinked recovery journal.');
     const journal = JSON.parse(readFileSync(path, 'utf8'));
     if (!['pending', 'completed', 'rolled-back'].includes(journal.status)) throw new Error('Unknown recovery status.');
-    if (journal.schemaVersion !== 1 || journal.owner !== 'dfwsc-stack' || journal.root !== root || !Array.isArray(journal.entries)) throw new Error('Invalid recovery ownership metadata.');
+    if (journal.schemaVersion !== 1 || journal.owner !== 'dfwsc-stack' || journal.root !== root || !Array.isArray(journal.entries))
+      throw new Error('Invalid recovery ownership metadata.');
+    // Legacy journals are safe only when their root and every managed path match this target.
+    if (journal.identity && !sameIdentity(journal.identity, identityFor(root))) throw new Error('Invalid recovery ownership metadata.');
+    if (!journal.identity && journal.entries.some(entry => !managedName(entry?.path))) throw new Error('Invalid legacy recovery paths.');
     if (journal.status === 'rolled-back') return { ok: true, action: 'rollback', operation: id, unchanged: true };
     rollback(root, journal, path);
     return { ok: true, action: 'rollback', operation: id };

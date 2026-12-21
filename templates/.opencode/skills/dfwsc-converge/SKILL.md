@@ -36,7 +36,7 @@ worktree or create a fresh isolated one for this task.
 4. Before an authorized push, confirm the remote head still equals the last
    head observed or pushed by this session. If another person moved it, stop.
    Push normally, never amend/force-push, and refresh the single PR review comment.
-5. Run `dfwsc-stack pr-ready --repo <owner>/<repo> --pr <n>` at the latest head.
+5. Run `dfwsc-stack pr-ready --repo <owner>/<repo> --pr <n>` at the latest head and inspect the canonical attribution record. Missing Deck/Craft metadata is explicitly unknown; conflicting, malformed, unavailable or stale attribution cannot authorize readiness.
    Default to `--coderabbit auto`. An override (`required` or `off`) must come from
    an explicit user decision or approved base-commit project instructions, not the
    PR's edited policy. Report that source; never choose off to bypass review.

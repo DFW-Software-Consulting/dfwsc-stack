@@ -38,11 +38,11 @@ test('F3: a later SELECT WHERE cannot bound an earlier DELETE', () => {
 for (const host of ['claude', 'codex']) {
   test(`${host}: matcher and duplicate-key health`, () => {
     const value = JSON.parse(mergeHostFile(host, null).text);
-    for (const matcher of [undefined, 'Bash', 12, '[']) {
+    for (const matcher of ['Bash', 12, '[']) {
       value.hooks.PreToolUse[0].matcher = matcher;
       assert.notEqual(inspectHostFile(host, JSON.stringify(value)).status, 'ok');
     }
-    for (const matcher of ['*', '.*']) {
+    for (const matcher of [undefined, '', '*', '.*']) {
       value.hooks.PreToolUse[0].matcher = matcher;
       assert.equal(inspectHostFile(host, JSON.stringify(value)).status, 'ok');
     }

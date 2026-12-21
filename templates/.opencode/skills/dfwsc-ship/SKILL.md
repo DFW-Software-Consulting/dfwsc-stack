@@ -5,6 +5,8 @@ description: Use when the user asks to ship, open a PR for, or get a finished DF
 
 # DFWSC Ship
 
+The canonical name is `dfwsc-ship`. Users invoke it as `/dfwsc/ship` where command routing supports it, or by saying "ship this". It is the only publication workflow; there is no separate readiness or "green light" flow.
+
 Working-tree receipts (`dfwsc-stack verify-worktree`) are pre-commit evidence only.
 They never replace the clean-HEAD publication stamp from plain `verify`.
 
@@ -19,7 +21,7 @@ Take committed work on a branch to a reviewed, verified, pushed pull request. In
 4. **Pull request.** Reuse the open PR for the branch (`gh pr list --head <branch>`); otherwise `gh pr create` using the repository's PR template.
 5. **PR review.** Load `dfwsc-review` in PR mode with the PR number. It posts one comment, or amends the existing one.
 6. **Fix loop.** For MUST-FIX and SHOULD-FIX findings: fix, commit, verify, push, re-run PR review (amends the same comment). A round is one batch of fixes followed by a re-review. Stop after 2 fix rounds in total and hand back what remains.
-7. **Hosted readiness.** Run `dfwsc-stack pr-ready --repo <owner>/<repo> --pr <n>` after the last push and current-head review. If the trusted installed CLI lacks `pr-ready`, stop not ready; never fetch or install it to bypass the gate. Wait for current-head CI with a background `gh pr checks <n> --watch` when supported, then recheck readiness. Missing checks, approvals, permissions or conflicts mean not ready; report them without rerunning failures until green. CodeRabbit is project-dependent, never an assumed organization policy. Use `--coderabbit auto` by default; `required` or `off` must come from an explicit user decision or approved policy in the base commit's project instructions (read via GitHub at the PR base SHA, not the PR's edited copy). Include that source and flag in the report. Do not override policy to bypass review; absent approval capability is a blocker, not permission to change settings.
+7. **Hosted readiness.** Run `dfwsc-stack pr-ready --repo <owner>/<repo> --pr <n>` after the last push and current-head review. Inspect its canonical attribution record (Deck ID is supplied only with a caller-supplied `--deck-id`, which is format-checked, not verified; never infer it). Conflicting, malformed, unavailable or stale attribution is not publication authorization. If the trusted installed CLI lacks `pr-ready`, stop not ready; never fetch or install it to bypass the gate. Wait for current-head CI with a background `gh pr checks <n> --watch` when supported, then recheck readiness. Missing checks, approvals, permissions or conflicts mean not ready; report them without rerunning failures until green. CodeRabbit is project-dependent, never an assumed organization policy. Use `--coderabbit auto` by default; `required` or `off` must come from an explicit user decision or approved policy in the base commit's project instructions (read via GitHub at the PR base SHA, not the PR's edited copy). Include that source and flag in the report. Do not override policy to bypass review; absent approval capability is a blocker, not permission to change settings.
 8. **Report.** Give the PR URL, head SHA, readiness result, open findings, and checks run. Keep the two-fix-round budget; do not start an unlimited converge or Stop-hook loop.
 
 ## Roles and handoffs
