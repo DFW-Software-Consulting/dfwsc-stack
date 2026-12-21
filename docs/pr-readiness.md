@@ -29,7 +29,7 @@ Each result includes a canonical `attribution` record with `deckId`, repository,
 PR number, head branch, head SHA, source and consistency state. Repository, PR,
 branch and head values come from the requested arguments and authoritative GitHub
 PR fields when present. Deck/Craft metadata is `unknown` unless supplied with
-`--deck-id`; it is never inferred. Conflicting, malformed or stale local/remote
+a caller-supplied `--deck-id` (format-checked, not verified); it is never inferred. Conflicting, malformed or stale local/remote
 evidence is not ready. GitHub lookup failures return an explicit unknown
 attribution in CLI JSON. Local preflight includes diagnostics but does not block
 only because optional Deck metadata is missing.

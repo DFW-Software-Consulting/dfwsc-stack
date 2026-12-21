@@ -4,11 +4,12 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSyn
 import { dirname, resolve } from 'node:path'
 
 // Read-only git probes for the secrets, pr and completion gates.
-export function run(directory, args, timeout = 10_000) {
+export function run(directory, args, timeout = 10_000, input = undefined) {
   const result = spawnSync('git', ['-c', 'core.quotepath=off', ...args], {
     cwd: directory,
     encoding: 'utf8',
     timeout,
+    input,
     maxBuffer: 32 * 1024 * 1024,
     windowsHide: true,
   })
@@ -113,7 +114,8 @@ export function changeSet(directory, { stage = false, tracked = stage, untracked
       const files = list.out.split('\n').filter(Boolean)
       files.forEach((n) => names.add(n))
       if (files.length) {
-        const attrs = run(directory, ['check-attr', 'diff', '--', ...files])
+        // Paths go over stdin: a large change set would overflow the argv limit.
+        const attrs = run(directory, ['check-attr', '--stdin', '-z', 'diff'], 10_000, `${files.join('\0')}\0`)
         if (!attrs.ok) fail('git check-attr diff', attrs)
         else if (hasExternalDiffDriver(directory, attrs.out)) {
           error ??= 'configured external diff driver cannot be used for secret scanning'
@@ -145,9 +147,10 @@ export function changeSet(directory, { stage = false, tracked = stage, untracked
 
 function hasExternalDiffDriver(directory, output) {
   const drivers = new Set()
-  for (const line of output.split('\n')) {
-    const match = /: diff: ([^\s]+)$/.exec(line)
-    if (match && !['unspecified', 'unset'].includes(match[1])) drivers.add(match[1])
+  // `-z` output: path NUL attribute NUL value NUL, repeated.
+  const fields = output.split('\0')
+  for (let i = 2; i < fields.length; i += 3) {
+    if (fields[i] && !['unspecified', 'unset'].includes(fields[i])) drivers.add(fields[i])
   }
   for (const driver of drivers) {
     for (const key of [`diff.${driver}.external`, `diff.${driver}.textconv`]) {

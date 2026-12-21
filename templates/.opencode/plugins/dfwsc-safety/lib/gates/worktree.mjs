@@ -61,6 +61,21 @@ function sameIdentity(a, b) {
 }
 function isDefaultBranch(branch) { return branch === 'main' || branch === 'master' }
 
+// Realpath of the nearest existing ancestor plus the not-yet-created tail, so a
+// symlinked project path compares equal to the realpath-based `allowed` directory.
+function realDestination(path) {
+  const tail = []
+  let current = path
+  while (true) {
+    const real = realpathOrNull(current)
+    if (real) return resolve(real, ...tail)
+    const parent = dirname(current)
+    if (parent === current) return path
+    tail.unshift(current.slice(parent.length).replace(/^[\\/]+/, ''))
+    current = parent
+  }
+}
+
 function constrainedWorktreeAdd(seg, identity) {
   if (!identity || !seg.git || seg.git.sub !== 'worktree' || !seg.git.args.includes('add')) return true
   const args = seg.git.args.slice(seg.git.args.indexOf('add') + 1)
@@ -76,7 +91,7 @@ function constrainedWorktreeAdd(seg, identity) {
   const raw = values[0]
   if (!raw || raw.includes('$') || raw.includes('`') || raw.includes('\\')) return false
   const allowed = resolve(dirname(identity.commonDir), 'worktrees')
-  const destination = resolve(seg.dir, raw)
+  const destination = realDestination(resolve(seg.dir, raw))
   const rel = relative(allowed, destination)
   const inGit = (dir) => { const r = relative(dir, destination); return r === '' || (r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r)) }
   return Boolean(rel && !rel.includes(sep) && rel !== '..' && !rel.startsWith(`..${sep}`)
@@ -125,15 +140,6 @@ function safeTarget(path) {
   if (!real) return null
   return real
 }
-function primaryOf(dir, git) {
-  const real = safeTarget(dir)
-  if (!real) return null
-  const identity = identityFor(git, real)
-  if (identity) return identity.gitDir === identity.commonDir
-  const inside = typeof git.isInsideRepo === 'function' ? git.isInsideRepo(real) : true
-  return inside === false ? false : null
-}
-
 export function inspectWorktreeEdit(event, config, git) {
   const { directory } = event
   if (!directory || config.value.safety?.requireLinkedWorktree !== true || !editTools.includes(event.tool)) return null

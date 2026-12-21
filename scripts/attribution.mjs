@@ -87,7 +87,7 @@ export function githubAttribution({ repo, pr, pull, deckId = null, cwd = null })
   if (!branch) diagnostics.push('GitHub PR did not provide an authoritative head branch.');
   if (checkedDeckId == null) diagnostics.push('Deck ID is unknown; no authoritative Deck/Craft metadata source is configured.');
   return attributionRecord({ repository: repo, headRepository: remoteRepo, pr, branch, headSha: pull.head.sha, deckId: checkedDeckId,
-    source: checkedDeckId ? 'github-pr+authoritative-input' : 'github-pr', consistency: 'validated', diagnostics });
+    source: checkedDeckId ? 'github-pr+caller-supplied-deck-id' : 'github-pr', consistency: 'validated', diagnostics });
 }
 
 export function localAttribution(root, { base = null } = {}) {

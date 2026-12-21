@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { hash } from './config.mjs'
 import { pushState } from './git-state.mjs'
 import { receiptStatus } from './evidence.mjs'

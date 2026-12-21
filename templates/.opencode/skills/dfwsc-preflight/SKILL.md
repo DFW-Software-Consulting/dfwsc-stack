@@ -11,7 +11,7 @@ No commit, push, issue, PR, deploy or merge is authorized by this method.
    `dfwsc-stack preflight --base <confirmed-base-ref>` for a range inventory.
    Without an explicit base the helper requires local `origin/HEAD`; do not guess
    when unset. Validate the base commit and merge-base; stop if either fails.
- 2. Review committed changes from that merge-base, staged/unstaged changes and
+2. Review committed changes from that merge-base, staged/unstaged changes and
    relevant untracked files. The helper inventories, not reviews, them. Its JSON
    includes attribution diagnostics; missing optional Deck/Craft metadata remains
    unknown and does not block local preflight.
