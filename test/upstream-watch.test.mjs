@@ -193,7 +193,9 @@ test('403 retry-after is classified as rate-limit', async (t) => {
     ? response({ message: 'slow down' }, 403, { 'retry-after': '30' })
     : response([]);
   const report = await inspectUpstreams({ cwd, configPath: join(cwd, '.github-upstreams.json'), baselinePath: 'baseline.json', fetchImpl, env: { CRAFTSTACK_GITHUB_TOKEN: 'x' } });
-  assert.equal(report.results.find((result) => result.id === 'craft').state, 'rate-limit');
+  const craft = report.results.find((result) => result.id === 'craft');
+  assert.equal(craft.state, 'rate-limit');
+  assert.equal(craft.reason, undefined);
 });
 
 test('401 is classified as auth error', async (t) => {

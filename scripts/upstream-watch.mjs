@@ -60,7 +60,7 @@ function errorResult(item, error) {
       ? 'compare-diverged-or-not-found'
       : error.httpStatus === 404
         ? 'not-found'
-        : error.message === 'auth' || error.httpStatus === 403
+        : error.message === 'auth'
           ? 'auth-unavailable'
           : undefined;
   return {
