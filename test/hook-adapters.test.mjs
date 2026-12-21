@@ -92,18 +92,44 @@ for (const host of ['claude', 'codex']) {
     const root = repo({ delegation: { tier: 'high' } });
     try {
       const [own, other] = host === 'claude' ? ['Fable', 'Astra'] : ['Astra', 'Fable'];
-      const allowed = run(host, {
-        cwd: root, tool_name: 'Agent', tool_input: { model: own, subagent_type: 'reviewer', prompt: 'review' },
+      const call = (dir, model) => run(host, {
+        cwd: dir, tool_name: 'Agent', tool_input: { model, subagent_type: 'reviewer', prompt: 'review' },
         hook_event_name: 'PreToolUse', session_id: 's1',
-      }, root);
-      assert.equal(allowed.status, 0, allowed.stderr);
-      assert.match(allowed.stderr, new RegExp(`Delegating: reviewer → ${own} \\(high\\)`));
-      const canonical = run(host, {
-        cwd: root, tool_name: 'Agent', tool_input: { model: own.toLowerCase(), subagent_type: 'reviewer', prompt: 'review' },
-        hook_event_name: 'PreToolUse', session_id: 's1',
-      }, root);
-      assert.equal(canonical.status, 0, canonical.stderr);
-      assert.match(canonical.stderr, new RegExp(`Delegating: reviewer → ${own} \\(high\\)`));
+      }, dir);
+      const reason = out => JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
+      if (host === 'claude') {
+        for (const model of [own, own.toLowerCase()]) {
+          const allowed = call(root, model);
+          assert.equal(allowed.status, 0, allowed.stderr);
+          assert.match(allowed.stderr, new RegExp(`Delegating: reviewer → ${own} \\(high\\)`));
+        }
+      } else {
+        // Codex runs only the bare standard slug: its high model is not runnable, written either way.
+        for (const model of [own, own.toLowerCase()]) {
+          const denied = call(root, model);
+          assert.match(reason(denied), /high tier cannot run on Codex.*"Astra".*"gpt-5\.6-sol"/);
+          assert.equal(denied.stderr, '');
+        }
+        // The same request is fine when the configured tier is standard and the model is the bare slug.
+        const standardRoot = repo({ delegation: { tier: 'standard' } });
+        try {
+          const ok = call(standardRoot, 'gpt-5.6-sol');
+          assert.equal(ok.stdout, '');
+          assert.match(ok.stderr, /Delegating: reviewer → openai-codex\/gpt-5\.6-sol \(standard\)/);
+        } finally { rmSync(standardRoot, { recursive: true, force: true }); }
+        // Under an override to Fable, Codex's paired member Astra is still not runnable.
+        const overrideRoot = repo({ delegation: { overrides: { reviewer: 'Fable' } } });
+        try {
+          assert.match(reason(call(overrideRoot, 'Astra')), /high tier cannot run on Codex.*"Astra"/);
+        } finally { rmSync(overrideRoot, { recursive: true, force: true }); }
+        // A bare small-tier slug is not runnable either.
+        const smallRoot = repo({ delegation: { tier: 'small' } });
+        try {
+          const denied = call(smallRoot, 'subq-savant-1.4-free');
+          assert.match(reason(denied), /small tier cannot run on Codex.*"opencode-go\/subq-savant-1\.4-free"/);
+          assert.equal(denied.stderr, '');
+        } finally { rmSync(smallRoot, { recursive: true, force: true }); }
+      }
       const crossed = run(host, {
         cwd: root, tool_name: 'Agent', tool_input: { model: other.toLowerCase(), subagent_type: 'reviewer', prompt: 'review' },
         hook_event_name: 'PreToolUse', session_id: 's1',

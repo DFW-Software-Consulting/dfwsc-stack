@@ -297,9 +297,10 @@ export function resolveConfigDelegation(config = {}, request = {}, { host } = {}
   // An explicit model from the other side of a pair is not the host's own: it cannot run here, so it is not enforceable
   // and `pair` names the host's member of that tier for the deny hint.
   const pair = !incompatible && requestedModel && pairedModel(requestedModel, host) !== requestedModel ? pairedModel(requestedModel, host) : null
-  // Codex runs only bare slugs: an explicit provider-prefixed model (`openai-codex/gpt-5.6-sol`) is not runnable there.
-  const prefixedOnCodex = host === 'codex' && Boolean(requestedModel) && requested.includes('/')
-  return { ...resolved, valid: true, compatible: !incompatible, enforceable: Boolean(requestedModel && !pair && !prefixedOnCodex) || hostPinned, ...(pair ? { pair, requestedModel } : {}), ...(reason ? { reason } : {}) }
+  // Codex runs only the bare standard slug (`gpt-5.6-sol`): any other explicit model (the provider-prefixed form, or a
+  // high or small member) is not runnable there, so it is not enforceable.
+  const unrunnableOnCodex = host === 'codex' && Boolean(requestedModel) && !(requestedModel === HOST_TIER_MODELS.codex?.standard && !requested.includes('/'))
+  return { ...resolved, valid: true, compatible: !incompatible, enforceable: Boolean(requestedModel && !pair && !unrunnableOnCodex) || hostPinned, ...(pair ? { pair, requestedModel } : {}), ...(reason ? { reason } : {}) }
 }
 
 export function delegationNotice(resolved) {
