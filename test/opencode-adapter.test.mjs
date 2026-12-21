@@ -91,10 +91,10 @@ test('subagent: OpenCode injects a providerID/modelID default and refuses bare p
     assert.equal(small.input.model, 'opencode-go/subq-savant-1.4-free');
     writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, delegation: { tier: 'high' } }));
     const high = { tool: 'subagent', input: { agent: 'worker' } };
-    assert.match(await run(high), /"Astra" is not a providerID\/modelID value/);
+    assert.match(await run(high), /high tier cannot run on OpenCode.*resolved "Astra".*standard or small tier/);
     assert.equal(Object.hasOwn(high.input, 'model'), false);
     const explicit = { tool: 'subagent', input: { agent: 'worker', model: 'Fable' } };
-    assert.match(await run(explicit), /"Fable" is not a providerID\/modelID value/);
+    assert.match(await run(explicit), /high tier cannot run on OpenCode.*resolved "Fable".*standard or small tier/);
     writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, delegation: { tier: 'standard' } }));
     assert.equal(await run({ tool: 'subagent', input: { agent: 'worker', model: 'openai-codex/gpt-5.6-sol' } }), null);
   } finally {
@@ -113,7 +113,7 @@ test('subagent: OpenCode denies a configured bare override rather than injecting
     }));
     const run = await harness(root);
     const event = { tool: 'subagent', input: { agent: 'worker' } };
-    assert.match(await run(event), /"Fable" is not a providerID\/modelID value/);
+    assert.match(await run(event), /high tier cannot run on OpenCode.*resolved "Fable".*standard or small tier/);
     assert.equal(Object.hasOwn(event.input, 'model'), false);
     const conflict = { tool: 'subagent', input: { agent: 'worker', model: 'Haiku' } };
     assert.match(await run(conflict), /conflicts with the configured delegation override/);
@@ -154,7 +154,7 @@ test('subagent: a bare Codex slug is forwarded as the canonical providerID/model
     }));
     const run = await harness(root);
     const event = { tool: 'subagent', input: { subagent_type: 'general', model: 'astra' } };
-    assert.match(await run(event), /"Astra" is not a providerID\/modelID value/);
+    assert.match(await run(event), /high tier cannot run on OpenCode.*resolved "Astra".*standard or small tier/);
     assert.equal(event.input.model, 'astra');
     const bare = { tool: 'subagent', input: { subagent_type: 'general', model: 'GPT-5.6-SOL' } };
     writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, delegation: { tier: 'standard' } }));
@@ -281,6 +281,8 @@ test('reviewer: frontmatter holds only description, mode and permissions; non-de
   const duplicate = reviewerTemplate.replace(/\n---\n/, '\npermissions:\n  - action: shell\n    resource: "*"\n    effect: allow\n---\n');
   assert.deepEqual(reviewerPolicyProblems(agentPermissions(duplicate)), []);
   assert.deepEqual(reviewerFrontmatterProblems(duplicate), ['duplicate frontmatter key permissions']);
+  // OpenCode rejects bare model names, so even the Claude pin `Sonnet` is not allowed on its reviewer.
+  assert.deepEqual(reviewerFrontmatterProblems(reviewerTemplate.replace('mode: subagent\n', 'mode: subagent\nmodel: Sonnet\n')), ['pins model; routing belongs in personal configuration']);
   assert.deepEqual(reviewerFrontmatterProblems(reviewerTemplate.replace('mode: subagent\n', 'mode: subagent\nmode: primary\n')), ['duplicate frontmatter key mode']);
   const base = agentPermissions(reviewerTemplate);
   const ask = [...base, { action: 'webfetch', resource: 'https://unprobed.invalid/*', effect: 'ask' }];

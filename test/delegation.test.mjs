@@ -327,6 +327,34 @@ test('model-less requests of every role resolve to the calling host\'s own model
   assert.equal(resolveConfigDelegation({ delegation: { tier: 'high' } }, { subagent_type: 'worker', model: 'Fable' }, { host: 'codex' }).model, 'Fable')
 })
 
+test('a configured model resolves through cross-host pairing without changing tier', () => {
+  const resolve = (delegation, host, request = { subagent_type: 'worker' }) => resolveConfigDelegation({ delegation }, request, { host })
+  // Other host's model maps to the calling host's pair in the same tier.
+  for (const [host, configured, tier, model] of [
+    ['codex', 'Fable', 'high', 'Astra'],
+    ['codex', 'Sonnet', 'standard', 'openai-codex/gpt-5.6-sol'],
+    ['codex', 'Haiku', 'small', 'opencode-go/subq-savant-1.4-free'],
+    ['claude', 'Astra', 'high', 'Fable'],
+    ['claude', 'openai-codex/gpt-5.6-sol', 'standard', 'Sonnet'],
+    ['claude', 'opencode-go/subq-savant-1.4-free', 'small', 'Haiku'],
+    ['opencode', 'Sonnet', 'standard', 'openai-codex/gpt-5.6-sol'],
+    ['opencode', 'Haiku', 'small', 'opencode-go/subq-savant-1.4-free'],
+    // The host's own model is honored as written.
+    ['claude', 'Haiku', 'small', 'Haiku'],
+    ['codex', 'gpt-5.6-sol', 'standard', 'openai-codex/gpt-5.6-sol'],
+  ]) {
+    for (const config of [{ model: configured }, { roles: { worker: { model: configured } } }]) {
+      const resolved = resolve(config, host)
+      assert.equal(resolved.model, model, `${host} ${configured}`)
+      assert.equal(resolved.tier, tier, `${host} ${configured}`)
+      assert.equal(resolved.compatible, true)
+    }
+  }
+  // An unknown host keeps the configured model; an explicit request still wins over the configured model.
+  assert.equal(resolve({ model: 'Fable' }, undefined).model, 'Fable')
+  assert.equal(resolve({ model: 'Fable' }, 'codex', { subagent_type: 'worker', model: 'Fable' }).model, 'Fable')
+})
+
 test('a bare Codex model slug is accepted as its provider-prefixed pool member', () => {
   assert.equal(normalizeModel('gpt-5.6-sol'), 'openai-codex/gpt-5.6-sol')
   assert.equal(normalizeModel('GPT-5.6-SOL'), 'openai-codex/gpt-5.6-sol')

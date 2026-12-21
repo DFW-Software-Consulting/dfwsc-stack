@@ -36,7 +36,7 @@ export async function handle(host, raw, { evaluate, load, event: hint } = {}) {
     const { normalize } = await import(adapterFile)
     evaluate ??= (await import('./lib/core.mjs')).evaluate
     load ??= (await import('./lib/config.mjs')).loadConfig
-    const { delegationNotice, normalizeModel, resolveConfigDelegation } = await import('./lib/delegation.mjs')
+    const { HOST_REVIEWER_MODELS, HOST_REVIEWER_PINS, delegationNotice, normalizeModel, resolveConfigDelegation } = await import('./lib/delegation.mjs')
     payload = JSON.parse(raw)
     if (!payload || typeof payload !== 'object') throw new Error('input is not a JSON object')
     stop = stop || payload.hook_event_name === 'Stop'
@@ -63,6 +63,13 @@ export async function handle(host, raw, { evaluate, load, event: hint } = {}) {
       }
     }
     if (delegation && delegation.enforceable === false) {
+      // Codex runs only bare OpenAI slugs: hint the runnable form, and say so when the tier has no such model.
+      const codexSlug = host === 'codex' && delegation.model === HOST_REVIEWER_MODELS.codex ? HOST_REVIEWER_PINS.codex : null
+      const reason = host !== 'codex'
+        ? `Resolved model cannot be enforced; this host cannot inject it, so request model "${delegation.model}" explicitly`
+        : codexSlug
+          ? `Resolved model cannot be enforced; this host cannot inject it, so request model "${codexSlug}" explicitly`
+          : `The ${delegation.tier} tier cannot run on Codex: its model "${delegation.model}" is not a bare OpenAI model slug, and Codex runs only bare OpenAI slugs (the standard tier runs as "${HOST_REVIEWER_PINS.codex}"). Choose the standard tier, or delegate from a host that can run it`
       return {
         code: 0,
         stderr: '',
@@ -70,7 +77,7 @@ export async function handle(host, raw, { evaluate, load, event: hint } = {}) {
           hookSpecificOutput: {
             hookEventName: 'PreToolUse',
             permissionDecision: 'deny',
-            permissionDecisionReason: `[dfwsc-safety:delegation] Resolved model cannot be enforced; this host cannot inject it, so request model "${delegation.model}" explicitly`,
+            permissionDecisionReason: `[dfwsc-safety:delegation] ${reason}`,
           },
         })}\n`,
       }

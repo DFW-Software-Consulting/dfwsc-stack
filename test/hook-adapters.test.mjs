@@ -131,7 +131,7 @@ for (const host of ['claude', 'codex']) {
     try {
       const reason = out => JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
       const omitted = run(host, { cwd: root, tool_name: 'Agent', tool_input: { subagent_type: 'reviewer' }, hook_event_name: 'PreToolUse', session_id: 's1' }, root);
-      assert.match(reason(omitted), /Resolved model cannot be enforced.*"Fable"/);
+      assert.match(reason(omitted), host === 'claude' ? /Resolved model cannot be enforced.*"Fable"/ : /high tier cannot run on Codex.*"Fable"/);
       const explicit = run(host, { cwd: root, tool_name: 'Agent', tool_input: { subagent_type: 'reviewer', model: 'fable' }, hook_event_name: 'PreToolUse', session_id: 's1' }, root);
       assert.equal(explicit.stdout, '');
       assert.match(explicit.stderr, /Delegating: reviewer → Fable \(high\)/);
@@ -163,18 +163,19 @@ for (const host of ['claude', 'codex']) {
     const high = repo({ delegation: { tier: 'high' } });
     try {
       const own = host === 'claude' ? 'Fable' : 'Astra';
-      assert.match(decision(call(high, { subagent_type: 'dfwsc-reviewer' })).permissionDecisionReason, new RegExp(`Resolved model cannot be enforced.*"${own}"`));
+      const highHint = host === 'claude' ? new RegExp(`Resolved model cannot be enforced.*"${own}"`) : /high tier cannot run on Codex.*"Astra".*bare OpenAI slugs.*"gpt-5\.6-sol"/;
+      assert.match(decision(call(high, { subagent_type: 'dfwsc-reviewer' })).permissionDecisionReason, highHint);
       // Model-less non-reviewer calls name the calling host's own model for the tier, never another host's.
-      assert.match(decision(call(high, { subagent_type: 'general-purpose' })).permissionDecisionReason, new RegExp(`request model "${own}" explicitly`));
+      assert.match(decision(call(high, { subagent_type: 'general-purpose' })).permissionDecisionReason, host === 'claude' ? new RegExp(`request model "${own}" explicitly`) : highHint);
     } finally { rmSync(high, { recursive: true, force: true }); }
     const standard = repo({ delegation: { tier: 'standard' } });
     try {
-      assert.match(decision(call(standard, { subagent_type: 'general-purpose' })).permissionDecisionReason, new RegExp(`request model "${pinned.replace(/[./]/g, '\\$&')}" explicitly`));
+      assert.match(decision(call(standard, { subagent_type: 'general-purpose' })).permissionDecisionReason, new RegExp(`request model "${(host === 'claude' ? pinned : 'gpt-5.6-sol').replace(/[./]/g, '\\$&')}" explicitly`));
     } finally { rmSync(standard, { recursive: true, force: true }); }
     const small = repo({ delegation: { tier: 'small' } });
     try {
       const hint = decision(call(small, { subagent_type: 'dfwsc-reviewer' })).permissionDecisionReason;
-      assert.match(hint, host === 'claude' ? /"Haiku"/ : /"opencode-go\/subq-savant-1\.4-free"/);
+      assert.match(hint, host === 'claude' ? /"Haiku"/ : /small tier cannot run on Codex.*"opencode-go\/subq-savant-1\.4-free"/);
     } finally { rmSync(small, { recursive: true, force: true }); }
   });
 

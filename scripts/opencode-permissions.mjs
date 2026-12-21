@@ -88,7 +88,7 @@ export const REVIEWER_PROBES = [
 const REVIEWER_ACTIONS = ['read', 'glob', 'grep'];
 // Only these top-level keys may appear. Anything else (V1 `permission`/`tools` blocks, a model or
 // provider pin, or an unknown key) could change the policy in ways this static check cannot see.
-const REVIEWER_KEYS = ['description', 'mode', 'permissions', 'model'];
+const REVIEWER_KEYS = ['description', 'mode', 'permissions'];
 
 /** Top-level frontmatter keys that are not plain description/mode/permissions. */
 export function reviewerFrontmatterProblems(markdown) {
@@ -100,11 +100,9 @@ export function reviewerFrontmatterProblems(markdown) {
     .map((key) => `duplicate frontmatter key ${key}`);
   const problems = keys
     .filter((key) => !REVIEWER_KEYS.includes(key))
-    .map((key) => (['provider', 'variant'].includes(key)
+    .map((key) => (['provider', 'variant', 'model'].includes(key)
       ? `pins ${key}; routing belongs in personal configuration`
       : `unsupported frontmatter key ${key}`));
-  const model = /^model:\s*(.+)$/m.exec(front[1])?.[1]?.trim();
-  if (model && model !== 'Sonnet') problems.push('pins model; routing belongs in personal configuration');
   return [...duplicates, ...problems];
 }
 

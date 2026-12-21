@@ -111,8 +111,9 @@ export async function setup(ctx) {
       throw new Error(`[dfwsc-safety:delegation] ${delegation.reason ?? 'Unsupported requested model'}`)
     }
     // OpenCode's subagent `model` input only accepts "providerID/modelID[#variant]"; a bare pool name is rejected at run time.
+    // Only the high tier fails this: both its models are bare names. Every other pool member is providerID/modelID.
     if (delegation && !OPENCODE_MODEL.test(delegation.model)) {
-      throw new Error(`[dfwsc-safety:delegation] Resolved model "${delegation.model}" is not a providerID/modelID value, which OpenCode requires for a subagent model; request an approved providerID/modelID model (for example "openai-codex/gpt-5.6-sol") explicitly`)
+      throw new Error(`[dfwsc-safety:delegation] The ${delegation.tier} tier cannot run on OpenCode: its approved models are bare names ("Astra", "Fable"; resolved "${delegation.model}"), and OpenCode requires a providerID/modelID value for a subagent model. Choose the standard or small tier`)
     }
     if (delegation && (delegation.enforceable === false || event.input?.model !== delegation.model)) {
       try {

@@ -70,6 +70,16 @@ function tierForModel(model) {
   return TIERS.find(tier => DELEGATION_POOLS[tier].includes(model)) ?? null
 }
 
+/**
+ * Cross-host pairing: the pools are equivalence pairs (Astra/Fable, openai-codex/gpt-5.6-sol/Sonnet,
+ * opencode-go/subq-savant-1.4-free/Haiku). A model maps to the calling host's member of its own tier, so the tier
+ * never changes; the host's own model maps to itself. Without a known host the model is kept as written.
+ */
+export function pairedModel(model, host) {
+  const tier = tierForModel(model)
+  return (tier && HOST_TIER_MODELS[host]?.[tier]) || model
+}
+
 function modelForTier(tier, preferred) {
   const pool = DELEGATION_POOLS[tier]
   return pool.includes(preferred) ? preferred : pool[0]
@@ -269,9 +279,14 @@ export function resolveConfigDelegation(config = {}, request = {}, { host } = {}
     override: configuredOverride,
   })
   // A model-less request resolves to the calling host's own pool member for the resolved tier, so a deny hint never
-  // names another host's model. Only the reviewer's pinned definition makes that model enforceable; for any other
-  // role, or a tier the pin does not cover, the host's model must be requested explicitly.
-  const hostModel = !incompatible && !requestedModel && !configuredOverride ? HOST_TIER_MODELS[host]?.[resolved.tier] : undefined
+  // names another host's model. A configured `model` (top-level, role, or preset) is resolved the same way, explicitly
+  // through pairing: kept when it is the host's own, mapped to its pair otherwise, never changing tier. Only the
+  // reviewer's pinned definition makes that model enforceable; for any other role, or a tier the pin does not
+  // cover, the host's model must be requested explicitly.
+  const configuredModel = !incompatible && !requestedModel && !configuredOverride ? cleanModel(merged.model) : null
+  const hostModel = incompatible || requestedModel || configuredOverride ? undefined
+    : configuredModel ? pairedModel(configuredModel, host)
+    : HOST_TIER_MODELS[host]?.[resolved.tier]
   if (hostModel) resolved.model = hostModel
   const hostPinned = Boolean(hostModel && role === 'reviewer' && hostModel === HOST_REVIEWER_MODELS[host])
   const reason = overrideConflict ? 'Requested model conflicts with the configured delegation override'
