@@ -31,7 +31,7 @@ function mapPath(path, mappings) {
   }
   return null;
 }
-function request(fetchImpl, path, token, { signal, headers = {}, withHeaders = false } = {}) {
+function request(fetchImpl, path, token, { signal, headers = {}, withHeaders = false, phase = null } = {}) {
   const url = `${API}${path}`;
   return fetchImpl(url, { redirect: 'manual', signal, headers: {
     accept: 'application/vnd.github+json', 'user-agent': 'dfwsc-stack-upstream-watch', ...headers,
@@ -45,6 +45,8 @@ function request(fetchImpl, path, token, { signal, headers = {}, withHeaders = f
       error.httpStatus = response.status;
       error.rateReset = response.headers.get('x-ratelimit-reset') || null;
       error.detail = typeof value?.message === 'string' ? value.message.slice(0, 200) : null;
+      error.requestPath = path;
+      error.phase = phase;
       throw error;
     }
     return withHeaders ? { value, headers: response.headers } : value;
@@ -52,7 +54,22 @@ function request(fetchImpl, path, token, { signal, headers = {}, withHeaders = f
 }
 function errorResult(item, error) {
   const kind = error.message === 'auth' ? 'auth-error' : error.message === 'rate-limit' ? 'rate-limit' : error.message === 'not-found' ? 'unavailable' : 'unavailable';
-  return { id: item.id, repository: item.repository, state: kind, ...(error.name === 'AbortError' ? { reason: 'timeout' } : {}), ...(item.kind === 'craft' && (error.httpStatus === 404 || error.httpStatus === 409) ? { reason: 'compare-diverged-or-not-found' } : {}), ...(error.rateReset ? { rateReset: error.rateReset } : {}) };
+  const reason = error.name === 'AbortError'
+    ? 'timeout'
+    : item.kind === 'craft' && error.phase === 'compare' && (error.httpStatus === 404 || error.httpStatus === 409)
+      ? 'compare-diverged-or-not-found'
+      : error.httpStatus === 404
+        ? 'not-found'
+        : error.message === 'auth' || error.httpStatus === 403
+          ? 'auth-unavailable'
+          : undefined;
+  return {
+    id: item.id, repository: item.repository, state: kind,
+    ...(reason ? { reason } : {}),
+    ...(error.requestPath ? { requestPath: error.requestPath } : {}),
+    ...(error.phase ? { phase: error.phase } : {}),
+    ...(error.rateReset ? { rateReset: error.rateReset } : {}),
+  };
 }
 function timeoutSignal(timeoutMs, clock) {
   const controller = new AbortController();
@@ -75,10 +92,11 @@ function filesFor(compare, item) {
 }
 async function compareAll(fetchImpl, path, token, timer) {
   const separator = path.includes('?') ? '&' : '?';
-  const response = await request(fetchImpl, `${path}${separator}per_page=${COMPARE_PAGE_SIZE}`, token, { ...timer, withHeaders: true });
+  const requestPath = `${path}${separator}per_page=${COMPARE_PAGE_SIZE}`;
+  const response = await request(fetchImpl, requestPath, token, { ...timer, withHeaders: true, phase: 'compare' });
   const files = response.value?.files;
   const hasNextPage = response.headers?.get?.('link')?.match(/;\s*rel=(?:"next"|'next'|next)(?:\s*[,]|$)/i);
-  return { files: Array.isArray(files) ? files : [], partial: !Array.isArray(files) || files.length >= MAX_COMPARE_FILES || Boolean(hasNextPage) };
+  return { files: Array.isArray(files) ? files : [], partial: !Array.isArray(files) || files.length >= COMPARE_PAGE_SIZE || Boolean(hasNextPage) };
 }
 async function inspect(item, baseline, options) {
   const tokenName = item.kind === 'craft' ? 'CRAFTSTACK_GITHUB_TOKEN' : null;
@@ -88,22 +106,34 @@ async function inspect(item, baseline, options) {
   try {
     if (item.kind === 'cyc') {
       const [releases, tags] = await Promise.all([
-        request(options.fetchImpl, `/repos/${item.repository}/releases?per_page=20`, null, timer),
-        request(options.fetchImpl, `/repos/${item.repository}/tags?per_page=20`, null, timer),
+        request(options.fetchImpl, `/repos/${item.repository}/releases?per_page=20`, null, { ...timer, phase: 'releases' }),
+        request(options.fetchImpl, `/repos/${item.repository}/tags?per_page=20`, null, { ...timer, phase: 'tags' }),
       ]);
       const latestRelease = Array.isArray(releases) && releases[0] ? { tag: releases[0].tag_name, id: releases[0].id } : null;
-      const latestTag = Array.isArray(tags) && tags[0] ? { tag: tags[0].name, sha: tags[0].commit?.sha } : null;
+      const tagMetadata = await Promise.all((Array.isArray(tags) ? tags : []).map((tag) => request(
+        options.fetchImpl,
+        `/repos/${item.repository}/commits/${encodeURIComponent(tag.name)}`,
+        null,
+        { ...timer, phase: 'tag-commit' },
+      ).then((commit) => ({
+        tag: tag.name,
+        sha: commit?.sha ?? tag.commit?.sha,
+        date: commit?.commit?.committer?.date ?? commit?.commit?.author?.date ?? '',
+      }))));
+      const latestTag = tagMetadata.sort((a, b) => b.date.localeCompare(a.date) || a.tag.localeCompare(b.tag))[0]
+        ? (({ tag, sha }) => ({ tag, sha }))(tagMetadata[0])
+        : null;
       const value = { release: latestRelease, tag: latestTag };
       if (!baseline) return { id: item.id, repository: item.repository, state: 'baseline-required', ...value };
       const changed = JSON.stringify(value) !== JSON.stringify({ release: baseline.release ?? null, tag: baseline.tag ?? null });
       return { id: item.id, repository: item.repository, state: changed ? 'changed' : 'unchanged', ...value };
     }
     if (!baseline?.sha) {
-      const commits = await request(options.fetchImpl, `/repos/${item.repository}/commits?per_page=1`, token, timer);
+      const commits = await request(options.fetchImpl, `/repos/${item.repository}/commits?per_page=1`, token, { ...timer, phase: 'commits' });
       const sha = commits?.[0]?.sha;
       return { id: item.id, repository: item.repository, state: 'baseline-required', sha };
     }
-    const commits = await request(options.fetchImpl, `/repos/${item.repository}/commits?per_page=1`, token, timer);
+    const commits = await request(options.fetchImpl, `/repos/${item.repository}/commits?per_page=1`, token, { ...timer, phase: 'commits' });
     const sha = commits?.[0]?.sha;
     if (!sha) throw new Error('malformed-response');
     if (sha === baseline.sha) return { id: item.id, repository: item.repository, state: 'unchanged', sha };
@@ -154,6 +184,19 @@ export async function advanceBaseline(options = {}) {
   return { ...report, advanced: true };
 }
 export function markdown(report) {
-  const rows = report.results.map((result) => `| ${result.id.replaceAll('|', '\\|')} | ${result.state} | ${result.repository.replaceAll('|', '\\|')} |`).join('\n');
-  return `## Upstream watch\n\n| Upstream | State | Repository |\n| --- | --- | --- |\n${rows}\n`;
+  const escape = (value) => String(value ?? '').replaceAll('\\', '\\\\').replaceAll('|', '\\|').replaceAll('\r', '\\r').replaceAll('\n', '\\n');
+  const detail = (result) => {
+    const values = [];
+    for (const key of ['sha', 'previous', 'reason', 'partial', 'rateReset', 'ignoredFiles']) {
+      if (result[key] !== undefined) values.push(`${key}=${escape(result[key])}`);
+    }
+    for (const key of ['release', 'tag']) {
+      if (result[key] !== undefined) values.push(`${key}=${escape(typeof result[key] === 'object' ? JSON.stringify(result[key]) : result[key])}`);
+    }
+    const filenames = (result.files ?? []).map((file) => file.filename).filter((filename) => typeof filename === 'string').sort().slice(0, 20);
+    if (filenames.length) values.push(`files=${escape(filenames.join(','))}`);
+    return values.join('; ');
+  };
+  const rows = report.results.map((result) => `| ${escape(result.id)} | ${escape(result.state)} | ${escape(result.repository)} | ${detail(result)} |`).join('\n');
+  return `## Upstream watch\n\n| Upstream | State | Repository | Details |\n| --- | --- | --- | --- |\n${rows}\n`;
 }

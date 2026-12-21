@@ -259,7 +259,10 @@ dfwsc-stack upstream diff --advance-baseline
 Baseline advancement is atomic and never occurs during `status` or the scheduled
 workflow. Review watched paths and local mappings in `.github/upstreams.json`;
 the baseline is stored at `.github/upstream-baseline.json`. A corrupt baseline is
-rejected rather than replaced.
+rejected rather than replaced. If a baseline SHA is gone, manually remove
+`.github/upstream-baseline.json`, run `upstream diff --advance-baseline`, then
+review and commit the new baseline. Baselines are never adopted automatically,
+and this process never opens a PR.
 
 ### Verification stamps
 
