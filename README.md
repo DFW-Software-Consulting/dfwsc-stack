@@ -216,6 +216,8 @@ dfwsc-stack preflight [--target PATH] [--base REF]
 dfwsc-stack pr-ready --repo OWNER/REPO --pr NUMBER [--coderabbit auto|required|off]
 dfwsc-stack rollback --operation UUID [--target PATH]
 dfwsc-stack uninstall [--target PATH] [--dry-run]
+dfwsc-stack upstream status [--target PATH] [--markdown]
+dfwsc-stack upstream diff [--target PATH] [--markdown] [--advance-baseline]
 ```
 
 ### Status
@@ -240,6 +242,24 @@ dfwsc-stack uninstall [--target PATH] [--dry-run]
 - `gates` use the hooks' own rules: a flag is on only when the config says `true`; absent means off. `completion.hosts` is `null` when not set.
 - `records` reuse the push gate's check (`publication`) and the working-tree receipt check (`worktree`). `recordVersion` is the record file's `schemaVersion`, or `null` when there is no readable record.
 - Exit 0 with `ok: true` whenever the state could be read, including when the stack is not installed, a gate is off or a record is invalid. Exit 1 with `ok: false` and an `error` string when it could not: not a git repository, no commit yet, or a malformed config.
+
+### Upstream watch
+
+`dfwsc-stack upstream status` reads `.github/upstreams.json` and reports stable JSON
+states for CYC and CraftStack. It never copies upstream code, stores tokens, adopts
+changes, or opens pull requests. CraftStack requests require the narrowly scoped
+`CRAFTSTACK_GITHUB_TOKEN` environment variable; no other token variable is used.
+Use `--markdown` for a workflow summary. The first successful run is
+`baseline-required`; advance it explicitly with:
+
+```sh
+dfwsc-stack upstream diff --advance-baseline
+```
+
+Baseline advancement is atomic and never occurs during `status` or the scheduled
+workflow. Review watched paths and local mappings in `.github/upstreams.json`;
+the baseline is stored at `.github/upstream-baseline.json`. A corrupt baseline is
+rejected rather than replaced.
 
 ### Verification stamps
 
