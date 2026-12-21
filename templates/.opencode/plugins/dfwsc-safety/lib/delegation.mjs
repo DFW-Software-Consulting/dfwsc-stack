@@ -7,6 +7,9 @@ export const DELEGATION_POOLS = Object.freeze({
   small: Object.freeze(['opencode-go/subq-savant-1.4-free', 'Haiku']),
 })
 
+/** Model each host's pinned `dfwsc-reviewer` definition runs when a request names no model. */
+export const HOST_REVIEWER_MODELS = Object.freeze({ claude: 'Sonnet', codex: 'openai-codex/gpt-5.6-sol' })
+
 const TIERS = Object.freeze(['high', 'standard', 'small'])
 const ROLE_ALIASES = Object.freeze({ reviewer: 'reviewer', review: 'reviewer', dfwscreviewer: 'reviewer' })
 const PRESET_ALIASES = Object.freeze({ high: 'high', standard: 'standard', default: 'standard', small: 'small', fast: 'small', careful: 'high' })
@@ -63,7 +66,11 @@ function firstModel(value) {
   return null
 }
 
-/** Resolve one delegation request. Invalid active model overrides are ignored, never propagated. */
+/**
+ * Resolve one delegation request. Invalid active model overrides are ignored, never propagated.
+ * `fallback` is a resolution fallback, not a runtime retry: its first tier is used only when no model, tier,
+ * preset, or override selects one; later entries are kept (normalized, deduplicated) as declared order only.
+ */
 export function resolveDelegation(input = {}, options = {}) {
   const source = object(input) ? input : {}
   const role = normalizeRole(options.role ?? source.role ?? source.agent ?? source.subagent_type)
@@ -74,9 +81,7 @@ export function resolveDelegation(input = {}, options = {}) {
   const rawFallback = options.fallback ?? source.fallback
   const fallback = Array.isArray(rawFallback) ? rawFallback.map(normalizeTier).filter(Boolean) : []
   const tier = tierForModel(requestedModel) ?? requestedTier ?? preset ?? tierForModel(override) ?? fallback[0] ?? 'standard'
-  const resolvedTier = override
-    ? (tierForModel(override) ?? tier)
-    : ([tier, ...fallback, 'standard', 'small', 'high'].find(candidate => TIERS.includes(candidate)) ?? 'standard')
+  const resolvedTier = override ? (tierForModel(override) ?? tier) : tier
   const preferred = override ?? requestedModel
   const model = override ?? (requestedModel ?? modelForTier(resolvedTier, preferred))
   return { role, tier: resolvedTier, preset: preset ?? resolvedTier, override, fallback: [...new Set(fallback)], model }
@@ -190,7 +195,7 @@ export function normalizeDelegation(value) {
 }
 
 /** Resolve a config's known delegation paths; arbitrary/user-owned paths are not inspected. */
-export function resolveConfigDelegation(config = {}, request = {}) {
+export function resolveConfigDelegation(config = {}, request = {}, { host } = {}) {
   const root = object(config) ? config : {}
   const value = object(root.delegation) ? root.delegation : object(root.safety?.delegation) ? root.safety.delegation : {}
   // Both configured paths are checked, so an invalid block can never be bypassed by a valid sibling.
@@ -247,10 +252,15 @@ export function resolveConfigDelegation(config = {}, request = {}) {
     model: configuredOverride ? undefined : request.model,
     override: configuredOverride,
   })
+  // A model-less reviewer request runs the host's pinned reviewer definition, so that model is what resolves
+  // (and is announced) when the resolved tier contains it; any other outcome must be requested explicitly.
+  const hostModel = HOST_REVIEWER_MODELS[host]
+  const hostPinned = Boolean(!incompatible && !requestedModel && !configuredOverride && role === 'reviewer' && hostModel && resolved.tier === tierForModel(hostModel))
+  if (hostPinned) resolved.model = hostModel
   const reason = overrideConflict ? 'Requested model conflicts with the configured delegation override'
     : tierConflict ? `Requested model, tier, or preset conflicts with the configured ${policyTier} tier`
     : undefined
-  return { ...resolved, valid: true, compatible: !incompatible, enforceable: Boolean(requestedModel), ...(reason ? { reason } : {}) }
+  return { ...resolved, valid: true, compatible: !incompatible, enforceable: Boolean(requestedModel) || hostPinned, ...(reason ? { reason } : {}) }
 }
 
 export function delegationNotice(resolved) {

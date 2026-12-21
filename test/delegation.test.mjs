@@ -279,3 +279,38 @@ test('top-level delegation takes precedence over safety.delegation, and an inval
   assert.equal(resolveConfigDelegation(config, { subagent_type: 'reviewer' }).tier, 'high');
   assert.equal(resolveConfigDelegation({ delegation: { tier: 'high' }, safety: { delegation: { tier: 'bogus' } } }, {}).valid, false);
 });
+
+test('fallback is a resolution fallback: first entry only when nothing else selects a tier', () => {
+  assert.equal(resolveDelegation({ fallback: ['small', 'high'] }).tier, 'small')
+  assert.equal(resolveDelegation({ fallback: ['small', 'high'] }).model, 'opencode-go/subq-savant-1.4-free')
+  assert.equal(resolveDelegation({ tier: 'high', fallback: ['small'] }).tier, 'high')
+  assert.equal(resolveDelegation({ model: 'Sonnet', fallback: ['small'] }).tier, 'standard')
+  assert.deepEqual(resolveDelegation({ fallback: ['small', 'bogus', 'small', 'high'] }).fallback, ['small', 'high'])
+})
+
+test('model-less reviewer resolves the host-pinned model; explicit conflicts stay denied', () => {
+  const config = { delegation: { tier: 'standard', fallback: ['small', 'high'] } }
+  const claude = resolveConfigDelegation(config, { subagent_type: 'dfwsc-reviewer' }, { host: 'claude' })
+  assert.equal(claude.model, 'Sonnet')
+  assert.equal(claude.enforceable, true)
+  assert.equal(delegationNotice(claude), 'Delegating: reviewer → Sonnet (standard)')
+  const codex = resolveConfigDelegation(config, { subagent_type: 'dfwsc-reviewer' }, { host: 'codex' })
+  assert.equal(codex.model, 'openai-codex/gpt-5.6-sol')
+  assert.equal(codex.enforceable, true)
+  assert.equal(resolveConfigDelegation(config, { subagent_type: 'worker' }, { host: 'claude' }).enforceable, false)
+  assert.equal(resolveConfigDelegation(config, { subagent_type: 'dfwsc-reviewer' }).enforceable, false)
+  assert.equal(resolveConfigDelegation({ delegation: { tier: 'high' } }, { subagent_type: 'dfwsc-reviewer' }, { host: 'claude' }).enforceable, false)
+  assert.equal(resolveConfigDelegation({ delegation: { overrides: { reviewer: 'Fable' } } }, { subagent_type: 'dfwsc-reviewer' }, { host: 'claude' }).enforceable, false)
+  assert.equal(resolveConfigDelegation(config, { subagent_type: 'dfwsc-reviewer', model: 'Haiku' }, { host: 'claude' }).compatible, false)
+})
+
+test('shipped reviewer templates pin the model approved for their host and the same pool', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { HOST_REVIEWER_MODELS, isAllowedModel } = await import('../templates/.dfwsc/hooks/lib/delegation.mjs')
+  const claude = readFileSync(new URL('../templates/.claude/agents/dfwsc-reviewer.md', import.meta.url), 'utf8')
+  const codex = readFileSync(new URL('../templates/.codex/agents/dfwsc-reviewer.toml', import.meta.url), 'utf8')
+  assert.match(claude, new RegExp(`^model: ${HOST_REVIEWER_MODELS.claude}$`, 'm'))
+  assert.match(codex, /^model = "openai-codex\/gpt-5\.6-sol"$/m)
+  assert.equal(HOST_REVIEWER_MODELS.codex, 'openai-codex/gpt-5.6-sol')
+  for (const model of Object.values(HOST_REVIEWER_MODELS)) assert.equal(isAllowedModel(model), true)
+})

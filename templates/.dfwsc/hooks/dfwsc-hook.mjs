@@ -47,7 +47,7 @@ export async function handle(host, raw, { evaluate, load, event: hint } = {}) {
 
     const config = load(event.projectRoot, event.cwd)
     const delegation = event.tool === 'subagent'
-      ? resolveConfigDelegation(config.value, event.input)
+      ? resolveConfigDelegation(config.value, event.input, { host })
       : null
     if (delegation && (delegation.valid === false || delegation.compatible === false)) {
       return {

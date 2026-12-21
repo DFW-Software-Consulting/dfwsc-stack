@@ -1,6 +1,6 @@
 name = "dfwsc-reviewer"
 description = "Reviews DFWSC changes for correctness, regressions, security, and missing verification without editing files."
-model = "Sonnet"
+model = "openai-codex/gpt-5.6-sol"
 tier = "standard"
 preset = "standard"
 fallback = ["small", "high"]

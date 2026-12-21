@@ -60,6 +60,26 @@ test('subagent: OpenCode agent role does not inherit reviewer overrides', async 
   }
 })
 
+test('subagent: a resumed OpenCode session (sessionID) skips delegation resolution and model injection', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-oc-resume-')));
+  try {
+    mkdirSync(join(root, '.dfwsc'), { recursive: true });
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({
+      schemaVersion: 1,
+      delegation: { enabled: true, overrides: { reviewer: 'Fable' } },
+    }));
+    const run = await harness(root);
+    const event = { tool: 'subagent', input: { agent: 'reviewer', sessionID: 'ses_1' } };
+    assert.equal(await run(event), null);
+    assert.equal(Object.hasOwn(event.input, 'model'), false);
+    const bad = { tool: 'subagent', input: { agent: 'reviewer', sessionID: 'ses_1', model: 'gpt-4' } };
+    assert.equal(await run(bad), null);
+    assert.equal(bad.input.model, 'gpt-4');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+})
+
 test('subagent: OpenCode injects a configured override for an omitted model and denies tier conflicts', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-oc-override-')));
   try {

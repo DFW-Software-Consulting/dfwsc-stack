@@ -101,7 +101,7 @@ export async function setup(ctx) {
       const paths = patchFilePaths(text, cwd)
       normalized = { ...input, path: paths[0], paths }
     }
-    let delegation = (event.tool === 'subagent' || event.tool === 'task')
+    let delegation = (event.tool === 'subagent' || event.tool === 'task') && !normalized?.sessionID // resumed sessions keep their model
       ? lib.resolveConfigDelegation(eventConfig.value, normalized)
       : null
     if (delegation && (delegation.valid === false || delegation.compatible === false)) {

@@ -146,6 +146,26 @@ for (const host of ['claude', 'codex']) {
     } finally { rmSync(tierRoot, { recursive: true, force: true }); }
   });
 
+  test(`${host}: a model-less reviewer call resolves the host's pinned model; conflicts and other roles still deny`, () => {
+    const pinned = host === 'claude' ? 'Sonnet' : 'openai-codex/gpt-5.6-sol';
+    const decision = out => JSON.parse(out.stdout).hookSpecificOutput;
+    const call = (root, input) => run(host, { cwd: root, tool_name: 'Agent', tool_input: input, hook_event_name: 'PreToolUse', session_id: 's1' }, root);
+    const root = repo({ delegation: { tier: 'standard', fallback: ['small', 'high'] } });
+    try {
+      const omitted = call(root, { subagent_type: 'dfwsc-reviewer', prompt: 'review' });
+      assert.equal(omitted.status, 0, omitted.stderr);
+      assert.equal(omitted.stdout, '');
+      assert.match(omitted.stderr, new RegExp(`Delegating: reviewer → ${pinned.replace(/[./]/g, '\\$&')} \\(standard\\)`));
+      assert.equal(decision(call(root, { subagent_type: 'general-purpose' })).permissionDecision, 'deny');
+      assert.equal(decision(call(root, { subagent_type: 'dfwsc-reviewer', model: 'Haiku' })).permissionDecision, 'deny');
+      assert.equal(decision(call(root, { subagent_type: 'dfwsc-reviewer', model: 'gpt-4' })).permissionDecision, 'deny');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+    const high = repo({ delegation: { tier: 'high' } });
+    try {
+      assert.match(decision(call(high, { subagent_type: 'dfwsc-reviewer' })).permissionDecisionReason, /Resolved model cannot be enforced.*"Astra"/);
+    } finally { rmSync(high, { recursive: true, force: true }); }
+  });
+
   test(`${host}: enabled false keeps delegation silent`, () => {
     const root = repo({ delegation: { enabled: false, tier: 'high' } });
     try {
