@@ -137,7 +137,7 @@ for (const host of ['claude', 'codex']) {
     try {
       const reason = out => JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
       const omitted = run(host, { cwd: root, tool_name: 'Agent', tool_input: { subagent_type: 'reviewer' }, hook_event_name: 'PreToolUse', session_id: 's1' }, root);
-      assert.match(reason(omitted), host === 'claude' ? /Resolved model cannot be enforced.*"Fable"/ : /high tier cannot run on Codex.*"Fable"/);
+      assert.match(reason(omitted), host === 'claude' ? /Resolved model cannot be enforced.*"Fable"/ : /high tier cannot run on Codex.*"Astra"/);
       const explicit = run(host, { cwd: root, tool_name: 'Agent', tool_input: { subagent_type: 'reviewer', model: 'fable' }, hook_event_name: 'PreToolUse', session_id: 's1' }, root);
       if (host === 'claude') {
         assert.equal(explicit.stdout, '');
@@ -204,12 +204,33 @@ for (const host of ['claude', 'codex']) {
         assert.match(reason(denied), pattern);
         assert.equal(denied.stderr, '');
       }
+      if (host === 'codex') assert.match(reason(call('openai-codex/gpt-5.6-sol')), /cannot be enforced.*request model "gpt-5\.6-sol" explicitly/);
       const own = call(host === 'claude' ? 'Sonnet' : 'gpt-5.6-sol');
       assert.equal(own.stdout, '');
       assert.match(own.stderr, host === 'claude' ? /Delegating: worker → Sonnet \(standard\)/ : /Delegating: worker → openai-codex\/gpt-5\.6-sol \(standard\)/);
       // High and small models of the other host: Claude hints its own member; Codex has no runnable member for those tiers.
       assert.match(reason(call(host === 'claude' ? 'Astra' : 'Fable')), host === 'claude' ? /"Astra" belongs to another host.*request model "Fable" explicitly/ : /"Fable" belongs to another host.*high tier cannot run on Codex.*"Astra"/);
       assert.match(reason(call(host === 'claude' ? 'opencode-go/subq-savant-1.4-free' : 'Haiku')), host === 'claude' ? /request model "Haiku" explicitly/ : /small tier cannot run on Codex.*"opencode-go\/subq-savant-1\.4-free"/);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test(`${host}: a configured override pairs to the host's member, so requesting it is never a deadlock`, () => {
+    const reason = out => JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
+    const esc = text => text.replace(/[./]/g, '\\$&');
+    // [configured override, the host's paired model as a request, the host's paired model as resolved]
+    const [override, request, resolved] = host === 'claude' ? ['Astra', 'Fable', 'Fable'] : ['Sonnet', 'gpt-5.6-sol', 'openai-codex/gpt-5.6-sol'];
+    const root = repo({ delegation: { override } });
+    try {
+      const call = input => run(host, { cwd: root, tool_name: 'Agent', tool_input: { subagent_type: 'worker', ...input }, hook_event_name: 'PreToolUse', session_id: 's1' }, root);
+      // Model-less: the hint names the host's pair, and requesting exactly that is accepted.
+      assert.match(reason(call({})), new RegExp(`request model "${esc(request)}" explicitly`));
+      const accepted = call({ model: request });
+      assert.equal(accepted.stdout, '');
+      assert.match(accepted.stderr, new RegExp(`Delegating: worker → ${esc(resolved)}`));
+      // The configured (other-host) spelling is cross-host, not a conflict, and hints the pair.
+      assert.match(reason(call({ model: override })), new RegExp(`"${override}" belongs to another host.*request model "${esc(request)}" explicitly`));
+      // A genuinely different model still conflicts.
+      assert.match(reason(call({ model: host === 'claude' ? 'Haiku' : 'Fable' })), /conflicts with the configured delegation override/);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 

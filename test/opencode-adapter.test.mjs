@@ -119,7 +119,7 @@ test('subagent: OpenCode denies a configured bare override rather than injecting
     }));
     const run = await harness(root);
     const event = { tool: 'subagent', input: { agent: 'worker' } };
-    assert.match(await run(event), /high tier cannot run on OpenCode.*resolved "Fable".*standard or small tier/);
+    assert.match(await run(event), /high tier cannot run on OpenCode.*resolved "Astra".*standard or small tier/);
     assert.equal(Object.hasOwn(event.input, 'model'), false);
     const conflict = { tool: 'subagent', input: { agent: 'worker', model: 'Haiku' } };
     assert.match(await run(conflict), /conflicts with the configured delegation override/);
@@ -128,6 +128,23 @@ test('subagent: OpenCode denies a configured bare override rather than injecting
     const tier = { tool: 'subagent', input: { agent: 'worker', model: 'Haiku' } };
     assert.match(await run(tier), /configured high tier/);
     assert.equal(tier.input.model, 'Haiku');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+})
+
+test('subagent: a configured override is paired to the OpenCode member of its tier', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-oc-override-pair-')));
+  try {
+    mkdirSync(join(root, '.dfwsc'), { recursive: true });
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, delegation: { override: 'Sonnet' } }));
+    const run = await harness(root);
+    const omitted = { tool: 'subagent', input: { agent: 'worker' } };
+    assert.equal(await run(omitted), null);
+    assert.equal(omitted.input.model, 'openai-codex/gpt-5.6-sol');
+    const own = { tool: 'subagent', input: { agent: 'worker', model: 'openai-codex/gpt-5.6-sol' } };
+    assert.equal(await run(own), null);
+    assert.match(await run({ tool: 'subagent', input: { agent: 'worker', model: 'Haiku' } }), /conflicts with the configured delegation override/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

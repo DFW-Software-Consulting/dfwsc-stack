@@ -41,13 +41,13 @@ export async function handle(host, raw, { evaluate, load, event: hint } = {}) {
     if (!payload || typeof payload !== 'object') throw new Error('input is not a JSON object')
     stop = stop || payload.hook_event_name === 'Stop'
     const event = normalize(payload)
-    if (event.tool === 'subagent' && event.input && Object.hasOwn(event.input, 'model')) {
-      event.input.model = normalizeModel(event.input.model)
-    }
+    // The resolver sees the model as written: Codex runs only bare slugs, so a provider-prefixed form must stay visible.
+    const requestedModel = event.tool === 'subagent' && event.input && Object.hasOwn(event.input, 'model') ? event.input.model : undefined
+    if (requestedModel !== undefined) event.input.model = normalizeModel(requestedModel)
 
     const config = load(event.projectRoot, event.cwd)
     const delegation = event.tool === 'subagent'
-      ? resolveConfigDelegation(config.value, event.input, { host })
+      ? resolveConfigDelegation(config.value, requestedModel === undefined ? event.input : { ...event.input, model: requestedModel }, { host })
       : null
     if (delegation && (delegation.valid === false || delegation.compatible === false)) {
       return {
@@ -67,7 +67,7 @@ export async function handle(host, raw, { evaluate, load, event: hint } = {}) {
       // A cross-pair request (`pair` set) hints the host's own member of the requested model's tier.
       const target = delegation.pair ?? delegation.model
       const codexSlug = host === 'codex' && target === HOST_REVIEWER_MODELS.codex ? HOST_REVIEWER_PINS.codex : null
-      const foreign = delegation.pair ? `Requested model "${delegation.model}" belongs to another host. ` : ''
+      const foreign = delegation.pair ? `Requested model "${delegation.requestedModel}" belongs to another host. ` : ''
       const reason = host !== 'codex'
         ? `${foreign}Resolved model cannot be enforced; this host cannot inject it, so request model "${target}" explicitly`
         : codexSlug

@@ -255,7 +255,9 @@ export function resolveConfigDelegation(config = {}, request = {}, { host } = {}
     const normalized = cleanModel(name)
     return normalized && requestedOverrideModel && normalized === requestedOverrideModel
   })?.[1]
-  const configuredOverride = cleanModel(roleValue.override) ?? cleanModel(roleOverride) ?? cleanModel(preset.override) ?? cleanModel(presetOverride) ?? cleanModel(value.override) ?? cleanModel(modelOverride)
+  // A configured override is mapped to the calling host's member of its own tier, exactly like a configured model.
+  const configuredOverrideRaw = cleanModel(roleValue.override) ?? cleanModel(roleOverride) ?? cleanModel(preset.override) ?? cleanModel(presetOverride) ?? cleanModel(value.override) ?? cleanModel(modelOverride)
+  const configuredOverride = configuredOverrideRaw ? pairedModel(configuredOverrideRaw, host) : null
   const merged = { ...value, ...preset, ...roleValue }
   if (configuredOverride) merged.override = configuredOverride
   const requested = string(request.model)
@@ -267,7 +269,7 @@ export function resolveConfigDelegation(config = {}, request = {}, { host } = {}
   // A configured tier (or configured preset) is policy: requested models/tiers/presets must stay inside it.
   const policyTier = normalizeTier(merged.tier) ?? normalizePreset(roleValue.preset ?? value.preset)
   const requestTiers = [tierForModel(requestedModel), normalizeTier(request.tier), requestPreset].filter(Boolean)
-  const overrideConflict = Boolean(configuredOverride && requestedModel && requestedModel !== configuredOverride)
+  const overrideConflict = Boolean(configuredOverride && requestedModel && pairedModel(requestedModel, host) !== configuredOverride)
   const tierConflict = Boolean(!configuredOverride && policyTier && requestTiers.some(tier => tier !== policyTier))
   const incompatible = overrideConflict || tierConflict
   const resolved = resolveDelegation(merged, {
@@ -295,7 +297,9 @@ export function resolveConfigDelegation(config = {}, request = {}, { host } = {}
   // An explicit model from the other side of a pair is not the host's own: it cannot run here, so it is not enforceable
   // and `pair` names the host's member of that tier for the deny hint.
   const pair = !incompatible && requestedModel && pairedModel(requestedModel, host) !== requestedModel ? pairedModel(requestedModel, host) : null
-  return { ...resolved, valid: true, compatible: !incompatible, enforceable: Boolean(requestedModel && !pair) || hostPinned, ...(pair ? { pair } : {}), ...(reason ? { reason } : {}) }
+  // Codex runs only bare slugs: an explicit provider-prefixed model (`openai-codex/gpt-5.6-sol`) is not runnable there.
+  const prefixedOnCodex = host === 'codex' && Boolean(requestedModel) && requested.includes('/')
+  return { ...resolved, valid: true, compatible: !incompatible, enforceable: Boolean(requestedModel && !pair && !prefixedOnCodex) || hostPinned, ...(pair ? { pair, requestedModel } : {}), ...(reason ? { reason } : {}) }
 }
 
 export function delegationNotice(resolved) {

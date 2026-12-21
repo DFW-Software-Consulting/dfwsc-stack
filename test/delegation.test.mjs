@@ -331,8 +331,8 @@ test('model-less requests of every role resolve to the calling host\'s own model
       }
     }
   }
-  // A configured override still wins over the host mapping; explicit requests are never replaced.
-  assert.equal(resolveConfigDelegation({ delegation: { roles: { worker: {} }, overrides: { worker: 'Fable' } } }, { subagent_type: 'worker' }, { host: 'codex' }).model, 'Fable')
+  // A configured override still wins over the tier mapping (paired to the host's member); explicit requests are never replaced.
+  assert.equal(resolveConfigDelegation({ delegation: { roles: { worker: {} }, overrides: { worker: 'Fable' } } }, { subagent_type: 'worker' }, { host: 'codex' }).model, 'Astra')
   assert.equal(resolveConfigDelegation({ delegation: { tier: 'high' } }, { subagent_type: 'worker', model: 'Fable' }, { host: 'codex' }).model, 'Fable')
 })
 
@@ -362,6 +362,29 @@ test('a configured model resolves through cross-host pairing without changing ti
   // An unknown host keeps the configured model; an explicit request still wins over the configured model.
   assert.equal(resolve({ model: 'Fable' }, undefined).model, 'Fable')
   assert.equal(resolve({ model: 'Fable' }, 'codex', { subagent_type: 'worker', model: 'Fable' }).model, 'Fable')
+})
+
+test('a configured override maps to the calling host\'s pair in its tier, like a configured model', () => {
+  const at = (delegation, host, request = { subagent_type: 'worker' }) => resolveConfigDelegation({ delegation }, request, { host });
+  for (const [host, override, paired] of [['claude', 'Astra', 'Fable'], ['claude', 'Fable', 'Fable'], ['codex', 'Sonnet', 'openai-codex/gpt-5.6-sol'], ['opencode', 'Sonnet', 'openai-codex/gpt-5.6-sol'], ['opencode', 'Haiku', 'opencode-go/subq-savant-1.4-free']]) {
+    for (const config of [{ override }, { roles: { worker: { override } } }, { presets: { standard: { override } }, preset: 'standard' }, { roles: { worker: {} }, overrides: { worker: override } }]) {
+      const none = at(config, host);
+      assert.equal(none.model, paired, `${host} ${override} ${JSON.stringify(config)}`);
+      assert.equal(none.compatible, true);
+      const own = at(config, host, { subagent_type: 'worker', model: paired });
+      assert.deepEqual([own.compatible, own.model], [true, paired]);
+    }
+  }
+  // The configured spelling from the other host is compatible but cross-host; a different model conflicts.
+  const cross = at({ override: 'Astra' }, 'claude', { subagent_type: 'worker', model: 'Astra' });
+  assert.deepEqual([cross.compatible, cross.enforceable, cross.pair], [true, false, 'Fable']);
+  assert.equal(at({ override: 'Astra' }, 'claude', { subagent_type: 'worker', model: 'Sonnet' }).compatible, false);
+  assert.equal(at({ override: 'Sonnet' }, 'codex', { subagent_type: 'worker', model: 'Fable' }).compatible, false);
+  assert.equal(at({ override: 'Astra' }, undefined, { subagent_type: 'worker', model: 'Fable' }).compatible, false);
+  // Codex: the prefixed spelling is not a runnable slug; the bare one is enforceable.
+  assert.equal(at({ override: 'Sonnet' }, 'codex', { subagent_type: 'worker', model: 'gpt-5.6-sol' }).enforceable, true);
+  assert.equal(at({ override: 'Sonnet' }, 'codex', { subagent_type: 'worker', model: 'openai-codex/gpt-5.6-sol' }).enforceable, false);
+  assert.equal(at({ tier: 'standard' }, 'opencode', { subagent_type: 'worker', model: 'openai-codex/gpt-5.6-sol' }).enforceable, true);
 })
 
 test('a bare Codex model slug is accepted as its provider-prefixed pool member', () => {
