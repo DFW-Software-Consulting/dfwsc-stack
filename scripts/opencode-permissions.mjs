@@ -88,7 +88,7 @@ export const REVIEWER_PROBES = [
 const REVIEWER_ACTIONS = ['read', 'glob', 'grep'];
 // Only these top-level keys may appear. Anything else (V1 `permission`/`tools` blocks, a model or
 // provider pin, or an unknown key) could change the policy in ways this static check cannot see.
-const REVIEWER_KEYS = ['description', 'mode', 'permissions', 'model', 'tier', 'preset', 'fallback'];
+const REVIEWER_KEYS = ['description', 'mode', 'permissions', 'model'];
 
 /** Top-level frontmatter keys that are not plain description/mode/permissions. */
 export function reviewerFrontmatterProblems(markdown) {
@@ -105,8 +105,6 @@ export function reviewerFrontmatterProblems(markdown) {
       : `unsupported frontmatter key ${key}`));
   const model = /^model:\s*(.+)$/m.exec(front[1])?.[1]?.trim();
   if (model && model !== 'Sonnet') problems.push('pins model; routing belongs in personal configuration');
-  const tier = /^tier:\s*(.+)$/m.exec(front[1])?.[1]?.trim();
-  if (tier && tier !== 'standard') problems.push('tier must be standard for dfwsc-reviewer');
   return [...duplicates, ...problems];
 }
 

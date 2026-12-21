@@ -7,8 +7,19 @@ export const DELEGATION_POOLS = Object.freeze({
   small: Object.freeze(['opencode-go/subq-savant-1.4-free', 'Haiku']),
 })
 
-/** Model each host's pinned `dfwsc-reviewer` definition runs when a request names no model. */
+/** Approved-pool model each host's pinned `dfwsc-reviewer` definition runs when a request names no model. */
 export const HOST_REVIEWER_MODELS = Object.freeze({ claude: 'Sonnet', codex: 'openai-codex/gpt-5.6-sol' })
+
+/** The literal `model` value written in each host's reviewer file (Codex agent files take a bare model slug). */
+export const HOST_REVIEWER_PINS = Object.freeze({ claude: 'Sonnet', codex: 'gpt-5.6-sol' })
+
+/** The pool member each host runs for a tier; model-less resolution and hints name these, never another host's model. */
+const NON_CLAUDE_TIER_MODELS = Object.freeze({ high: 'Astra', standard: 'openai-codex/gpt-5.6-sol', small: 'opencode-go/subq-savant-1.4-free' })
+export const HOST_TIER_MODELS = Object.freeze({
+  claude: Object.freeze({ high: 'Fable', standard: 'Sonnet', small: 'Haiku' }),
+  codex: NON_CLAUDE_TIER_MODELS,
+  opencode: NON_CLAUDE_TIER_MODELS,
+})
 
 const TIERS = Object.freeze(['high', 'standard', 'small'])
 const ROLE_ALIASES = Object.freeze({ reviewer: 'reviewer', review: 'reviewer', dfwscreviewer: 'reviewer' })
@@ -43,7 +54,12 @@ export function isAllowedModel(value) {
 function cleanModel(value) {
   const candidate = string(value)
   if (!candidate) return null
-  return modelSet.has(candidate) ? candidate : [...modelSet].find(model => model.toLowerCase() === candidate.toLowerCase()) ?? null
+  if (modelSet.has(candidate)) return candidate
+  const lower = candidate.toLowerCase()
+  const models = [...modelSet]
+  // Codex names models by bare slug (`gpt-5.6-sol`); a bare slug resolves to the provider-prefixed pool member.
+  return models.find(model => model.toLowerCase() === lower)
+    ?? (candidate.includes('/') ? null : models.find(model => model.includes('/') && model.slice(model.indexOf('/') + 1).toLowerCase() === lower) ?? null)
 }
 
 export function normalizeModel(value) {
@@ -252,11 +268,12 @@ export function resolveConfigDelegation(config = {}, request = {}, { host } = {}
     model: configuredOverride ? undefined : request.model,
     override: configuredOverride,
   })
-  // A model-less reviewer request runs the host's pinned reviewer definition, so that model is what resolves
-  // (and is announced) when the resolved tier contains it; any other outcome must be requested explicitly.
-  const hostModel = HOST_REVIEWER_MODELS[host]
-  const hostPinned = Boolean(!incompatible && !requestedModel && !configuredOverride && role === 'reviewer' && hostModel && resolved.tier === tierForModel(hostModel))
-  if (hostPinned) resolved.model = hostModel
+  // A model-less request resolves to the calling host's own pool member for the resolved tier, so a deny hint never
+  // names another host's model. Only the reviewer's pinned definition makes that model enforceable; for any other
+  // role, or a tier the pin does not cover, the host's model must be requested explicitly.
+  const hostModel = !incompatible && !requestedModel && !configuredOverride ? HOST_TIER_MODELS[host]?.[resolved.tier] : undefined
+  if (hostModel) resolved.model = hostModel
+  const hostPinned = Boolean(hostModel && role === 'reviewer' && hostModel === HOST_REVIEWER_MODELS[host])
   const reason = overrideConflict ? 'Requested model conflicts with the configured delegation override'
     : tierConflict ? `Requested model, tier, or preset conflicts with the configured ${policyTier} tier`
     : undefined

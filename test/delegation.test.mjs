@@ -6,8 +6,11 @@ import test from 'node:test'
 import { validateConfig } from '../templates/.dfwsc/hooks/lib/validate-config.mjs'
 import {
   delegationIssues,
+  HOST_REVIEWER_MODELS,
   delegationNotice,
+  isAllowedModel,
   migrateDelegationConfig,
+  normalizeModel,
   normalizeRole,
   resolveDelegation,
   resolveConfigDelegation,
@@ -304,13 +307,45 @@ test('model-less reviewer resolves the host-pinned model; explicit conflicts sta
   assert.equal(resolveConfigDelegation(config, { subagent_type: 'dfwsc-reviewer', model: 'Haiku' }, { host: 'claude' }).compatible, false)
 })
 
+test('model-less requests of every role resolve to the calling host\'s own model for the tier', () => {
+  const expected = {
+    claude: { high: 'Fable', standard: 'Sonnet', small: 'Haiku' },
+    codex: { high: 'Astra', standard: 'openai-codex/gpt-5.6-sol', small: 'opencode-go/subq-savant-1.4-free' },
+  }
+  for (const [host, tiers] of Object.entries(expected)) {
+    for (const [tier, model] of Object.entries(tiers)) {
+      for (const subagent_type of ['worker', 'dfwsc-reviewer']) {
+        const resolved = resolveConfigDelegation({ delegation: { tier } }, { subagent_type }, { host })
+        assert.equal(resolved.model, model, `${host} ${tier} ${subagent_type}`)
+        assert.equal(resolved.tier, tier)
+        assert.equal(resolved.enforceable, subagent_type === 'dfwsc-reviewer' && model === HOST_REVIEWER_MODELS[host])
+      }
+    }
+  }
+  // A configured override still wins over the host mapping; explicit requests are never replaced.
+  assert.equal(resolveConfigDelegation({ delegation: { roles: { worker: {} }, overrides: { worker: 'Fable' } } }, { subagent_type: 'worker' }, { host: 'codex' }).model, 'Fable')
+  assert.equal(resolveConfigDelegation({ delegation: { tier: 'high' } }, { subagent_type: 'worker', model: 'Fable' }, { host: 'codex' }).model, 'Fable')
+})
+
+test('a bare Codex model slug is accepted as its provider-prefixed pool member', () => {
+  assert.equal(normalizeModel('gpt-5.6-sol'), 'openai-codex/gpt-5.6-sol')
+  assert.equal(normalizeModel('GPT-5.6-SOL'), 'openai-codex/gpt-5.6-sol')
+  assert.equal(resolveConfigDelegation({ delegation: { tier: 'standard' } }, { subagent_type: 'worker', model: 'gpt-5.6-sol' }, { host: 'codex' }).model, 'openai-codex/gpt-5.6-sol')
+  assert.equal(isAllowedModel('other/gpt-5.6-sol'), false)
+  assert.equal(isAllowedModel('gpt-5.6'), false)
+})
+
 test('shipped reviewer templates pin the model approved for their host and the same pool', async () => {
   const { readFileSync } = await import('node:fs')
-  const { HOST_REVIEWER_MODELS, isAllowedModel } = await import('../templates/.dfwsc/hooks/lib/delegation.mjs')
+  const { HOST_REVIEWER_MODELS, HOST_REVIEWER_PINS, isAllowedModel } = await import('../templates/.dfwsc/hooks/lib/delegation.mjs')
   const claude = readFileSync(new URL('../templates/.claude/agents/dfwsc-reviewer.md', import.meta.url), 'utf8')
   const codex = readFileSync(new URL('../templates/.codex/agents/dfwsc-reviewer.toml', import.meta.url), 'utf8')
   assert.match(claude, new RegExp(`^model: ${HOST_REVIEWER_MODELS.claude}$`, 'm'))
-  assert.match(codex, /^model = "openai-codex\/gpt-5\.6-sol"$/m)
+  assert.match(codex, /^model = "gpt-5\.6-sol"$/m)
+  assert.equal(HOST_REVIEWER_PINS.codex, 'gpt-5.6-sol')
   assert.equal(HOST_REVIEWER_MODELS.codex, 'openai-codex/gpt-5.6-sol')
-  for (const model of Object.values(HOST_REVIEWER_MODELS)) assert.equal(isAllowedModel(model), true)
+  for (const model of [...Object.values(HOST_REVIEWER_MODELS), ...Object.values(HOST_REVIEWER_PINS)]) assert.equal(isAllowedModel(model), true)
+  assert.equal(normalizeModel(HOST_REVIEWER_PINS.codex), HOST_REVIEWER_MODELS.codex)
+  const opencode = readFileSync(new URL('../templates/.opencode/agents/dfwsc-reviewer.md', import.meta.url), 'utf8')
+  assert.doesNotMatch(opencode, /^(?:tier|preset|fallback):/m)
 })

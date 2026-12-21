@@ -5,6 +5,9 @@ import { join, resolve } from 'node:path'
 // If the lib cannot be imported, shell input that mentions git/gh is denied and other tools pass.
 const guarded = /(?:^|[^A-Za-z0-9_])(?:git|gh)(?:[^A-Za-z0-9_]|$)/i
 
+// OpenCode's subagent `model` input is "providerID/modelID" or "providerID/modelID#variant" (v2.5.1 schema); bare names like Sonnet are rejected.
+const OPENCODE_MODEL = /^[^/#]+\/[^#]+(?:#[^#]+)?$/
+
 // OpenCode Code Mode (`execute`) can schedule shell commands through tools.automation, which the shell
 // hook never sees. opencode.json turns both off; this is the backstop. It does not depend on the lib or on
 // any safety flag, so it also applies when the lib failed to load.
@@ -102,10 +105,14 @@ export async function setup(ctx) {
       normalized = { ...input, path: paths[0], paths }
     }
     let delegation = (event.tool === 'subagent' || event.tool === 'task') && !normalized?.sessionID // resumed sessions keep their model
-      ? lib.resolveConfigDelegation(eventConfig.value, normalized)
+      ? lib.resolveConfigDelegation(eventConfig.value, normalized, { host: 'opencode' })
       : null
     if (delegation && (delegation.valid === false || delegation.compatible === false)) {
       throw new Error(`[dfwsc-safety:delegation] ${delegation.reason ?? 'Unsupported requested model'}`)
+    }
+    // OpenCode's subagent `model` input only accepts "providerID/modelID[#variant]"; a bare pool name is rejected at run time.
+    if (delegation && !OPENCODE_MODEL.test(delegation.model)) {
+      throw new Error(`[dfwsc-safety:delegation] Resolved model "${delegation.model}" is not a providerID/modelID value, which OpenCode requires for a subagent model; request an approved providerID/modelID model (for example "openai-codex/gpt-5.6-sol") explicitly`)
     }
     if (delegation && (delegation.enforceable === false || event.input?.model !== delegation.model)) {
       try {
@@ -118,7 +125,7 @@ export async function setup(ctx) {
         throw new Error('[dfwsc-safety:delegation] Resolved model cannot be enforced')
       }
       normalized = { ...normalized, model: delegation.model }
-      delegation = lib.resolveConfigDelegation(eventConfig.value, normalized)
+      delegation = lib.resolveConfigDelegation(eventConfig.value, normalized, { host: 'opencode' })
     }
     const decision = evaluate({
       kind: shell ? 'shell' : 'tool',

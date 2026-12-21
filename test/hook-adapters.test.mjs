@@ -162,8 +162,20 @@ for (const host of ['claude', 'codex']) {
     } finally { rmSync(root, { recursive: true, force: true }); }
     const high = repo({ delegation: { tier: 'high' } });
     try {
-      assert.match(decision(call(high, { subagent_type: 'dfwsc-reviewer' })).permissionDecisionReason, /Resolved model cannot be enforced.*"Astra"/);
+      const own = host === 'claude' ? 'Fable' : 'Astra';
+      assert.match(decision(call(high, { subagent_type: 'dfwsc-reviewer' })).permissionDecisionReason, new RegExp(`Resolved model cannot be enforced.*"${own}"`));
+      // Model-less non-reviewer calls name the calling host's own model for the tier, never another host's.
+      assert.match(decision(call(high, { subagent_type: 'general-purpose' })).permissionDecisionReason, new RegExp(`request model "${own}" explicitly`));
     } finally { rmSync(high, { recursive: true, force: true }); }
+    const standard = repo({ delegation: { tier: 'standard' } });
+    try {
+      assert.match(decision(call(standard, { subagent_type: 'general-purpose' })).permissionDecisionReason, new RegExp(`request model "${pinned.replace(/[./]/g, '\\$&')}" explicitly`));
+    } finally { rmSync(standard, { recursive: true, force: true }); }
+    const small = repo({ delegation: { tier: 'small' } });
+    try {
+      const hint = decision(call(small, { subagent_type: 'dfwsc-reviewer' })).permissionDecisionReason;
+      assert.match(hint, host === 'claude' ? /"Haiku"/ : /"opencode-go\/subq-savant-1\.4-free"/);
+    } finally { rmSync(small, { recursive: true, force: true }); }
   });
 
   test(`${host}: enabled false keeps delegation silent`, () => {

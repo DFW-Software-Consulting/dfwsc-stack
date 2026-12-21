@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agentPermissions, reviewerFrontmatterProblems, reviewerPolicyProblems } from './opencode-permissions.mjs';
-import { HOST_REVIEWER_MODELS } from '../templates/.dfwsc/hooks/lib/delegation.mjs';
+import { HOST_REVIEWER_PINS } from '../templates/.dfwsc/hooks/lib/delegation.mjs';
 import { isManagedTemplatePath, PACKAGE_FILES, RELEASE_DOCUMENTS, RELEASE_REQUIRED_FILES, TEMPLATE_FILES } from './distribution-contract.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -65,8 +65,8 @@ export function checkDistribution(distributionRoot = root) {
   if (!claudeAgent.includes('tools: Read, Grep, Glob')) throw new Error('Claude reviewer must be read-only.');
   const codexAgent = readFileSync(join(templateRoot, '.codex/agents/dfwsc-reviewer.toml'), 'utf8');
   for (const field of ['name = ', 'description = ', 'developer_instructions = ']) if (!codexAgent.includes(field)) throw new Error(`Codex reviewer is missing ${field.trim()}.`);
-  if (!claudeAgent.includes(`\nmodel: ${HOST_REVIEWER_MODELS.claude}\n`)) throw new Error(`Claude reviewer must pin ${HOST_REVIEWER_MODELS.claude}.`);
-  if (!codexAgent.includes(`\nmodel = "${HOST_REVIEWER_MODELS.codex}"\n`)) throw new Error(`Codex reviewer must pin ${HOST_REVIEWER_MODELS.codex}.`);
+  if (!claudeAgent.includes(`\nmodel: ${HOST_REVIEWER_PINS.claude}\n`)) throw new Error(`Claude reviewer must pin ${HOST_REVIEWER_PINS.claude}.`);
+  if (!codexAgent.includes(`\nmodel = "${HOST_REVIEWER_PINS.codex}"\n`)) throw new Error(`Codex reviewer must pin ${HOST_REVIEWER_PINS.codex}.`);
   if (!codexAgent.includes('without modifying files')) throw new Error('Codex reviewer must be instructed not to edit.');
   const libSource = join(templateRoot, '.dfwsc/hooks/lib');
   const libMirror = join(templateRoot, '.opencode/plugins/dfwsc-safety/lib');
