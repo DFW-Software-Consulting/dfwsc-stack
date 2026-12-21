@@ -98,11 +98,12 @@ export function reviewerFrontmatterProblems(markdown) {
   // A repeated key is ambiguous YAML (parsers differ on which one wins), so fail closed.
   const duplicates = [...new Set(keys.filter((key, index) => keys.indexOf(key) !== index))]
     .map((key) => `duplicate frontmatter key ${key}`);
-  return [...duplicates, ...keys
+  const problems = keys
     .filter((key) => !REVIEWER_KEYS.includes(key))
-    .map((key) => (['model', 'provider', 'variant'].includes(key)
+    .map((key) => (['provider', 'variant', 'model'].includes(key)
       ? `pins ${key}; routing belongs in personal configuration`
-      : `unsupported frontmatter key ${key}`))];
+      : `unsupported frontmatter key ${key}`));
+  return [...duplicates, ...problems];
 }
 
 /** Returns a list of problems (empty when the rules give a read/search-only reviewer). */

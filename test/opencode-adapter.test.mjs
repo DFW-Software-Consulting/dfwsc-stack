@@ -42,6 +42,156 @@ function fixture() {
   return { base, primary, linked };
 }
 
+test('subagent: OpenCode agent role does not inherit reviewer overrides', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-oc-delegation-')));
+  try {
+    mkdirSync(join(root, '.dfwsc'), { recursive: true });
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({
+      schemaVersion: 1,
+      delegation: { enabled: true, overrides: { reviewer: 'Fable' } },
+    }));
+    const run = await harness(root);
+    const event = { tool: 'subagent', input: { agent: 'general' } };
+    assert.equal(await run(event), null);
+    assert.equal(event.input.model, 'openai-codex/gpt-5.6-sol');
+    assert.notEqual(event.input.model, 'Fable');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+})
+
+test('subagent: a resumed OpenCode session (sessionID) skips delegation resolution and model injection', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-oc-resume-')));
+  try {
+    mkdirSync(join(root, '.dfwsc'), { recursive: true });
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({
+      schemaVersion: 1,
+      delegation: { enabled: true, overrides: { reviewer: 'Fable' } },
+    }));
+    const run = await harness(root);
+    const event = { tool: 'subagent', input: { agent: 'reviewer', sessionID: 'ses_1' } };
+    assert.equal(await run(event), null);
+    assert.equal(Object.hasOwn(event.input, 'model'), false);
+    const bad = { tool: 'subagent', input: { agent: 'reviewer', sessionID: 'ses_1', model: 'gpt-4' } };
+    assert.equal(await run(bad), null);
+    assert.equal(bad.input.model, 'gpt-4');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+})
+
+test('subagent: OpenCode injects a providerID/modelID default and refuses bare pool names it would reject', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-oc-bare-')));
+  try {
+    mkdirSync(join(root, '.dfwsc'), { recursive: true });
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, delegation: { tier: 'small' } }));
+    const run = await harness(root);
+    const small = { tool: 'subagent', input: { agent: 'worker' } };
+    assert.equal(await run(small), null);
+    assert.equal(small.input.model, 'opencode-go/subq-savant-1.4-free');
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, delegation: { tier: 'high' } }));
+    const high = { tool: 'subagent', input: { agent: 'worker' } };
+    assert.match(await run(high), /high tier cannot run on OpenCode.*resolved "Astra".*standard or small tier/);
+    assert.equal(Object.hasOwn(high.input, 'model'), false);
+    const explicit = { tool: 'subagent', input: { agent: 'worker', model: 'Fable' } };
+    assert.match(await run(explicit), /high tier cannot run on OpenCode.*resolved "Fable".*standard or small tier/);
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, delegation: { tier: 'standard' } }));
+    assert.equal(await run({ tool: 'subagent', input: { agent: 'worker', model: 'openai-codex/gpt-5.6-sol' } }), null);
+    const sonnet = { tool: 'subagent', input: { agent: 'worker', model: 'Sonnet' } };
+    const sonnetDeny = await run(sonnet);
+    assert.match(sonnetDeny, /Model "Sonnet" cannot run on OpenCode.*"openai-codex\/gpt-5\.6-sol"/);
+    assert.doesNotMatch(sonnetDeny, /tier cannot run/);
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, delegation: { tier: 'small' } }));
+    assert.match(await run({ tool: 'subagent', input: { agent: 'worker', model: 'Haiku' } }), /Model "Haiku" cannot run on OpenCode.*"opencode-go\/subq-savant-1\.4-free"/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+})
+
+test('subagent: OpenCode denies a configured bare override rather than injecting a model it rejects', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-oc-override-')));
+  try {
+    mkdirSync(join(root, '.dfwsc'), { recursive: true });
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({
+      schemaVersion: 1,
+      safety: { subagents: { requireModel: true } },
+      delegation: { roles: { worker: {} }, overrides: { worker: 'Fable' } },
+    }));
+    const run = await harness(root);
+    const event = { tool: 'subagent', input: { agent: 'worker' } };
+    assert.match(await run(event), /high tier cannot run on OpenCode.*resolved "Astra".*standard or small tier/);
+    assert.equal(Object.hasOwn(event.input, 'model'), false);
+    const conflict = { tool: 'subagent', input: { agent: 'worker', model: 'Haiku' } };
+    assert.match(await run(conflict), /conflicts with the configured delegation override/);
+    assert.equal(conflict.input.model, 'Haiku');
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, delegation: { tier: 'high' } }));
+    const tier = { tool: 'subagent', input: { agent: 'worker', model: 'Haiku' } };
+    assert.match(await run(tier), /configured high tier/);
+    assert.equal(tier.input.model, 'Haiku');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+})
+
+test('subagent: a configured override is paired to the OpenCode member of its tier', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-oc-override-pair-')));
+  try {
+    mkdirSync(join(root, '.dfwsc'), { recursive: true });
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, delegation: { override: 'Sonnet' } }));
+    const run = await harness(root);
+    const omitted = { tool: 'subagent', input: { agent: 'worker' } };
+    assert.equal(await run(omitted), null);
+    assert.equal(omitted.input.model, 'openai-codex/gpt-5.6-sol');
+    const own = { tool: 'subagent', input: { agent: 'worker', model: 'openai-codex/gpt-5.6-sol' } };
+    assert.equal(await run(own), null);
+    assert.match(await run({ tool: 'subagent', input: { agent: 'worker', model: 'Haiku' } }), /conflicts with the configured delegation override/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+})
+
+test('subagent: unsupported explicit model is denied before OpenCode injection', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-oc-unsupported-')));
+  try {
+    mkdirSync(join(root, '.dfwsc'), { recursive: true });
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({
+      schemaVersion: 1,
+      delegation: { tier: 'small' },
+    }));
+    const run = await harness(root);
+    const event = { tool: 'subagent', input: { subagent_type: 'general', model: 'gpt-4' } };
+    assert.equal(await run(event), '[dfwsc-safety:delegation] Unsupported requested model');
+    assert.equal(event.input.model, 'gpt-4');
+    for (const model of [7, true, { name: 'Haiku' }, ['Haiku']]) {
+      const nonString = { tool: 'subagent', input: { subagent_type: 'general', model } };
+      assert.equal(await run(nonString), '[dfwsc-safety:delegation] Unsupported requested model', JSON.stringify(model));
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+})
+
+test('subagent: a bare Codex slug is forwarded as the canonical providerID/modelID; a bare pool name is refused', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dfwsc-oc-canonical-')));
+  try {
+    mkdirSync(join(root, '.dfwsc'), { recursive: true });
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({
+      schemaVersion: 1,
+      delegation: { tier: 'high' },
+    }));
+    const run = await harness(root);
+    const event = { tool: 'subagent', input: { subagent_type: 'general', model: 'astra' } };
+    assert.match(await run(event), /high tier cannot run on OpenCode.*resolved "Astra".*standard or small tier/);
+    assert.equal(event.input.model, 'astra');
+    const bare = { tool: 'subagent', input: { subagent_type: 'general', model: 'GPT-5.6-SOL' } };
+    writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, delegation: { tier: 'standard' } }));
+    assert.equal(await run(bare), null);
+    assert.equal(bare.input.model, 'openai-codex/gpt-5.6-sol');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+})
+
 test('shell: workdir (absolute or relative to the session dir) decides the worktree gate; absent means the session dir', async () => {
   const { base, primary, linked } = fixture();
   try {
@@ -158,6 +308,8 @@ test('reviewer: frontmatter holds only description, mode and permissions; non-de
   const duplicate = reviewerTemplate.replace(/\n---\n/, '\npermissions:\n  - action: shell\n    resource: "*"\n    effect: allow\n---\n');
   assert.deepEqual(reviewerPolicyProblems(agentPermissions(duplicate)), []);
   assert.deepEqual(reviewerFrontmatterProblems(duplicate), ['duplicate frontmatter key permissions']);
+  // OpenCode rejects bare model names, so even the Claude pin `Sonnet` is not allowed on its reviewer.
+  assert.deepEqual(reviewerFrontmatterProblems(reviewerTemplate.replace('mode: subagent\n', 'mode: subagent\nmodel: Sonnet\n')), ['pins model; routing belongs in personal configuration']);
   assert.deepEqual(reviewerFrontmatterProblems(reviewerTemplate.replace('mode: subagent\n', 'mode: subagent\nmode: primary\n')), ['duplicate frontmatter key mode']);
   const base = agentPermissions(reviewerTemplate);
   const ask = [...base, { action: 'webfetch', resource: 'https://unprobed.invalid/*', effect: 'ask' }];
