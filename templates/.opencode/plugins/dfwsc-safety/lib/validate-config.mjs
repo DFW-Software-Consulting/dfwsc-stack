@@ -5,7 +5,7 @@ const strings = value => Array.isArray(value) && value.every(v => typeof v === '
 export function validateConfig(config) {
   const errors = [], warnings = []
   const bad = (path, reason) => errors.push(`${path}: ${reason}`)
-  if (!object(config)) return { valid: false, ready: false, errors: ['config: expected an object'], warnings }
+  if (!object(config)) return { valid: false, ready: false, errors: ['config: expected an object'], delegationErrors: [], warnings }
   if (config.schemaVersion !== undefined && config.schemaVersion !== 1) bad('schemaVersion', 'supported version is 1')
   const commands = config.verification?.commands
   if (config.verification !== undefined) {
@@ -69,8 +69,12 @@ export function validateConfig(config) {
   }
   if (config.review !== undefined && !object(config.review)) bad('review', 'expected an object')
   if (config.review?.highRiskPaths !== undefined && !strings(config.review.highRiskPaths)) bad('review.highRiskPaths', 'expected path strings')
+  // Delegation problems are reported in `errors` (doctor/init) and separately in `delegationErrors`, so the
+  // host gates can fail only delegation requests closed instead of treating the whole config as malformed.
+  const delegationErrors = []
   for (const [name, value] of [['delegation', config.delegation], ['safety.delegation', config.safety?.delegation]]) {
-    for (const issue of delegationIssues(value, name)) errors.push(issue)
+    for (const issue of delegationIssues(value, name)) delegationErrors.push(issue)
   }
-  return { valid: errors.length === 0, ready: errors.length === 0 && Array.isArray(commands) && commands.length > 0, errors, warnings }
+  errors.push(...delegationErrors)
+  return { valid: errors.length === 0, ready: errors.length === 0 && Array.isArray(commands) && commands.length > 0, errors, delegationErrors, warnings }
 }

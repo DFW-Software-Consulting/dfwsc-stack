@@ -253,3 +253,29 @@ test('migration keeps malformed shapes and colliding aliases verbatim', () => {
   assert.deepEqual(after.overrides, { review: 'Fable', reviewer: 'Haiku', reviewr: 'Sonnet' })
   assert.equal(migrateDelegationConfig({ path }).changed, false)
 })
+
+test('config loading: invalid delegation is reported but not malformed; any other invalid value still is', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { loadConfig } = await import('../templates/.dfwsc/hooks/lib/config.mjs');
+  const load = value => {
+    const root = mkdtempSync(join(tmpdir(), 'dfwsc-deleg-'));
+    try {
+      mkdirSync(join(root, '.dfwsc'));
+      writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify(value));
+      return loadConfig(root);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  };
+  const onlyDelegation = load({ delegation: { teir: 'high' } });
+  assert.equal(onlyDelegation.malformed, undefined);
+  assert.match(onlyDelegation.delegationErrors[0], /^delegation\.teir/);
+  assert.equal(validateConfig({ delegation: { teir: 'high' } }).valid, false);
+  assert.equal(load({ delegation: { teir: 'high' }, verification: 'x' }).malformed, true);
+});
+
+test('top-level delegation takes precedence over safety.delegation, and an invalid one in either denies', () => {
+  const config = { delegation: { tier: 'high' }, safety: { delegation: { tier: 'small' } } };
+  assert.equal(resolveConfigDelegation(config, { subagent_type: 'reviewer' }).tier, 'high');
+  assert.equal(resolveConfigDelegation({ delegation: { tier: 'high' }, safety: { delegation: { tier: 'bogus' } } }, {}).valid, false);
+});

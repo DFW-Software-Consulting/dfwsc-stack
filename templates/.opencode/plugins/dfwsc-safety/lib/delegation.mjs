@@ -196,7 +196,7 @@ export function resolveConfigDelegation(config = {}, request = {}) {
   // Both configured paths are checked, so an invalid block can never be bypassed by a valid sibling.
   const issues = [...delegationIssues(root.delegation, 'delegation'), ...delegationIssues(root.safety?.delegation, 'safety.delegation')]
   if (issues.length) {
-    return { role: normalizeRole(request.role ?? request.agent ?? request.subagent_type ?? (typeof value.role === 'string' ? value.role : null)), tier: null, preset: null, override: null, fallback: [], model: null, valid: false, compatible: false, enforceable: false, reason: `Invalid delegation configuration: ${issues.join('; ')}` }
+    return { role: normalizeRole(request.role ?? request.agent ?? request.subagent_type ?? (typeof value.role === 'string' ? value.role : null)), tier: null, preset: null, override: null, fallback: [], model: null, valid: false, compatible: false, enforceable: false, reason: `Invalid delegation configuration: ${issues.join('; ')}. Fix delegation / safety.delegation in .dfwsc/config.json (run doctor to list every issue); subagent requests are denied until then.` }
   }
   if (!Object.keys(value).some(key => key !== 'enabled') || value.enabled === false) return null
   const role = normalizeRole(request.role ?? request.agent ?? request.subagent_type ?? value.role)

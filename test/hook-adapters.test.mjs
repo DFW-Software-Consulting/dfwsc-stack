@@ -417,3 +417,23 @@ for (const [label, damage] of [
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 }
+
+for (const host of ['claude', 'codex']) {
+  test(`${host}: invalid delegation denies subagent requests but not unrelated git/gh commands; other invalid config still blocks them`, () => {
+    const bad = repo({ schemaVersion: 1, delegation: { teir: 'high' } });
+    const other = repo({ schemaVersion: 1, verification: 'nope' });
+    try {
+      const agent = run(host, { cwd: bad, tool_name: 'Agent', tool_input: { subagent_type: 'reviewer', prompt: 'x' }, hook_event_name: 'PreToolUse', session_id: 's1' }, bad);
+      assert.equal(agent.status, 0, agent.stderr);
+      const denied = JSON.parse(agent.stdout).hookSpecificOutput;
+      assert.equal(denied.permissionDecision, 'deny');
+      assert.match(denied.permissionDecisionReason, /Invalid delegation configuration: delegation\.teir.*run doctor/);
+      for (const command of ['git add -A', 'gh pr view 1', 'git commit --allow-empty -m x']) {
+        const shell = run(host, { cwd: bad, tool_name: 'Bash', tool_input: { command }, hook_event_name: 'PreToolUse', session_id: 's1' }, bad);
+        assert.doesNotMatch(shell.stdout, /malformed/, command);
+      }
+      const still = run(host, { cwd: other, tool_name: 'Bash', tool_input: { command: 'git commit --allow-empty -m x' }, hook_event_name: 'PreToolUse', session_id: 's1' }, other);
+      assert.match(JSON.parse(still.stdout).hookSpecificOutput.permissionDecisionReason, /malformed/);
+    } finally { rmSync(bad, { recursive: true, force: true }); rmSync(other, { recursive: true, force: true }); }
+  });
+}
