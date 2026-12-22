@@ -12,6 +12,7 @@ const skill = 'templates/.opencode/skills/dfwsc-ship/SKILL.md';
 function copyDistribution() {
   const root = mkdtempSync(join(tmpdir(), 'dfwsc-dist-'));
   for (const name of ['bin', 'scripts', 'templates', 'docs']) cpSync(join(repo, name), join(root, name), { recursive: true });
+  cpSync(join(repo, 'install.sh'), join(root, 'install.sh'));
   return root;
 }
 

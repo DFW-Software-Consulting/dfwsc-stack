@@ -52,7 +52,7 @@ export const RELEASE_REQUIRED_FILES = [
   'scripts/launcher.mjs', 'scripts/opencode-permissions.mjs', 'scripts/preflight.mjs', 'scripts/pr-ready.mjs',
   'scripts/recovery.mjs', 'scripts/release-bundle.mjs', 'scripts/status.mjs', 'scripts/updates.mjs', 'scripts/upstream-watch.mjs', ...TEMPLATE_FILES,
 ];
-export const PACKAGE_FILES = [...RELEASE_DIRECTORIES, ...RELEASE_DOCUMENTS, 'README.md'];
+export const PACKAGE_FILES = ['install.sh', ...RELEASE_DIRECTORIES, ...RELEASE_DOCUMENTS, 'README.md'];
 export function isManagedTemplatePath(name) {
   return typeof name === 'string' && !name.includes('\\') && name.split('/').every(part => part && part !== '.' && part !== '..')
     && /^(?:\.dfwsc\/(?:hooks\/.+|config\.json|install-manifest\.json|THIRD-PARTY-NOTICES\.md)|\.(?:opencode|claude|agents|omp)\/skills\/dfwsc(?:-[a-z-]+)?\/.+|\.opencode\/(?:plugins\/dfwsc-safety\/.+|commands\/dfwsc\.md|agents\/dfwsc-reviewer\.md)|\.omp\/(?:commands\/dfwsc\.md|agents\/dfwsc-reviewer\.md|extensions\/dfwsc-safety\.js)|\.claude\/(?:agents\/dfwsc-reviewer\.md|settings\.json)|\.codex\/(?:agents\/dfwsc-reviewer\.toml|hooks\.json)|opencode\.json)$/.test(name);

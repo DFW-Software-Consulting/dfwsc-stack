@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { checkDistribution } from '../scripts/check-distribution.mjs';
+import { RELEASE_DOCUMENTS } from '../scripts/distribution-contract.mjs';
 import { buildBundle, validateBundle } from '../scripts/release-bundle.mjs';
 import { managedName } from '../scripts/recovery.mjs';
 
@@ -40,4 +41,16 @@ test('release validation requires the authoritative required files and rejects l
   local.files['test/local-secret.txt'] = local.files['README.md'];
   assert.throws(() => validateBundle(local), /Invalid release file/);
   assert.ok(validateBundle(bundle).has('templates/.opencode/plugins/dfwsc-safety/lib/core.mjs'));
+});
+
+test('release bundle omits root install.sh so validators on existing installs accept it', () => {
+  const bundle = buildBundle(root);
+  assert.equal(Object.hasOwn(bundle.files, 'install.sh'), false);
+  assert.equal(validateBundle(bundle).has('install.sh'), false);
+  const allowedRoot = new Set(['package.json', 'README.md']);
+  for (const name of Object.keys(bundle.files)) {
+    if (!/^(?:bin|scripts|templates)\//.test(name) && !RELEASE_DOCUMENTS.includes(name)) {
+      assert.ok(allowedRoot.has(name), name);
+    }
+  }
 });
