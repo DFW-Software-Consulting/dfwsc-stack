@@ -382,14 +382,18 @@ the stack. OMP does not ask for per-directory trust before loading extensions;
 run it only in trusted projects.
 
 The extension handles `tool_call` (pre-tool shell, edit, read, MCP and task
-gates), `session_start` (records the completion baseline) and `session_stop`
-(OMP's awaited main-session stop hook, which can return a block decision).
-Completion is opt-in per host: it runs only when `safety.completion.enabled` is
-true and `safety.completion.hosts` includes `omp` (or omits `hosts`, which means
-every host). New installs list `claude` only, matching Codex's default-off
-behavior. OMP does not inject the context index into model context and has no
-blocking hook for subagent sessions; response handback guidance remains skill
-instruction.
+gates), `session_start` (records the completion baseline), `session_stop`
+(OMP's awaited main-session stop hook, which can return a block decision), and
+`input` (clears a session's blocked-stop state when the user submits a new
+prompt). After a completion block, the next stop for that session is passed to
+the completion gate as active and allowed once, so the handoff advice can end
+the turn; the flag resets on an allowed stop, a new user prompt, or a new
+session. Completion is opt-in per host: it runs only when
+`safety.completion.enabled` is true and `safety.completion.hosts` includes `omp`
+(or omits `hosts`, which means every host). New installs list `claude` only,
+matching Codex's default-off behavior. OMP does not inject the context index
+into model context and has no blocking hook for subagent sessions; response
+handback guidance remains skill instruction.
 
 When a user-level global OMP safety bridge sets the shared gate-owner marker
 (`Symbol.for("dfwsc.omp.gate-owner")` with `{ owner: "global-bridge" }`), the

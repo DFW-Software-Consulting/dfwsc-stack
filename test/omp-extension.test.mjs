@@ -585,6 +585,24 @@ test('OMP allows the second consecutive stop after a completion block', async ()
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('OMP blocks a stop again after a new user prompt clears the blocked-stop flag', async () => {
+  const root = fixture({ verification: { commands: [verificationCommand] }, safety: { completion: { enabled: true, hosts: ['omp'] } } });
+  try {
+    commitFixture(root);
+    const handlers = await loadHandlers(root);
+    const sessionStart = handlers('session_start');
+    const sessionStop = handlers('session_stop');
+    const input = handlers('input');
+    assert.equal(input.length, 1);
+    const context = { cwd: root, sessionManager: { getSessionId: () => 'new-prompt-session' } };
+    await sessionStart[0]({}, context);
+    writeFileSync(join(root, 'small.txt'), 'changed\n');
+    assert.equal((await sessionStop[0]({}, context))?.decision, 'block');
+    assert.equal(await input[0]({ text: 'try again' }, context), undefined);
+    assert.equal((await sessionStop[0]({}, context))?.decision, 'block');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('OMP completion stays off when safety.completion.hosts omits omp', async () => {
   const root = fixture({ verification: { commands: [verificationCommand] }, safety: { completion: { enabled: true, hosts: ['claude'] } } });
   try {

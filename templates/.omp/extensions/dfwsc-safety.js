@@ -154,10 +154,14 @@ export default function dfwscSafety(pi) {
   const notifiedSessions = new Set();
   const blockedStopSessions = new Set();
 
+  function eventSessionId(ctx, event) {
+    return ctx?.sessionManager?.getSessionId?.() ?? event?.sessionId ?? ctx?.sessionId;
+  }
+
   // Checked at event time: a user-level global bridge may load before or after this project extension.
   function deferredToGlobalBridge(ctx, event) {
     if (globalThis[GATE_OWNER]?.owner !== 'global-bridge') return false;
-    const sessionId = ctx?.sessionManager?.getSessionId?.() ?? event?.sessionId ?? ctx?.sessionId ?? '';
+    const sessionId = eventSessionId(ctx, event) ?? '';
     if (!notifiedSessions.has(sessionId)) {
       notifiedSessions.add(sessionId);
       try {
@@ -170,8 +174,7 @@ export default function dfwscSafety(pi) {
   function sessionContext(ctx, event) {
     const cwd = typeof ctx?.cwd === 'string' && ctx.cwd ? ctx.cwd : undefined;
     if (!cwd) return null;
-    const sessionId = ctx?.sessionManager?.getSessionId?.() ?? event?.sessionId ?? ctx?.sessionId;
-    return { cwd, sessionId };
+    return { cwd, sessionId: eventSessionId(ctx, event) };
   }
 
   pi.on('tool_call', async (event, ctx) => {
@@ -243,6 +246,12 @@ export default function dfwscSafety(pi) {
         cwd, directory, sessionId,
       }, { config });
     } catch { /* SessionStart never blocks on internal error */ }
+    return undefined;
+  });
+
+  pi.on('input', async (event, ctx) => {
+    if (deferredToGlobalBridge(ctx, event)) return undefined;
+    blockedStopSessions.delete(eventSessionId(ctx, event) ?? '');
     return undefined;
   });
 
