@@ -282,6 +282,7 @@ function installUnlocked(target, { dryRun = false } = {}) {
       if (!match) continue;
       desired.set(`.claude/skills/${match[1]}`, content);
       desired.set(`.agents/skills/${match[1]}`, content);
+      desired.set(`.omp/skills/${match[1]}`, content);
     }
 
     if (!read(root, configName)) {
@@ -520,7 +521,7 @@ export function doctorProject(target) {
     check('dead hooks', dead.length === 0, dead.length
       ? `${dead.join(', ')} still reference .dfwsc/hooks/dfwsc-hook.mjs, which is missing; delete those hook entries or re-run init`
       : 'No host hook points at a missing script.');
-    result.activation = Object.fromEntries(['claude', 'codex', 'opencode'].map(host => [host, activationStatus(root, host)]));
+    result.activation = Object.fromEntries(['claude', 'codex', 'opencode', 'omp'].map(host => [host, activationStatus(root, host)]));
   } catch (error) {
     check('inspection', false, error.message);
   }

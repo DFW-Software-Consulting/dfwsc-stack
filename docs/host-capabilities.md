@@ -4,7 +4,7 @@ Status legend: **implemented** = shipped behavior; **static** = file/policy
 inspection; **simulated** = fixture/adapter invocation; **live pending** = no actual
 client observation. Portable guidance is not enforcement.
 
-All three hosts: ten portable skills and reviewer definitions are implemented and
+All hosts (Claude Code, Codex, OpenCode, OMP; the table below covers the first three, and OMP is a project `.omp` extension that runs only the DFWSC pre-tool safety gates (no completion, delegation or lifecycle hooks), simulated only): ten portable skills and reviewer definitions are implemented and
 statically checked; disposable install tests establish byte identity, not discovery.
 No CLI/desktop live trial was performed. Node 24 Linux ran locally; Node 20/24
 Linux CI is configured, not a claim that a hosted workflow ran. Other OSes unverified.

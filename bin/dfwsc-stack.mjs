@@ -16,7 +16,7 @@ function usage() {
 Usage:
   dfwsc-stack setup-launchers
   dfwsc-stack update
-  dfwsc-stack launch <opencode|claude|codex> -- [HOST ARGS...]
+  dfwsc-stack launch <opencode|claude|codex|omp> -- [HOST ARGS...]
   dfwsc-stack init [--target PATH] [--dry-run]
   dfwsc-stack doctor [--target PATH]
   dfwsc-stack verify [--target PATH]

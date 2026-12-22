@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { buildBundle, digest, RELEASE_ASSET, RELEASE_REPOSITORY, validateBundle } from './release-bundle.mjs';
 
 const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
-const hosts = ['opencode', 'claude', 'codex'];
+const hosts = ['opencode', 'claude', 'codex', 'omp'];
 const interval = 60 * 60 * 1000;
 export const defaultHome = () => join(homedir(), '.local', 'share', 'dfwsc-stack');
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
@@ -401,7 +401,6 @@ export function projectNotice(cwd, installedVersion) {
       + 'To apply it, run dfwsc-stack init in a worktree or branch and commit the result.';
   } catch { return null; }
 }
-
 // The update check and project notice a wrapper runs before it starts the client. Never writes to
 // a project, never prints on stdout, and its failures are reported on stderr only.
 export function prelaunch(host, { home = defaultHome(), cwd = process.cwd(), request } = {}) {

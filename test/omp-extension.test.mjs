@@ -1,0 +1,457 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import test from 'node:test';
+import { installProject } from '../scripts/install.mjs';
+import { validateConfig } from '../templates/.dfwsc/hooks/lib/validate-config.mjs';
+
+function fixture(config = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'dfwsc-omp-'));
+  mkdirSync(join(root, '.dfwsc'), { recursive: true });
+  writeFileSync(join(root, '.dfwsc/config.json'), JSON.stringify({ schemaVersion: 1, ...config }));
+  writeFileSync(join(root, 'small.txt'), 'ok\n');
+  installProject(root);
+  return root;
+}
+
+const ctx = (root) => ({ cwd: root });
+
+async function harness(root) {
+  const handlers = [];
+  const extension = await import(`${join(root, '.omp/extensions/dfwsc-safety.js')}?test=${Date.now()}`);
+  await extension.default({ on: (name, handler) => handlers.push([name, handler]) });
+  assert.equal(handlers.length, 1);
+  assert.equal(handlers[0][0], 'tool_call');
+  return handlers[0][1];
+}
+
+test('OMP extension loads as a factory and resolves project config for tool events', async () => {
+  const root = fixture({ safety: { readLimits: { enabled: true, maxBytes: 100 } } });
+  try {
+    const onToolCall = await harness(root);
+    assert.equal(await onToolCall({ toolName: 'read', input: { path: 'small.txt' } }, ctx(root)), undefined);
+    assert.equal(JSON.parse(readFileSync(join(root, '.dfwsc/config.json'))).safety.readLimits.enabled, true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP extension blocks guarded git commands and bounded-read violations', async () => {
+  const root = fixture({ safety: { readLimits: { enabled: true, maxBytes: 2, maxLines: 1 } } });
+  try {
+    const onToolCall = await harness(root);
+    const git = await onToolCall({ toolName: 'bash', input: { command: 'git push' } }, ctx(root));
+    assert.match(git.reason, /dfwsc-safety/);
+    const read = await onToolCall({ toolName: 'read', input: { path: 'small.txt' } }, ctx(root));
+    assert.match(read.reason, /bounded-read-required/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP normalizes edit input and apply_patch targets for the worktree gate', async () => {
+  const root = fixture({ safety: { requireLinkedWorktree: true } });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root });
+  execFileSync('git', ['config', 'user.email', 'test@example.invalid'], { cwd: root });
+  execFileSync('git', ['config', 'user.name', 'test'], { cwd: root });
+  execFileSync('git', ['add', '.'], { cwd: root });
+  execFileSync('git', ['commit', '-qm', 'fixture'], { cwd: root });
+  try {
+    const onToolCall = await harness(root);
+    const text = '*** Update File: small.txt\n@@\n-ok\n+changed\n';
+    const edit = await onToolCall({ toolName: 'edit', input: { input: text } }, ctx(root));
+    assert.match(edit.reason, /worktree/);
+    const patch = await onToolCall({ toolName: 'apply_patch', input: { patchText: text } }, ctx(root));
+    assert.match(patch.reason, /worktree/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP normalizes task arrays and preserves session bypass semantics', async () => {
+  const root = fixture({ safety: { subagents: { requireModel: true, requireAcceptanceCriteria: true } } });
+  try {
+    const onToolCall = await harness(root);
+    assert.equal(await onToolCall({ toolName: 'task', input: { tasks: [{ task: 'Implement this. Done when: tests pass.', model: 'x' }] } }, ctx(root)), undefined);
+    for (const input of [
+      { sessionID: 'resume-1', tasks: [{ task: 'continue', model: '' }] },
+      { tasks: [{ sessionID: 'resume-1', task: 'continue', model: 'x' }] },
+      { tasks: [{ task: 'continue', prompt: 'Done when: ok.', model: 'x' }] },
+    ]) assert.match((await onToolCall({ toolName: 'task', input }, ctx(root))).reason, /dfwsc-safety/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP blocks explicit bypass tools but allows ordinary reads', async () => {
+  const root = fixture();
+  try {
+    const onToolCall = await harness(root);
+    for (const [toolName, input] of [['github', { op: 'issue_create' }], ['github', { op: 'pr_merge' }], ['gitlab', { op: 'pipeline_retry' }], ['gitlab', { op: 'mystery_verb' }], ['lsp', { action: 'rename' }], ['lsp', { action: 'rename_file' }], ['lsp', { action: 'code_actions' }], ['lsp', { action: 'apply_edit' }], ['lsp', { action: 'execute_command' }]]) {
+      assert.match((await onToolCall({ toolName, input }, ctx(root))).reason, /bypass tool/);
+    }
+    for (const toolName of ['eval', 'debug', 'ssh', 'ast_edit', 'github.create_issue', 'gitlab.write', 'mcp__github__create_issue', 'mcp__gitlab__merge_merge_request', 'github']) {
+      assert.match((await onToolCall({ toolName, input: toolName === 'github' ? { operation: 'create_issue', note: 'read' } : {} }, ctx(root))).reason, /bypass tool/);
+    }
+    assert.equal(await onToolCall({ toolName: 'read', input: { path: 'small.txt' } }, ctx(root)), undefined);
+    for (const [toolName, input] of [['github', { op: 'repo_view' }], ['github', { op: 'file_read' }], ['github', { op: 'run_watch' }], ['github', { op: 'issue_view' }], ['github', { op: 'search_issues' }], ['gitlab', { op: 'mr_discussions' }], ['gitlab', { op: 'pipeline_status' }], ['gitlab', { op: 'job_log' }], ['gitlab', { op: 'search_code' }], ['lsp', { action: 'hover' }], ['lsp', { action: 'references' }], ['mcp__github__get_issue', {}], ['mcp__gitlab__list_merge_requests', { body: 'x' }]]) {
+      assert.equal(await onToolCall({ toolName, input }, ctx(root)), undefined);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP real handler shape: cwd only from ctx, gates enforced, flat task payloads', async () => {
+  const root = fixture({ safety: { readLimits: { enabled: true, maxBytes: 2, maxLines: 1 }, subagents: { requireModel: true, requireAcceptanceCriteria: true } } });
+  try {
+    const onToolCall = await harness(root);
+    const event = { toolName: 'read', input: { path: 'small.txt' } };
+    assert.match((await onToolCall(event, ctx(root))).reason, /bounded-read-required/);
+    // no usable ctx.cwd: mutating calls fail closed
+    assert.match((await onToolCall({ toolName: 'bash', input: { command: 'git push' }, cwd: root }, {})).reason, /ctx\.cwd/);
+    assert.match((await onToolCall({ toolName: 'bash', input: { command: 'git push' } }, ctx(root))).reason, /dfwsc-safety/);
+    assert.equal(await onToolCall({ toolName: 'task', input: { task: 'Implement this. Done when: tests pass.', model: 'x' } }, ctx(root)), undefined);
+    assert.match((await onToolCall({ toolName: 'task', input: { task: 'Implement this.', model: 'x' } }, ctx(root))).reason, /dfwsc-safety/);
+    assert.match((await onToolCall({ toolName: 'task', input: { task: 'Implement this. Done when: ok.' } }, ctx(root))).reason, /dfwsc-safety/);
+    assert.match((await onToolCall({ toolName: 'task', input: { sessionID: 'r1', task: 'continue' } }, ctx(root))).reason, /dfwsc-safety/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP sloppy and hashline edit targets are gated through the worktree check', async () => {
+  const root = fixture({ safety: { requireLinkedWorktree: true } });
+  const linked = join(root, 'worktrees', 'feature');
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root });
+  execFileSync('git', ['config', 'user.email', 'test@example.invalid'], { cwd: root });
+  execFileSync('git', ['config', 'user.name', 'test'], { cwd: root });
+  execFileSync('git', ['add', '.'], { cwd: root });
+  execFileSync('git', ['commit', '-qm', 'fixture'], { cwd: root });
+  execFileSync('git', ['worktree', 'add', '-q', '-b', 'feature', linked], { cwd: root });
+  try {
+    const onToolCall = await harness(root);
+    const sloppy = (path) => `@@:open ${path}\n@@:find\nok\n@@:rep\nchanged\n`;
+    const hashline = (path) => `[${path}#AB12]\n1#XY:changed\n`;
+    for (const toolName of ['edit', 'write', 'apply_patch']) {
+      for (const make of [sloppy, hashline]) {
+        const denied = await onToolCall({ toolName, input: { input: make(join(root, 'small.txt')) } }, ctx(linked));
+        assert.match(denied.reason, /worktree/, `${toolName} ${make.name} primary target`);
+      }
+    }
+    for (const make of [sloppy, hashline]) {
+      assert.equal(await onToolCall({ toolName: 'edit', input: { input: make('small.txt') } }, ctx(linked)), undefined);
+      assert.equal(await onToolCall({ toolName: 'edit', input: { input: make(join(linked, 'small.txt')) } }, ctx(linked)), undefined);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP lsp allows only read actions; real mutators and passthroughs are blocked', async () => {
+  const root = fixture();
+  try {
+    const onToolCall = await harness(root);
+    for (const input of [{ action: 'rename_file' }, { action: 'request' }, { action: 'reload' }, { action: 'rename' }, { action: 'code_actions' }, {}, { operation: 'hover', action: 'rename_file' }, { action: 'hover', operation: 'rename_file' }]) {
+      if (input.action === 'hover') { assert.equal(await onToolCall({ toolName: 'lsp', input }, ctx(root)), undefined); continue; }
+      assert.match((await onToolCall({ toolName: 'lsp', input }, ctx(root))).reason, /bypass tool/, JSON.stringify(input));
+    }
+    for (const action of ['diagnostics', 'definition', 'type_definition', 'implementation', 'references', 'hover', 'symbols', 'status']) {
+      assert.equal(await onToolCall({ toolName: 'lsp', input: { action } }, ctx(root)), undefined, action);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP github/gitlab trust op, not secondary operation fields', async () => {
+  const root = fixture();
+  try {
+    const onToolCall = await harness(root);
+    for (const [toolName, input] of [['github', { op: 'pr_create', operation: 'search_code' }], ['gitlab', { op: 'mr_merge', action: 'job_log', method: 'get' }], ['github', { operation: 'search_code' }]]) {
+      assert.match((await onToolCall({ toolName, input }, ctx(root))).reason, /bypass tool/, JSON.stringify(input));
+    }
+    assert.equal(await onToolCall({ toolName: 'github', input: { op: 'search_code', operation: 'pr_create' } }, ctx(root)), undefined);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP MV, quoted open, and magic-mode path headers are gated', async () => {
+  const root = fixture({ safety: { requireLinkedWorktree: true } });
+  const linked = join(root, 'worktrees', 'feature');
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root });
+  execFileSync('git', ['config', 'user.email', 'test@example.invalid'], { cwd: root });
+  execFileSync('git', ['config', 'user.name', 'test'], { cwd: root });
+  execFileSync('git', ['add', '.'], { cwd: root });
+  execFileSync('git', ['commit', '-qm', 'fixture'], { cwd: root });
+  execFileSync('git', ['worktree', 'add', '-q', '-b', 'feature', linked], { cwd: root });
+  try {
+    const onToolCall = await harness(root);
+    const forms = {
+      mv: (p) => `[small.txt#AB12]\nMV ${p}\n`,
+      quoted: (p) => `@@:open "${p}"\n@@:find\nok\n@@:rep\nchanged\n`,
+      magic: (p) => `# ${p}\nchanged\n`,
+    };
+    for (const [name, make] of Object.entries(forms)) {
+      for (const toolName of ['edit', 'write']) {
+        const denied = await onToolCall({ toolName, input: { input: make(join(root, 'small.txt')) } }, ctx(linked));
+        assert.match(denied.reason, /worktree/, `${toolName} ${name} primary target`);
+      }
+      assert.equal(await onToolCall({ toolName: 'edit', input: { input: make('small.txt') } }, ctx(linked)), undefined, `${name} relative`);
+      assert.equal(await onToolCall({ toolName: 'edit', input: { input: make(join(linked, 'small.txt')) } }, ctx(linked)), undefined, `${name} linked`);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP wrapped [path#TAG] fields and edit rename targets cannot bypass the worktree gate', async () => {
+  const root = fixture({ safety: { requireLinkedWorktree: true } });
+  const linked = join(root, 'worktrees', 'feature');
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root });
+  execFileSync('git', ['config', 'user.email', 'test@example.invalid'], { cwd: root });
+  execFileSync('git', ['config', 'user.name', 'test'], { cwd: root });
+  execFileSync('git', ['add', '.'], { cwd: root });
+  execFileSync('git', ['commit', '-qm', 'fixture'], { cwd: root });
+  execFileSync('git', ['worktree', 'add', '-q', '-b', 'feature', linked], { cwd: root });
+  try {
+    const onToolCall = await harness(root);
+    const primary = join(root, 'small.txt');
+    const wrap = (p) => `[${p}#AB12]`;
+    for (const toolName of ['write', 'edit']) {
+      for (const field of ['path', 'filePath', 'file', 'filename']) {
+        const denied = await onToolCall({ toolName, input: { [field]: wrap(primary) } }, ctx(linked));
+        assert.match(denied?.reason ?? '', /worktree/, `${toolName} wrapped ${field}`);
+        assert.equal(await onToolCall({ toolName, input: { [field]: wrap(join(linked, 'small.txt')) } }, ctx(linked)), undefined, `${toolName} wrapped ${field} linked`);
+        assert.equal(await onToolCall({ toolName, input: { [field]: wrap('small.txt') } }, ctx(linked)), undefined, `${toolName} wrapped ${field} relative`);
+      }
+    }
+    for (const key of ['path', 'rename']) {
+      for (const target of [primary, wrap(primary)]) {
+        const edits = [{ path: join(linked, 'small.txt'), [key]: target }];
+        const denied = await onToolCall({ toolName: 'edit', input: { edits } }, ctx(linked));
+        assert.match(denied?.reason ?? '', /worktree/, `edits[].${key} ${target}`);
+      }
+      const edits = [{ path: wrap('small.txt'), [key]: wrap(join(linked, 'small.txt')) }];
+      assert.equal(await onToolCall({ toolName: 'edit', input: { edits } }, ctx(linked)), undefined, `edits[].${key} linked`);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP ~/ and file:// targets resolve before the worktree gate', async () => {
+  const root = fixture({ safety: { requireLinkedWorktree: true } });
+  const linked = join(root, 'worktrees', 'feature');
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root });
+  execFileSync('git', ['config', 'user.email', 'test@example.invalid'], { cwd: root });
+  execFileSync('git', ['config', 'user.name', 'test'], { cwd: root });
+  execFileSync('git', ['add', '.'], { cwd: root });
+  execFileSync('git', ['commit', '-qm', 'fixture'], { cwd: root });
+  execFileSync('git', ['worktree', 'add', '-q', '-b', 'feature', linked], { cwd: root });
+  try {
+    const onToolCall = await harness(root);
+    const forms = (file) => ({
+      tilde: `~/${relative(homedir(), file)}`,
+      url: pathToFileURL(file).href,
+    });
+    const primary = forms(join(root, 'small.txt'));
+    const inside = forms(join(linked, 'small.txt'));
+    const modes = {
+      sloppy: (p) => `@@:open ${p}\n@@:find\nok\n@@:rep\nno\n`,
+      indentedSloppy: (p) => `  \t@@:open ${p}\n`,
+      hashline: (p) => `[${p}#AB12]\n1ab|x\n`,
+      indentedHashline: (p) => ` \t[${p}#AB12]\n`,
+      move: (p) => `[small.txt#AB12]\n MV ${p}\n`,
+      magic: (p) => `# ${p}\nbody\n`,
+      indentedMagic: (p) => `\t# ${p}\nbody\n`,
+      patch: (p) => `*** Begin Patch\n*** Update File: ${p}\n*** End Patch\n`,
+    };
+    for (const kind of ['tilde', 'url']) {
+      for (const toolName of ['write', 'edit']) {
+        for (const field of ['path', 'filePath', 'file', 'filename']) {
+          const denied = await onToolCall({ toolName, input: { [field]: primary[kind] } }, ctx(linked));
+          assert.match(denied?.reason ?? '', /worktree/, `${toolName} ${field} ${kind}`);
+          assert.match((await onToolCall({ toolName, input: { [field]: `[${primary[kind]}#AB12]` } }, ctx(linked)))?.reason ?? '', /worktree/, `${toolName} wrapped ${field} ${kind}`);
+          assert.equal(await onToolCall({ toolName, input: { [field]: inside[kind] } }, ctx(linked)), undefined, `${toolName} ${field} ${kind} linked`);
+        }
+      }
+      for (const key of ['path', 'rename']) {
+        const edits = [{ path: join(linked, 'small.txt'), [key]: primary[kind] }];
+        assert.match((await onToolCall({ toolName: 'edit', input: { edits } }, ctx(linked)))?.reason ?? '', /worktree/, `edits[].${key} ${kind}`);
+        const ok = [{ path: join(linked, 'small.txt'), [key]: inside[kind] }];
+        assert.equal(await onToolCall({ toolName: 'edit', input: { edits: ok } }, ctx(linked)), undefined, `edits[].${key} ${kind} linked`);
+      }
+      for (const [mode, make] of Object.entries(modes)) {
+        const toolName = mode === 'patch' ? 'apply_patch' : 'edit';
+        const input = mode === 'patch' ? { patchText: make(primary[kind]) } : { input: make(primary[kind]) };
+        assert.match((await onToolCall({ toolName, input }, ctx(linked)))?.reason ?? '', /worktree/, `${mode} ${kind} primary`);
+        const okInput = mode === 'patch' ? { patchText: make(inside[kind]) } : { input: make(inside[kind]) };
+        assert.equal(await onToolCall({ toolName, input: okInput }, ctx(linked)), undefined, `${mode} ${kind} linked`);
+      }
+    }
+    for (const bad of ['file://remote.example/etc/x', 'file:///tmp/a%2Fb']) {
+      for (const toolName of ['write', 'edit']) {
+        const denied = await onToolCall({ toolName, input: { path: bad } }, ctx(linked));
+        assert.match(denied?.reason ?? '', /unsupported path target/, `${toolName} ${bad}`);
+      }
+      const viaEdits = await onToolCall({ toolName: 'edit', input: { edits: [{ path: 'small.txt', rename: bad }] } }, ctx(linked));
+      assert.match(viaEdits?.reason ?? '', /unsupported path target/, `edits rename ${bad}`);
+      const viaHeader = await onToolCall({ toolName: 'edit', input: { input: `@@:open ${bad}\n` } }, ctx(linked));
+      assert.match(viaHeader?.reason ?? '', /unsupported path target/, `header ${bad}`);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+function linkedFixture() {
+  const root = fixture({ safety: { requireLinkedWorktree: true } });
+  const linked = join(root, 'worktrees', 'feature');
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root });
+  execFileSync('git', ['config', 'user.email', 'test@example.invalid'], { cwd: root });
+  execFileSync('git', ['config', 'user.name', 'test'], { cwd: root });
+  execFileSync('git', ['add', '.'], { cwd: root });
+  execFileSync('git', ['commit', '-qm', 'fixture'], { cwd: root });
+  execFileSync('git', ['worktree', 'add', '-q', '-b', 'feature', linked], { cwd: root });
+  return { root, linked };
+}
+
+test('OMP-normalized prefixes and JSON-quoted headers cannot bypass the worktree gate', async () => {
+  const { root, linked } = linkedFixture();
+  try {
+    const onToolCall = await harness(root);
+    const fromHome = (file) => relative(homedir(), file);
+    const fromLinked = (file) => relative(linked, file);
+    const json = (text) => `"${text}"`;
+    const slash = (text, to) => text.replaceAll('/', to);
+    // [form name, build(file)] -- usable in every field, edits array and header.
+    const plain = {
+      'at-abs': (f) => `@${f}`,
+      'colon-abs': (f) => `:${f}`,
+      'at-tilde': (f) => `@~/${fromHome(f)}`,
+      'colon-tilde': (f) => `:~/${fromHome(f)}`,
+      'colon-relative': (f) => `:./${fromLinked(f)}`,
+      'tilde-name': (f) => `~${fromHome(f)}`,
+      'tilde-backslash': (f) => `~\\${fromHome(f)}`,
+      'wrapped-at-abs': (f) => `[@${f}#AB12]`,
+    };
+    // Header paths that OMP decodes as JSON strings.
+    const quoted = {
+      'json-u002f': (f) => json(`\\u002f${f.slice(1)}`),
+      'json-escaped-slash': (f) => json(slash(f, '\\/')),
+      'json-u007e-tilde': (f) => json(`\\u007e/${fromHome(f)}`),
+      'json-at-abs': (f) => json(`@${f}`),
+    };
+    const primary = join(root, 'small.txt');
+    const inside = join(linked, 'small.txt');
+    const headers = {
+      sloppy: (p) => `@@:open ${p}\n@@:find\nok\n@@:rep\nno\n`,
+      move: (p) => `[small.txt#AB12]\nMV ${p}\n`,
+      magic: (p) => `# ${p}\nbody\n`,
+    };
+    const patches = {
+      indentedPatch: (p) => `  *** Begin Patch\n  *** Update File: ${p}\n  *** End Patch\n`,
+      indentedFirstHeader: (p) => `*** Begin Patch\n\t*** Add File: ${p}\n+x\n*** End Patch\n`,
+      editFile: (p) => `*** Begin Patch\n*** Edit File: ${p}\n*** End Patch\n`,
+      moveTo: (p) => `*** Begin Patch\n*** Update File: small.txt\n*** Move to: ${p}\n*** End Patch\n`,
+    };
+    const deny = async (toolName, input, label) => assert.match((await onToolCall({ toolName, input }, ctx(linked)))?.reason ?? '', /worktree/, `${label} should be denied`);
+    const allow = async (toolName, input, label) => assert.equal(await onToolCall({ toolName, input }, ctx(linked)), undefined, `${label} should be allowed`);
+    for (const [name, build] of Object.entries({ ...plain, ...quoted })) {
+      const header = name.startsWith('json-');
+      if (!header) {
+        for (const toolName of ['write', 'edit']) {
+          for (const field of ['path', 'filePath', 'file', 'filename']) {
+            await deny(toolName, { [field]: build(primary) }, `${toolName}.${field} ${name}`);
+            await allow(toolName, { [field]: build(inside) }, `${toolName}.${field} ${name} linked`);
+          }
+        }
+        for (const key of ['path', 'rename']) {
+          await deny('edit', { edits: [{ path: inside, [key]: build(primary) }] }, `edits[].${key} ${name}`);
+          await allow('edit', { edits: [{ path: inside, [key]: build(inside) }] }, `edits[].${key} ${name} linked`);
+        }
+      }
+      const texts = header || name.startsWith('wrapped') ? headers : { ...headers, hashline: (p) => `[${p}#AB12]\n1ab|x\n` };
+      for (const [mode, make] of Object.entries(texts)) {
+        await deny('edit', { input: make(build(primary)) }, `${mode} ${name}`);
+        await allow('edit', { input: make(build(inside)) }, `${mode} ${name} linked`);
+      }
+      if (!header) {
+        for (const [mode, make] of Object.entries(patches)) {
+          await deny('apply_patch', { patchText: make(build(primary)) }, `${mode} ${name}`);
+          await allow('apply_patch', { patchText: make(build(inside)) }, `${mode} ${name} linked`);
+        }
+      }
+    }
+    // Patch headers accept the same JSON/prefix forms as edit headers only through the shared canonicalizer.
+    for (const mode of ['indentedPatch', 'indentedFirstHeader', 'editFile', 'moveTo']) {
+      await deny('apply_patch', { patchText: patches[mode](primary) }, `${mode} plain absolute`);
+      await allow('apply_patch', { patchText: patches[mode](inside) }, `${mode} plain absolute linked`);
+    }
+    await allow('edit', { input: `@@:open ${json('small.txt')}\n` }, 'quoted relative header');
+    await allow('edit', { input: `@@:open ${json(inside.replaceAll('/', '\\u002f'))}\n` }, 'quoted u002f linked header');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP path forms without a convertible reading keep their literal reading instead of being rejected', async () => {
+  const { root, linked } = linkedFixture();
+  try {
+    const onToolCall = await harness(root);
+    const forms = ['@foo/bar', ':foo', '@\\abs', ':.\\x', '@\\x', ':.', '@', ':', '@:/x', 'local://notes.md', 'https://example.com/x', 'ftp://host/x',
+      'file:x', '/non-existent-dfwsc-dir/\u00a0x', '"/tmp/x', '"\\x"', '"a" "b"'];
+    for (const form of forms) {
+      for (const toolName of ['write', 'edit']) {
+        const result = await onToolCall({ toolName, input: { path: form } }, ctx(linked));
+        assert.equal(result, undefined, `${toolName} ${JSON.stringify(form)} literal reading allowed`);
+      }
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP path-target readings are a union: tag-less wrappers, file: prefix and quoted forms deny any primary reading', async () => {
+  const { root, linked } = linkedFixture();
+  try {
+    const onToolCall = await harness(root);
+    const primary = join(root, 'small.txt');
+    const inside = join(linked, 'small.txt');
+    const outside = '/tmp/zzz-dfwsc-union';
+    const reasoned = async (cwd, toolName, input, label) => assert.match((await onToolCall({ toolName, input }, ctx(cwd)))?.reason ?? '', /worktree/, `${label} should be denied`);
+    const allowed = async (cwd, toolName, input, label) => assert.equal(await onToolCall({ toolName, input }, ctx(cwd)), undefined, `${label} should be allowed`);
+    // Target forms whose OMP-unwrapped reading is the primary checkout, from a linked worktree.
+    const toPrimary = {
+      tagless: `[${primary}]`,
+      taglessTrailingSpace: `[${primary}]  \t`,
+      taggedTrailingNewline: `[${primary}#AB12]\n`,
+      nestedHash: `[${join(linked, 'a')}#/../../../small.txt#AB12]`,
+      quotedWrapped: `["${primary}"#AB12]`,
+      jsonQuoted: `"${primary}"`,
+      singleQuoted: `'${primary}'`,
+      colonQuoted: `:"${primary}"`,
+    };
+    for (const [name, target] of Object.entries(toPrimary)) {
+      for (const toolName of ['write', 'edit']) {
+        for (const field of ['path', 'filePath', 'file', 'filename']) await reasoned(linked, toolName, { [field]: target }, `${toolName}.${field} ${name}`);
+      }
+      for (const key of ['path', 'rename']) await reasoned(linked, 'edit', { edits: [{ path: inside, [key]: target }] }, `edits[].${key} ${name}`);
+      const headers = {
+        hashline: `${target.startsWith('[') ? target.trimEnd() : `[${target}]`}\n1ab|x\n`,
+        sloppy: `@@:open ${target.trimEnd()}\n`,
+        move: `[small.txt#AB12]\nMV ${target.trimEnd()}\n`,
+        magic: `# ${target.trimEnd()}\nbody\n`,
+        indented: `  \t[${target.trim().replace(/^\[|\]$/g, '')}]  \n`,
+      };
+      for (const [mode, text] of Object.entries(headers)) await reasoned(linked, 'edit', { input: text }, `${mode} ${name}`);
+      await reasoned(linked, 'apply_patch', { patchText: `*** Begin Patch\n*** Update File:   ${target.trimEnd()}\n*** End Patch\n` }, `patch ${name}`);
+    }
+    await reasoned(linked, 'edit', { input: `[${primary}]\n` }, 'tagless header primary');
+    await reasoned(linked, 'edit', { input: `[${join(linked, 'a')}#/../../../small.txt#AB12]\n` }, 'nested hash header');
+    await reasoned(linked, 'apply_patch', { patchText: `*** Begin Patch\n*** Update File:\t${primary}\n*** End Patch\n` }, 'patch tab after colon');
+    // Linked targets in the same forms stay allowed.
+    for (const target of [`[${inside}]`, `[${inside}]  `, `[${inside}#AB12]\n`, `["${inside}"#AB12]`, `"${inside}"`, `'${inside}'`, `:"${inside}"`, '[small.txt]']) {
+      await allowed(linked, 'write', { path: target }, `write ${JSON.stringify(target)}`);
+      await allowed(linked, 'edit', { edits: [{ path: inside, rename: target }] }, `rename ${JSON.stringify(target)}`);
+      await allowed(linked, 'edit', { input: `[${target.replace(/^\[|\]\s*$/g, '').trim()}]\n1ab|x\n` }, `header ${JSON.stringify(target)}`);
+    }
+    // `file:` without `//` is a literal relative path: a denial from the primary checkout, allowed in a linked worktree.
+    for (const form of ['file:x', 'file:/tmp/zzz-dfwsc-union', `["${outside}"#AB12]`, `"${outside}"`, `[${outside}]`]) {
+      for (const field of ['path', 'filePath']) {
+        await reasoned(root, 'write', { [field]: form }, `primary checkout ${field} ${form}`);
+      }
+      await reasoned(root, 'edit', { edits: [{ path: 'small.txt', rename: form }] }, `primary checkout rename ${form}`);
+    }
+    await reasoned(root, 'edit', { input: `# "${outside}"\nbody\n` }, 'primary checkout quoted magic header');
+    await reasoned(root, 'edit', { input: `["${outside}"#AB12]\n1ab|x\n` }, 'primary checkout quoted hashline header');
+    await reasoned(root, 'edit', { input: `[${primary}]\n` }, 'primary checkout tagless header');
+    await reasoned(root, 'write', { path: `[${primary}]` }, 'primary checkout tagless field');
+    await reasoned(root, 'write', { path: `[/linked/a#/../../../small.txt#AB12]` }, 'primary checkout nested hash');
+    for (const form of ['file:x', 'file:/tmp/zzz-dfwsc-union']) await allowed(linked, 'write', { path: form }, `linked literal ${form}`);
+    await allowed(linked, 'edit', { input: `@@:open ${inside}\n@@:find\nok\n@@:rep\nno\n` }, 'linked sloppy absolute');
+    await allowed(linked, 'apply_patch', { patchText: `*** Begin Patch\n*** Update File:   small.txt\n*** End Patch\n` }, 'linked patch');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('config validation accepts omp alongside existing completion hosts and rejects unknown ones', () => {
+  assert.equal(validateConfig({ safety: { completion: { hosts: ['claude', 'codex', 'opencode', 'omp'] } } }).valid, true);
+  assert.equal(validateConfig({ safety: { completion: { hosts: ['omp', 'vim'] } } }).valid, false);
+});
