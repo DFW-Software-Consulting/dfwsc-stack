@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { atomicEvidence, probe } from '../templates/.dfwsc/hooks/lib/evidence.mjs';
 
-const hosts = ['claude', 'codex', 'opencode'];
+const hosts = ['claude', 'codex', 'opencode', 'omp'];
 export function activationIdentity(root) {
   root = resolve(root);
   const h = createHash('sha256');
@@ -18,7 +18,7 @@ export function activationIdentity(root) {
       h.update(relative(root, path)); h.update(readFileSync(path));
     }
   }
-  for (const name of ['.dfwsc/config.json', '.dfwsc/install-manifest.json', '.dfwsc/hooks', '.claude/settings.json', '.codex/hooks.json', 'opencode.json', '.opencode/opencode.json', 'opencode.jsonc', '.opencode/plugins/dfwsc-safety', '.opencode/agents/dfwsc-reviewer.md', '.claude/agents/dfwsc-reviewer.md', '.codex/agents/dfwsc-reviewer.toml']) scan(join(root, name));
+  for (const name of ['.dfwsc/config.json', '.dfwsc/install-manifest.json', '.dfwsc/hooks', '.claude/settings.json', '.codex/hooks.json', 'opencode.json', '.opencode/opencode.json', 'opencode.jsonc', '.opencode/plugins/dfwsc-safety', '.opencode/agents/dfwsc-reviewer.md', '.claude/agents/dfwsc-reviewer.md', '.codex/agents/dfwsc-reviewer.toml', '.omp/extensions', '.omp/agents/dfwsc-reviewer.md']) scan(join(root, name));
   const common = probe(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim();
   const gitDir = probe(root, ['rev-parse', '--absolute-git-dir']).trim();
   if (common !== gitDir && basename(common) === '.git') {

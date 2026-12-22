@@ -53,7 +53,7 @@ export function validateConfig(config) {
           const path = `safety.${name}.${key}`, value = policy[key]
           if (!keys.includes(key)) { warnings.push(`${path}: unknown policy key`); continue }
           if (['hosts', 'blockedTerms', 'allowedTables', 'deniedTables'].includes(key)) {
-            if (!strings(value) || (key === 'hosts' && value.some(h => !['claude', 'codex', 'opencode'].includes(h)))) bad(path, 'expected an array of supported strings')
+            if (!strings(value) || (key === 'hosts' && value.some(h => !['claude', 'codex', 'opencode', 'omp'].includes(h)))) bad(path, 'expected an array of supported strings')
           } else if (['maxBytes', 'maxLines', 'maxTokens'].includes(key)) {
             if (!Number.isSafeInteger(value) || value <= 0) bad(path, 'expected a positive integer')
           } else if (name === 'delegation' && ['role', 'tier', 'preset', 'model', 'override'].includes(key)) {

@@ -42,6 +42,8 @@ export const TEMPLATE_FILES = [
   'templates/.opencode/skills/dfwsc-resume/SKILL.md', 'templates/.opencode/skills/dfwsc-review-fixes/SKILL.md',
   'templates/.opencode/skills/dfwsc-review/SKILL.md', 'templates/.opencode/skills/dfwsc-ship/SKILL.md',
   'templates/.opencode/skills/dfwsc-verify/SKILL.md', 'templates/.opencode/skills/dfwsc/SKILL.md',
+  'templates/.omp/commands/dfwsc.md', 'templates/.omp/agents/dfwsc-reviewer.md',
+  'templates/.omp/extensions/dfwsc-safety.js',
 ];
 export const RELEASE_REQUIRED_FILES = [
   ...RELEASE_ROOT_FILES, 'bin/dfwsc-stack.mjs', ...RELEASE_DOCUMENTS,
@@ -53,5 +55,5 @@ export const RELEASE_REQUIRED_FILES = [
 export const PACKAGE_FILES = [...RELEASE_DIRECTORIES, ...RELEASE_DOCUMENTS, 'README.md'];
 export function isManagedTemplatePath(name) {
   return typeof name === 'string' && !name.includes('\\') && name.split('/').every(part => part && part !== '.' && part !== '..')
-    && /^(?:\.dfwsc\/(?:hooks\/.+|config\.json|install-manifest\.json|THIRD-PARTY-NOTICES\.md)|\.(?:opencode|claude|agents)\/skills\/dfwsc(?:-[a-z-]+)?\/.+|\.opencode\/(?:plugins\/dfwsc-safety\/.+|commands\/dfwsc\.md|agents\/dfwsc-reviewer\.md)|\.claude\/(?:agents\/dfwsc-reviewer\.md|settings\.json)|\.codex\/(?:agents\/dfwsc-reviewer\.toml|hooks\.json)|opencode\.json)$/.test(name);
+    && /^(?:\.dfwsc\/(?:hooks\/.+|config\.json|install-manifest\.json|THIRD-PARTY-NOTICES\.md)|\.(?:opencode|claude|agents|omp)\/skills\/dfwsc(?:-[a-z-]+)?\/.+|\.opencode\/(?:plugins\/dfwsc-safety\/.+|commands\/dfwsc\.md|agents\/dfwsc-reviewer\.md)|\.omp\/(?:commands\/dfwsc\.md|agents\/dfwsc-reviewer\.md|extensions\/dfwsc-safety\.js)|\.claude\/(?:agents\/dfwsc-reviewer\.md|settings\.json)|\.codex\/(?:agents\/dfwsc-reviewer\.toml|hooks\.json)|opencode\.json)$/.test(name);
 }

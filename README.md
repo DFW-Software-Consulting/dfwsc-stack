@@ -1,6 +1,6 @@
 # DFWSC Stack
 
-Project-local engineering workflows for DFW Software Consulting across Claude Code, Codex, and OpenCode.
+Project-local engineering workflows for DFW Software Consulting across Claude Code, Codex, OpenCode, and OMP.
 
 `dfwsc-stack` installs one portable set of delivery, context, verification, and review skills, plus native reviewer definitions for each supported agent host. OpenCode also receives a slash command and a safety plugin, and Claude Code and Codex receive project hooks that run the same safety gates.
 
@@ -38,9 +38,14 @@ Project-local engineering workflows for DFW Software Consulting across Claude Co
     ├── dfwsc-review/SKILL.md
     ├── dfwsc-ship/SKILL.md
     └── dfwsc-verify/SKILL.md
+.omp/
+├── commands/dfwsc.md
+├── agents/dfwsc-reviewer.md
+├── extensions/dfwsc-safety.js
+└── skills/                       # OMP (mirrors portable skills)
 ```
 
-The skill bodies are identical across all three hosts and use portable `name` and `description` frontmatter. Platform-specific agent metadata stays in its native directory.
+The skill bodies are identical across all four hosts and use portable `name` and `description` frontmatter. Platform-specific agent metadata stays in its native directory.
 
 The publication workflow is `dfwsc-ship`, invoked as `/dfwsc/ship` where command
 routing supports it, or by saying "ship this".
@@ -89,6 +94,7 @@ and interrupted work. Neither requires permanent project documentation.
 - **Claude Code:** run `/dfwsc <request>` or let Claude load the skill when the request matches.
 - **Codex:** mention `$dfwsc` in the request or select it through `/skills`.
 - **OpenCode:** run `/dfwsc <request>`, mention `@dfwsc`, or let OpenCode load the skill when relevant.
+- **OMP:** launch from the target project root with `dfwsc-stack launch omp -- ...`, then invoke `/dfwsc` or use the `dfwsc` skill. OMP discovery is project-root based; subdirectory launches are not supported. Init installs only project `.omp` assets and never changes global OMP files or sets `PI_CODING_AGENT_DIR`; raw OMP uses the target project's normal `.omp` discovery.
 
 Each host can delegate review work to `dfwsc-reviewer`, which is restricted or instructed not to modify files according to that host's capabilities. On OpenCode its agent file is configured to deny every action by default and allow only `read`, `glob`, and `grep`, with `read` denied for `.env` and `.env.*` files (`.env.example` allowed). Edits, commands, subagents, questions, web access, MCP tools, and Code Mode are configured to be denied. `npm run check` verifies that policy statically from the file alone; it is not runtime proof of what OpenCode enforces after merging global and project configuration. The Claude reviewer file pins `model: Sonnet` and the Codex file pins `model = "gpt-5.6-sol"` (Codex names models by bare slug, as in its own `config.toml` and models cache; the hooks treat that slug as the approved `openai-codex/gpt-5.6-sol`) (the OpenCode file sets no `model`, so it inherits yours, and `npm run check` rejects any `model` key there because OpenCode requires `providerID/modelID`); the Claude and Codex files declare `tier: standard`, `preset: standard`, and `fallback: [small, high]`. The OpenCode file does not: OpenCode ignores unsupported agent fields (it logs `ignored unsupported agent fields`), so its tier policy lives only in `.dfwsc/config.json`. These pins are defaults you may edit; a reviewer request must stay inside any tier you configure under `delegation`. See the reviewer items under "Threat model and limits".
 
@@ -345,7 +351,7 @@ simulations—not live client certification. See the [qualified capability matri
 and [manual acceptance](docs/host-acceptance.md). All live client/surface trials
 remain pending; workflow intent is portable, enforcement is host-specific.
 
-The same gate library runs in all three hosts: as the OpenCode plugin, and as `sh -c` hooks registered for `PreToolUse`, `Stop`, and `SessionStart` in `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex). Existing entries in those files are preserved; only DFWSC entries are added, updated, or removed.
+The gate library runs in the OpenCode plugin and as `sh -c` hooks registered for `PreToolUse`, `Stop`, and `SessionStart` in `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex). Existing entries in those files are preserved; only DFWSC entries are added, updated, or removed. OMP gets only the pre-tool safety gates, through the project-local extension `.omp/extensions/dfwsc-safety.js` (`tool_call` handler); it has no completion, delegation-resolution, or lifecycle hooks, and it works only when OMP is launched from the project root.
 
 | Gate | OpenCode | Codex | Claude Code (CLI and desktop) |
 | --- | --- | --- | --- |
