@@ -3,7 +3,7 @@ export const RELEASE_DOCUMENTS = [
   'docs/engineering-guidance.md', 'docs/frontend-and-handoffs.md', 'docs/host-acceptance.md',
   'docs/host-capabilities.md', 'docs/optional-workflows.md', 'docs/pr-readiness.md',
 ];
-export const RELEASE_ROOT_FILES = ['install.sh', 'package.json', 'README.md'];
+export const RELEASE_ROOT_FILES = ['package.json', 'README.md'];
 export const TEMPLATE_FILES = [
   'templates/.claude/agents/dfwsc-reviewer.md', 'templates/.codex/agents/dfwsc-reviewer.toml',
   'templates/.dfwsc/THIRD-PARTY-NOTICES.md', 'templates/.dfwsc/hooks/adapters/claude.mjs',
