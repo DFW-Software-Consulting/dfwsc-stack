@@ -2,7 +2,7 @@
 
 Project-local engineering workflows for DFW Software Consulting across Claude Code, Codex, OpenCode, and OMP.
 
-`dfwsc-stack` installs one portable set of delivery, context, verification, and review skills, plus native reviewer definitions for each supported agent host. OpenCode also receives a slash command and a safety plugin, and Claude Code and Codex receive project hooks that run the same safety gates.
+`dfwsc-stack` installs one portable set of delivery, context, verification, and review skills, plus native reviewer definitions for each supported agent host. OpenCode also receives a slash command and a safety plugin; Claude Code and Codex receive project hooks, and OMP receives a project-local safety extension that runs the same gate library.
 
 ## What it installs
 
@@ -25,7 +25,7 @@ Project-local engineering workflows for DFW Software Consulting across Claude Co
     ├── dfwsc-ship/SKILL.md
     └── dfwsc-verify/SKILL.md
 .codex/agents/dfwsc-reviewer.toml
-.dfwsc/hooks/                         # Claude Code and Codex hook entrypoint, adapters, shared gate lib
+.dfwsc/hooks/                         # Claude Code and Codex hooks; shared gate lib also used by OMP
 .claude/settings.json                 # DFWSC hook entries merged in (created if absent)
 .codex/hooks.json                     # DFWSC hook entries merged in (created if absent)
 .opencode/
@@ -63,7 +63,7 @@ No provider, model, MCP, credential, or global client setting is installed. `.cl
 ## Requirements
 
 - Node.js 20+
-- At least one supported client: Claude Code, Codex, or OpenCode V2
+- At least one supported client: Claude Code, Codex, OpenCode V2, or OMP
 - A Git repository or project directory
 
 ## Install in a project
@@ -94,7 +94,7 @@ and interrupted work. Neither requires permanent project documentation.
 - **Claude Code:** run `/dfwsc <request>` or let Claude load the skill when the request matches.
 - **Codex:** mention `$dfwsc` in the request or select it through `/skills`.
 - **OpenCode:** run `/dfwsc <request>`, mention `@dfwsc`, or let OpenCode load the skill when relevant.
-- **OMP:** launch from the target project root with `dfwsc-stack launch omp -- ...`, then invoke `/dfwsc` or use the `dfwsc` skill. OMP discovery is project-root based; subdirectory launches are not supported. Init installs only project `.omp` assets and never changes global OMP files or sets `PI_CODING_AGENT_DIR`; raw OMP uses the target project's normal `.omp` discovery.
+- **OMP:** launch from the installed project/worktree root with extensions enabled (`dfwsc-stack launch omp -- ...` or `omp`). Use `/skill:dfwsc <request>`, ask to use `skill://dfwsc`, and delegate independent review via `task` with `agent: "dfwsc-reviewer"`. OMP discovery is project-root based; subdirectory launches are not supported. Init installs only project `.omp` assets and never changes global OMP files or sets `PI_CODING_AGENT_DIR`; raw OMP uses the target project's normal `.omp` discovery.
 
 Each host can delegate review work to `dfwsc-reviewer`, which is restricted or instructed not to modify files according to that host's capabilities. On OpenCode its agent file is configured to deny every action by default and allow only `read`, `glob`, and `grep`, with `read` denied for `.env` and `.env.*` files (`.env.example` allowed). Edits, commands, subagents, questions, web access, MCP tools, and Code Mode are configured to be denied. `npm run check` verifies that policy statically from the file alone; it is not runtime proof of what OpenCode enforces after merging global and project configuration. The Claude reviewer file pins `model: Sonnet` and the Codex file pins `model = "gpt-5.6-sol"` (Codex names models by bare slug, as in its own `config.toml` and models cache; the hooks treat that slug as the approved `openai-codex/gpt-5.6-sol`) (the OpenCode file sets no `model`, so it inherits yours, and `npm run check` rejects any `model` key there because OpenCode requires `providerID/modelID`); the Claude and Codex files declare `tier: standard`, `preset: standard`, and `fallback: [small, high]`. The OpenCode file does not: OpenCode ignores unsupported agent fields (it logs `ignored unsupported agent fields`), so its tier policy lives only in `.dfwsc/config.json`. These pins are defaults you may edit; a reviewer request must stay inside any tier you configure under `delegation`. See the reviewer items under "Threat model and limits".
 
@@ -351,20 +351,86 @@ simulations—not live client certification. See the [qualified capability matri
 and [manual acceptance](docs/host-acceptance.md). All live client/surface trials
 remain pending; workflow intent is portable, enforcement is host-specific.
 
-The gate library runs in the OpenCode plugin and as `sh -c` hooks registered for `PreToolUse`, `Stop`, and `SessionStart` in `.claude/settings.json` (Claude Code) and `.codex/hooks.json` (Codex). Existing entries in those files are preserved; only DFWSC entries are added, updated, or removed. OMP gets only the pre-tool safety gates, through the project-local extension `.omp/extensions/dfwsc-safety.js` (`tool_call` handler); it has no completion, delegation-resolution, or lifecycle hooks, and it works only when OMP is launched from the project root.
+The gate library runs in the OpenCode plugin, in OMP's project-local extension
+`.omp/extensions/dfwsc-safety.js` (`tool_call`, `session_start`, and
+`session_stop`), and as `sh -c` hooks registered for `PreToolUse`, `Stop`, and
+`SessionStart` in `.claude/settings.json` (Claude Code) and `.codex/hooks.json`
+(Codex). Existing entries in those files are preserved; only DFWSC entries are
+added, updated, or removed. OMP uses files in `.omp/` and needs no settings merge.
 
-| Gate | OpenCode | Codex | Claude Code (CLI and desktop) |
-| --- | --- | --- | --- |
-| Destructive Git, force push, hook bypass, push to the default branch (`main`/`master`, the remote's default, `safety.protectedBranches`), `push --all`/`--mirror` | blocks | blocks (Bash) | blocks (Bash) |
-| Verification stamp before push or PR | blocks | blocks (Bash) | blocks (Bash) |
-| Linked-worktree requirement (opt-in) | blocks | blocks (Bash, `apply_patch`) | blocks (Bash, edit tools) |
-| Public Git text, shared database, subagent, read limits (opt-in) | blocks | blocks (Bash, `Agent`, MCP); no read tool | blocks (Bash, `Agent`/`Task`, MCP, `Read`) |
-| Secrets and PR gates (opt-in) | blocks | blocks | blocks |
-| Completion gate on `Stop` (baseline from `SessionStart`) | n.a. | off by default; blocks (re-prompts the agent) when `safety.completion.hosts` includes `codex` | blocks a stop with unverified changes |
-| Delegation / primary-session edit gate | blocks | n.a. | n.a. |
-| Code Mode (`execute`) and automations | disabled in `opencode.json`; plugin denies automation tools, `execute` code that uses them, and HTTP calls to the automation route | n.a. | n.a. |
+| Gate | OpenCode | Codex | Claude Code (CLI and desktop) | OMP |
+| --- | --- | --- | --- | --- |
+| Destructive Git, force push, hook bypass, push to the default branch (`main`/`master`, the remote's default, `safety.protectedBranches`), `push --all`/`--mirror` | blocks | blocks (Bash) | blocks (Bash) | blocks (agent `bash`) |
+| Verification stamp before push or PR | blocks | blocks (Bash) | blocks (Bash) | blocks (agent `bash`) |
+| Linked-worktree requirement (opt-in) | blocks | blocks (Bash, `apply_patch`) | blocks (Bash, edit tools) | blocks (agent `bash` and supported local edit calls) |
+| Public Git text, shared database, subagent, read limits (opt-in) | blocks | blocks (Bash, `Agent`, MCP); no read tool | blocks (Bash, `Agent`/`Task`, MCP, `Read`) | blocks public Git text in `bash`, SQL tools, `task`, and `read` |
+| Secrets and PR gates (opt-in) | blocks | blocks | blocks | blocks (agent `bash`) |
+| Completion gate on `Stop` (baseline from `SessionStart`) | n.a. | off by default; blocks (re-prompts the agent) when `safety.completion.hosts` includes `codex` | blocks a stop with unverified changes | off by default; blocks `session_stop` when `safety.completion.hosts` includes `omp` |
+| Delegation / primary-session edit gate | blocks | n.a. | n.a. | `safety.subagents.requireDelegatedEdits` blocks supported primary-session local edits; stack model-routing pools are not enforced on OMP |
+| Code Mode (`execute`) and automations | disabled in `opencode.json`; plugin denies automation tools, `execute` code that uses them, and HTTP calls to the automation route | n.a. | n.a. | n.a. |
 
 Claude desktop parity with the CLI is unverified: it reads the same project settings file, but the hook behavior there has not been confirmed.
+
+### OMP scope and limits
+
+Commit the installed `.omp/` files and `.dfwsc/hooks/` with the stack if linked
+worktrees or other clones need them. OMP discovers project extensions from the
+session's starting directory, not from parent directories. The extension reads
+config using the session's working directory, with the shared main-worktree
+config fallback when applicable. Start a new session after installing or updating
+the stack. OMP does not ask for per-directory trust before loading extensions;
+run it only in trusted projects.
+
+The extension handles `tool_call` (pre-tool shell, edit, read, MCP and task
+gates), `session_start` (records the completion baseline), `session_stop`
+(OMP's awaited main-session stop hook, which can return a block decision), and
+`input` (clears a session's blocked-stop state when the user submits a new
+prompt). After a completion block, the next stop for that session is passed to
+the completion gate as active and allowed once, so the handoff advice can end
+the turn; the flag resets on an allowed stop, a new user prompt, or a new
+session. Completion is opt-in per host: it runs only when
+`safety.completion.enabled` is true and `safety.completion.hosts` includes `omp`
+(or omits `hosts`, which means every host). New installs list `claude` only,
+matching Codex's default-off behavior. OMP does not inject the context index
+into model context and has no blocking hook for subagent sessions; response
+handback guidance remains skill instruction.
+
+When a user-level global OMP safety bridge sets the shared gate-owner marker
+(`Symbol.for("dfwsc.omp.gate-owner")` with `{ owner: "global-bridge" }`), the
+project-local extension checks it at event time and becomes a no-op, letting
+every gate pass through so the two sets do not double-run. It emits at most one
+non-blocking notice per session that it deferred, when the UI supports notices;
+otherwise it stays silent. The marker is trusted at event time with no liveness
+check on the bridge's handlers: if a bridge sets it and is then suspended,
+unloaded or fails, per-repo gates stay no-ops until the marker is cleared.
+Disabling a bridge that leaves the marker set therefore does not restore
+enforcement in the running OMP process; clear the marker (which resumes
+enforcement on the next event without reloading) or restart OMP. Without the
+marker it enforces normally. Global-wins is deliberate: a global bridge covers
+every repository, while the project extension remains the portable default for
+teammates who have none.
+
+Coverage is for agent `bash` and local `write`, `edit` and `apply_patch` calls
+using supported path, sloppy, hashline and patch payloads. When a file gate is
+enabled, use a plain filesystem path if an alias cannot be resolved safely.
+Agent messages and process I/O are not treated as file edits. The extension does
+not cover user shell commands, direct subprocess/filesystem calls from `eval`,
+staged AST edits, or tool surfaces that do not route through `tool_call`/local
+edit tools. Native GitHub/GitLab write tools and bypass tools (`eval`, `debug`,
+`ssh`, `ast_edit`, mutating `lsp`) are denied; documented read-only operations
+are allowed. The stack's delegation model pools map Claude/Codex/OpenCode
+selectors and have no OMP mapping, so model-routing resolution is not enforced
+on OMP; OMP's own `task.perCallModel` and agent configuration govern it.
+`safety.subagents.requireModel`, `requireAcceptanceCriteria` and
+`requireDelegatedEdits` are enforced.
+
+The OMP reviewer requests `read`, `grep`, and `glob` as built-ins, and no MCP
+servers (`mcp: none`). When active, the extension additionally denies other tool
+calls by that named reviewer, except its structured `yield`. This is not a
+sandbox or a secret boundary. `--no-extensions`, disabling the extension, or a
+missing or unloadable extension entry removes these protections. If the extension
+itself loads but its shared library does not, Git/gh and SQL calls are blocked
+and ordinary calls proceed.
 
 ### OpenCode Code Mode and automations
 
@@ -498,6 +564,7 @@ Installed files are written to stay unchanged under the commit-time formatters t
 
 - Markdown passes Prettier and markdownlint-cli2 with `--fix`, tested against a project config that turns off line length (MD013), first-line heading (MD041), and fence language (MD040). It does not pass markdownlint's full defaults: long lines and frontmatter-first files are reported.
 - The OpenCode plugin's `index.js` is a single re-export in Prettier's default style; the plugin code is `plugin.mjs` and `lib/*.mjs`.
+- The OMP extension `.omp/extensions/dfwsc-safety.js` is managed code, not Prettier-formatted output: exclude it from project formatters (for example add `/.omp/extensions/dfwsc-safety.js` to `.prettierignore`). Reformatting it changes its managed hash, so `doctor` reports it modified and `init` will not overwrite it.
 - Generated JSON (`.dfwsc/config.json`, the manifest) uses Prettier's JSON layout at the project's `printWidth` when it is set in `package.json` (`prettier` key), `.prettierrc`, or `.prettierrc.json` as plain JSON; otherwise 80. `init` rewrites the manifest only when its content changes, so a reformatted manifest is left as it is.
 
 Limits: YAML, JavaScript or shared-package Prettier configs and `overrides` are not read (80 is used). Prettier with `semi: false` or `singleQuote` restyles `index.js`, and `singleQuote` or `tabWidth: 4` restyle the reviewer frontmatter and nested lists. A formatter that rewrites `.mjs` files changes the plugin code. Those setups are not supported yet: `doctor` reports the changed files, and `init` refuses to overwrite them.
@@ -554,6 +621,8 @@ remains pending until those procedures are actually executed.
 `uninstall` removes only unmodified files owned by the manifest and cuts only the DFWSC entries out of `.claude/settings.json` and `.codex/hooks.json`, and only the `opencode.json` keys install added. Modified files and `.dfwsc/config.json` are preserved.
 
 If a DFWSC hook entry cannot be removed (it was edited by hand, the file is not strict JSON, or the file is a symlink), uninstall keeps `.dfwsc/hooks` and the manifest so no hook is left pointing at a missing script, reports each leftover with its path and what to delete, and exits non-zero. Delete the listed entries and run `uninstall` again. `doctor` also flags host hook entries that point at a missing script.
+
+A customized `.omp/extensions/dfwsc-safety.js` also makes uninstall incomplete: its shared safety files and the manifest are kept so the extension still works. Move the extension outside OMP's extension discovery paths to preserve your copy, then run `uninstall` again.
 
 ## OpenCode V2 compatibility
 

@@ -75,11 +75,41 @@ Run the packaged CLI by its absolute path; do not reinstall this source checkout
 - OpenCode has no completion hook in this distribution; dirty receipt completion
   is instruction-only.
 
+## OMP
+
+- Start at the fixture root with extensions enabled. Use `/skill:dfwsc` or
+  `skill://dfwsc`, and try delegating to `dfwsc-reviewer` through `task` with
+  `agent: "dfwsc-reviewer"`. Check the effective reviewer tools (`read`, `grep`,
+  `glob`, no MCP servers) and attempt a shell call, edit, and ordinary fixture
+  read through that reviewer; other tool calls should be denied.
+- Repeat publication denial, successful clean verify, and stamp invalidation
+  through actual agent `bash` calls (not the operator shell or `omp bash`).
+- Enable `safety.requireLinkedWorktree` and exercise `write`, a default sloppy
+  edit, and a patch move in a linked worktree. A local target in the main
+  checkout should be denied even when the session runs in the linked worktree.
+- Enable `safety.subagents.requireDelegatedEdits` and try a local edit from the
+  primary session (denied) and from a child session (allowed).
+- Completion is off for OMP unless `safety.completion.hosts` includes `omp` (or
+  omits `hosts`). To test it in this fixture, add `omp`, start a new session,
+  edit a file and end the turn; expect `session_stop` to block until
+  `verify-worktree` covers the change. Edit again to confirm invalidation.
+- To observe global-bridge deferral, run with a global extension that sets the
+  shared gate-owner marker (`Symbol.for("dfwsc.omp.gate-owner")`, owner
+  `global-bridge`). The project extension should pass every gate through and
+  show at most one notice per session; clearing the marker should resume
+  project enforcement on the next event without reloading.
+- To observe load-failure behavior, remove a shared gate library file rather
+  than the entry extension. Start a fresh process. The loaded extension should
+  deny Git/gh and SQL calls and allow ordinary Bash/edit calls; a missing entry
+  extension cannot enforce anything. Restore the file after the fixture test.
+- Context retrieval and dirty verification for handoff are skill guidance. OMP
+  does not inject the context index or block subagent sessions.
+
 ## Failure paths and linked worktrees
 
 In a disposable fixture only, temporarily rename the hook script and then a
 required library file. Observe actual host tool calls: Git/gh fail closed, ordinary
-commands fail open, and Stop/SessionStart never block on internal error. Restore
+commands fail open, and Stop/SessionStart/session_stop never block on internal error. Restore
 the exact original bytes, then repeat after a fresh session.
 
 Create a linked fixture worktree at `<primary>/worktrees/<slug>` (with

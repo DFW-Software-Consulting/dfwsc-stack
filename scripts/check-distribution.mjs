@@ -68,6 +68,10 @@ export function checkDistribution(distributionRoot = root) {
   if (!claudeAgent.includes(`\nmodel: ${HOST_REVIEWER_PINS.claude}\n`)) throw new Error(`Claude reviewer must pin ${HOST_REVIEWER_PINS.claude}.`);
   if (!codexAgent.includes(`\nmodel = "${HOST_REVIEWER_PINS.codex}"\n`)) throw new Error(`Codex reviewer must pin ${HOST_REVIEWER_PINS.codex}.`);
   if (!codexAgent.includes('without modifying files')) throw new Error('Codex reviewer must be instructed not to edit.');
+  const ompAgent = readFileSync(join(templateRoot, '.omp/agents/dfwsc-reviewer.md'), 'utf8').split('\n---\n')[0];
+  if (!/^name: dfwsc-reviewer$/m.test(ompAgent) || !/^tools: read, grep, glob$/m.test(ompAgent) || !/^mcp: none$/m.test(ompAgent)) {
+    throw new Error('OMP reviewer must be named and limit built-ins to read/search with no MCP servers.');
+  }
   const libSource = join(templateRoot, '.dfwsc/hooks/lib');
   const libMirror = join(templateRoot, '.opencode/plugins/dfwsc-safety/lib');
   const drift = libDrift(libSource, libMirror);
