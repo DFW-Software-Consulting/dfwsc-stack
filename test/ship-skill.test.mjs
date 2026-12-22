@@ -140,6 +140,32 @@ test('dfwsc-ship never fetches the stack CLI with npx', () => {
   assert.doesNotMatch(read('dfwsc-ship'), /npx dfwsc-stack/);
 });
 
+test('dfwsc-ship uses an explicit target and otherwise only ships the current branch', () => {
+  const text = read('dfwsc-ship');
+  assert.match(text, /A named PR, PR URL, or branch is accepted only when it resolves to this checkout and its head SHA equals `git rev-parse HEAD`\./);
+  assert.match(text, /If it resolves to another checkout, branch, or SHA, stop and hand back; never verify, push, or create a PR for that target\./);
+  assert.match(text, /Otherwise, "ship this" targets only the current checkout's branch and HEAD; never infer another worktree, branch, or PR\./);
+  assert.ok(text.indexOf('## Target') < text.indexOf('## Steps'));
+});
+
+test('dfwsc-ship guards against publishing an already-merged branch twice', () => {
+  const text = read('dfwsc-ship');
+  assert.match(text, /gh pr list --head <branch> --state all --json number,state,headRefOid,mergedAt/);
+  assert.match(text, /Compare each entry's `state`, `mergedAt`, and `headRefOid` with the current HEAD\./);
+  assert.match(text, /its `headRefOid` equals the current HEAD, stop: never open a second PR/);
+  assert.match(text, /any merged entry for that branch has a different `headRefOid`, stop and require a new branch/);
+  assert.match(text, /make no ancestry calculation or assumption/);
+  const guard = text.indexOf('3. **Already-merged guard.**');
+  assert.ok(guard < text.indexOf('4. **Push.'));
+  assert.ok(guard < text.indexOf('gh pr create'));
+});
+
+test('dfwsc-ship makes hosted readiness explicitly GitHub-only and non-board-backed', () => {
+  const text = read('dfwsc-ship');
+  assert.match(text, /Readiness is GitHub-only; this workflow neither reads nor writes Craft Brain or project boards\./);
+  assert.doesNotMatch(text, /missing board integration is not silently treated as readiness/);
+});
+
 test('dfwsc-review PR mode writes a fresh report file each run', () => {
   const text = read('dfwsc-review');
   assert.match(text, /new report file each run/);
@@ -165,6 +191,8 @@ test('dfwsc-ship keeps roles separate when steps are split across agents', () =>
 
 test('PR review: the reviewer authors, the Git runner only fetches and posts', () => {
   const ship = read('dfwsc-ship');
+  assert.match(ship, /\*\*PR review \(step 6\):\*\*/);
+  assert.doesNotMatch(ship, /\*\*PR review \(step 5\):\*\*/);
   assert.match(ship, /the Git runner fetches the PR metadata and diff \(PR mode step 1\) and returns them to the coordinator\./);
   assert.match(ship, /The coordinator gives them to `dfwsc-reviewer`, which writes the findings and verdict on its own\./);
   assert.match(ship, /posts or amends that report as written \(PR mode steps 3 to 6\), using only those GitHub actions\. It never writes, edits, or adds findings; if the public-text scan finds something to remove, it hands the report back for redaction\./);
@@ -186,7 +214,7 @@ test('dfwsc-ship preserves the existing shipping gates', () => {
   assert.match(text, /If the tree is dirty, stop and say so; ship does not choose what to commit\./);
   assert.match(text, /never fetch it with `npx` or a package manager/);
   assert.match(text, /Never merge, never force-push, never push to the default branch\./);
-  assert.ok(text.indexOf('## Roles and handoffs') > text.indexOf('7. **Report.**'), 'roles follow the unchanged step list');
+  assert.ok(text.indexOf('## Roles and handoffs') > text.indexOf('9. **Report.**'), 'roles follow the unchanged step list');
 });
 
 test('review handoffs go back to the coordinator instead of being skipped', () => {
