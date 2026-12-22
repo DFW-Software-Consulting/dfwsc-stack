@@ -396,9 +396,15 @@ When a user-level global OMP safety bridge sets the shared gate-owner marker
 project-local extension checks it at event time and becomes a no-op, letting
 every gate pass through so the two sets do not double-run. It emits at most one
 non-blocking notice per session that it deferred, when the UI supports notices;
-otherwise it stays silent. Without the marker it enforces normally. Global-wins
-is deliberate: a global bridge covers every repository, while the project
-extension remains the portable default for teammates who have none.
+otherwise it stays silent. The marker is trusted at event time with no liveness
+check on the bridge's handlers: if a bridge sets it and is then suspended,
+unloaded or fails, per-repo gates stay no-ops until the marker is cleared.
+Disabling a bridge that leaves the marker set therefore does not restore
+enforcement in the running OMP process; clear the marker (which resumes
+enforcement on the next event without reloading) or restart OMP. Without the
+marker it enforces normally. Global-wins is deliberate: a global bridge covers
+every repository, while the project extension remains the portable default for
+teammates who have none.
 
 Coverage is for agent `bash` and local `write`, `edit` and `apply_patch` calls
 using supported path, sloppy, hashline and patch payloads. When a file gate is
@@ -419,8 +425,8 @@ servers (`mcp: none`). When active, the extension additionally denies other tool
 calls by that named reviewer, except its structured `yield`. This is not a
 sandbox or a secret boundary. `--no-extensions`, disabling the extension, or a
 missing or unloadable extension entry removes these protections. If the extension
-itself loads but its shared library does not, Git/gh shell calls are blocked and
-ordinary calls proceed.
+itself loads but its shared library does not, Git/gh and SQL calls are blocked
+and ordinary calls proceed.
 
 ### OpenCode Code Mode and automations
 

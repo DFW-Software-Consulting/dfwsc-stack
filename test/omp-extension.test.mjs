@@ -492,13 +492,20 @@ test('config validation accepts omp alongside existing completion hosts and reje
   assert.equal(validateConfig({ safety: { completion: { hosts: ['omp', 'vim'] } } }).valid, false);
 });
 
-test('OMP blocks Git and gh when the shared safety library cannot load, but allows ordinary tools', async () => {
+test('OMP blocks Git and gh and SQL when the shared safety library cannot load, but allows ordinary tools', async () => {
   const root = fixture();
   try {
     rmSync(join(root, '.dfwsc/hooks/lib/core.mjs'));
     const onToolCall = await harness(root);
     for (const command of ['git status', 'gh pr create']) {
       assert.match((await onToolCall({ toolName: 'bash', input: { command } }, ctx(root))).reason, /load/);
+    }
+    for (const [toolName, input] of [
+      ['mcp__db__execute_sql', { query: 'select 1' }],
+      ['apply_migration', { sql: 'create table t(a int)' }],
+      ['sql', { query: 'select 1' }],
+    ]) {
+      assert.match((await onToolCall({ toolName, input }, ctx(root)))?.reason ?? '', /load/, toolName);
     }
     assert.equal(await onToolCall({ toolName: 'bash', input: { command: 'pwd' } }, ctx(root)), undefined);
     assert.equal(await onToolCall({ toolName: 'read', input: { path: 'package.json' } }, ctx(root)), undefined);
@@ -560,6 +567,21 @@ test('OMP session_start records the completion baseline and session_stop blocks 
     assert.equal(await sessionStop[0]({}, context), undefined);
     writeFileSync(join(root, 'small.txt'), 'changed again\n');
     assert.equal((await sessionStop[0]({}, context))?.decision, 'block');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP allows the second consecutive stop after a completion block', async () => {
+  const root = fixture({ verification: { commands: [verificationCommand] }, safety: { completion: { enabled: true, hosts: ['omp'] } } });
+  try {
+    commitFixture(root);
+    const handlers = await loadHandlers(root);
+    const sessionStart = handlers('session_start');
+    const sessionStop = handlers('session_stop');
+    const context = { cwd: root, sessionManager: { getSessionId: () => 'stop-loop-session' } };
+    await sessionStart[0]({}, context);
+    writeFileSync(join(root, 'small.txt'), 'changed\n');
+    assert.equal((await sessionStop[0]({}, context))?.decision, 'block');
+    assert.equal(await sessionStop[0]({}, context), undefined);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -643,5 +665,22 @@ test('uninstall keeps shared safety files and the manifest while a customized OM
     assert.equal(done.ok, true, JSON.stringify(done));
     assert.equal(existsSync(library), false);
     assert.equal(existsSync(manifest), false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('uninstall succeeds when an unowned file sits at the OMP extension path', async () => {
+  const root = fixture();
+  try {
+    const path = join(root, '.omp/extensions/dfwsc-safety.js');
+    const manifestPath = join(root, '.dfwsc/install-manifest.json');
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    delete manifest.files['.omp/extensions/dfwsc-safety.js'];
+    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    writeFileSync(path, '// user-owned file\n');
+    const result = uninstallProject(root);
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(readFileSync(path, 'utf8'), '// user-owned file\n');
+    assert.equal(existsSync(join(root, '.dfwsc/hooks/lib/core.mjs')), false);
+    assert.equal(existsSync(manifestPath), false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

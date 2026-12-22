@@ -96,11 +96,11 @@ Run the packaged CLI by its absolute path; do not reinstall this source checkout
 - To observe global-bridge deferral, run with a global extension that sets the
   shared gate-owner marker (`Symbol.for("dfwsc.omp.gate-owner")`, owner
   `global-bridge`). The project extension should pass every gate through and
-  show at most one notice per session; without the marker (or in a fresh session
-  with it disabled) the project gates should enforce again.
+  show at most one notice per session; clearing the marker should resume
+  project enforcement on the next event without reloading.
 - To observe load-failure behavior, remove a shared gate library file rather
   than the entry extension. Start a fresh process. The loaded extension should
-  deny Git/gh Bash calls and allow ordinary Bash/edit calls; a missing entry
+  deny Git/gh and SQL calls and allow ordinary Bash/edit calls; a missing entry
   extension cannot enforce anything. Restore the file after the fixture test.
 - Context retrieval and dirty verification for handoff are skill guidance. OMP
   does not inject the context index or block subagent sessions.

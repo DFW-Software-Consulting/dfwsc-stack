@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const guarded = /(?:^|[^A-Za-z0-9_])(?:git|gh)(?:[^A-Za-z0-9_]|$)/i;
+const failClosedInput = /(?:^|[^A-Za-z0-9_])(?:git|gh)(?:[^A-Za-z0-9_]|$)|execute_sql|apply_migration|\bsql\b/i;
 const shellTools = new Set(['shell', 'bash']);
 const editTools = new Set(['edit', 'write', 'patch', 'apply_patch']);
 const readTools = new Set(['read']);
@@ -152,6 +152,7 @@ export default function dfwscSafety(pi) {
     loadConfig: config.loadConfig,
   })).catch((error) => ({ error }));
   const notifiedSessions = new Set();
+  const blockedStopSessions = new Set();
 
   // Checked at event time: a user-level global bridge may load before or after this project extension.
   function deferredToGlobalBridge(ctx, event) {
@@ -184,13 +185,17 @@ export default function dfwscSafety(pi) {
     const cwd = typeof ctx?.cwd === 'string' && ctx.cwd ? ctx.cwd : undefined;
     const read = readTools.has(tool);
     const shell = shellTools.has(tool);
-    const guardedShell = shell && (typeof input?.command !== 'string' || guarded.test(input.command));
+    const guardedShell = shell && (typeof input?.command !== 'string' || failClosedInput.test(input.command));
     if (knownBypass(tool, input)) return blocked(`bypass tool ${tool} is not permitted`);
     if (!cwd) return read ? undefined : blocked('effective working directory (ctx.cwd) unavailable; call cannot be evaluated');
     const lib = await ready;
     if (lib.error || !lib.evaluate || !lib.loadConfig) {
-      // Same failure boundary as the stack's other hosts: guard git/gh, fail open otherwise.
-      if (shell && guardedShell) return blocked(`load: The safety guard failed to load (${lib.error?.message ?? 'shared library unavailable'}); git and gh commands are blocked until it is repaired.`);
+      // Same failure boundary as the stack's other hosts: guard git/gh and SQL, fail open otherwise.
+      let guardedCall = guardedShell || failClosedInput.test(tool);
+      if (!guardedCall) {
+        try { guardedCall = failClosedInput.test(JSON.stringify(input ?? {})); } catch { guardedCall = true; }
+      }
+      if (guardedCall) return blocked(`load: The safety guard failed to load (${lib.error?.message ?? 'shared library unavailable'}); Git, gh and SQL calls are blocked until it is repaired.`);
       return undefined;
     }
     const config = lib.loadConfig(cwd, cwd);
@@ -226,6 +231,7 @@ export default function dfwscSafety(pi) {
     if (deferredToGlobalBridge(ctx, event)) return undefined;
     const located = sessionContext(ctx, event);
     if (!located) return undefined;
+    blockedStopSessions.delete(located.sessionId ?? '');
     const lib = await ready;
     if (lib.error || !lib.evaluate || !lib.loadConfig) return undefined;
     try {
@@ -241,23 +247,32 @@ export default function dfwscSafety(pi) {
   });
 
   pi.on('session_stop', async (event, ctx) => {
-    if (deferredToGlobalBridge(ctx, event)) return undefined;
+    if (deferredToGlobalBridge(ctx, event)) {
+      blockedStopSessions.delete(sessionContext(ctx, event)?.sessionId ?? '');
+      return undefined;
+    }
     const located = sessionContext(ctx, event);
     if (!located) return undefined;
+    const sessionKey = located.sessionId ?? '';
     const lib = await ready;
-    if (lib.error || !lib.evaluate || !lib.loadConfig) return undefined;
+    if (lib.error || !lib.evaluate || !lib.loadConfig) {
+      blockedStopSessions.delete(sessionKey);
+      return undefined;
+    }
     try {
       const { cwd, sessionId } = located;
       const config = lib.loadConfig(cwd, cwd);
       const directory = config.path ? dirname(dirname(config.path)) : cwd;
       const decision = lib.evaluate({
         host: 'omp', phase: 'stop', kind: 'tool', tool: 'stop', input: {},
-        cwd, directory, sessionId, stopHookActive: false,
+        cwd, directory, sessionId, stopHookActive: blockedStopSessions.has(sessionKey),
       }, { config });
       if (decision?.decision === 'block') {
+        blockedStopSessions.add(sessionKey);
         return { decision: 'block', reason: `[dfwsc-safety:${decision.gate ?? 'completion'}] ${decision.reason}` };
       }
     } catch { /* Stop never blocks on internal error */ }
+    blockedStopSessions.delete(sessionKey);
     return undefined;
   });
 }

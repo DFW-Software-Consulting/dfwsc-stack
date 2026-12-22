@@ -702,7 +702,7 @@ function uninstallUnlocked(target, { dryRun = false } = {}) {
     }
     const hostLeftovers = leftovers.length;
     const ompEntry = '.omp/extensions/dfwsc-safety.js';
-    const retainedOmp = !operations.some(({ path }) => path === ompEntry) && read(root, ompEntry);
+    const retainedOmp = Object.hasOwn(manifest.files, ompEntry) && !operations.some(({ path }) => path === ompEntry) && read(root, ompEntry);
     if (retainedOmp) {
       leave(ompEntry, ['Move this file outside OMP extension discovery before retrying uninstall.']);
     }
