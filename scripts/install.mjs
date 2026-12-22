@@ -700,14 +700,25 @@ function uninstallUnlocked(target, { dryRun = false } = {}) {
       operations.push({ path, content: outcome.text === null ? null : Buffer.from(outcome.text) });
       if (outcome.text === null) emptyDirectories.push(dirname(safePath(root, path)));
     }
+    const hostLeftovers = leftovers.length;
+    const ompEntry = '.omp/extensions/dfwsc-safety.js';
+    const retainedOmp = !operations.some(({ path }) => path === ompEntry) && read(root, ompEntry);
+    if (retainedOmp) {
+      leave(ompEntry, ['Move this file outside OMP extension discovery before retrying uninstall.']);
+    }
     if (leftovers.length) {
-      // A host file still points at the hook script: keep it (and the manifest, so uninstall can be re-run).
+      // A host file or active extension still needs the shared files: keep them (and the manifest, so uninstall can be re-run).
       for (let i = operations.length - 1; i >= 0; i -= 1) {
         if (operations[i].path.startsWith('.dfwsc/hooks/')) operations.splice(i, 1);
       }
       result.ok = false;
       result.leftovers = leftovers;
-      result.error = `Uninstall incomplete: ${leftovers.length} hook entr${leftovers.length === 1 ? 'y' : 'ies'} could not be removed, so .dfwsc/hooks was kept. Delete them (see leftovers), then run uninstall again.`;
+      if (retainedOmp) {
+        const also = hostLeftovers ? ' Delete the listed hook entries too.' : '';
+        result.error = `Uninstall incomplete: .dfwsc/hooks and the manifest were kept. Move ${ompEntry} outside OMP extension discovery to preserve your edits.${also} Then run uninstall again.`;
+      } else {
+        result.error = `Uninstall incomplete: ${hostLeftovers} hook entr${hostLeftovers === 1 ? 'y' : 'ies'} could not be removed, so .dfwsc/hooks was kept. Delete them (see leftovers), then run uninstall again.`;
+      }
       result.warnings.push(...leftovers.map(({ path, detail }) => `Leftover in ${path}: ${detail}`));
     } else {
       // opencode.json: only on a complete uninstall (the guard stays while hooks/plugin do); only keys the manifest recorded as ours (and that still hold our value) come out.
@@ -724,8 +735,8 @@ function uninstallUnlocked(target, { dryRun = false } = {}) {
           }
         }
       }
-      operations.push({ path: manifestName, content: null });
     }
+    if (!leftovers.length) operations.push({ path: manifestName, content: null });
     result.changes = operations.map(({ path, content }) => ({ path, action: content === null ? 'remove' : 'update' }));
     if (!dryRun) {
       result.warnings.push(...apply(root, operations).warnings);

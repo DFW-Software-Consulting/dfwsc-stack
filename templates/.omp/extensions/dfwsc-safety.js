@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url';
 const guarded = /(?:^|[^A-Za-z0-9_])(?:git|gh)(?:[^A-Za-z0-9_]|$)/i;
 const shellTools = new Set(['shell', 'bash']);
 const editTools = new Set(['edit', 'write', 'patch', 'apply_patch']);
-const subagentTools = new Set(['task', 'subagent']);
 const readTools = new Set(['read']);
+const reviewerTools = new Set(['read', 'grep', 'glob', 'yield']);
+const GATE_OWNER = Symbol.for('dfwsc.omp.gate-owner');
 
 function toolName(event) { return event?.toolName ?? ''; }
 function toolInput(event) { return event?.input ?? {}; }
@@ -150,25 +151,53 @@ export default function dfwscSafety(pi) {
     patchFilePaths: core.patchFilePaths,
     loadConfig: config.loadConfig,
   })).catch((error) => ({ error }));
+  const notifiedSessions = new Set();
+
+  // Checked at event time: a user-level global bridge may load before or after this project extension.
+  function deferredToGlobalBridge(ctx, event) {
+    if (globalThis[GATE_OWNER]?.owner !== 'global-bridge') return false;
+    const sessionId = ctx?.sessionManager?.getSessionId?.() ?? event?.sessionId ?? ctx?.sessionId ?? '';
+    if (!notifiedSessions.has(sessionId)) {
+      notifiedSessions.add(sessionId);
+      try {
+        ctx?.ui?.notify?.('DFWSC safety extension deferred to the global bridge for this session.', 'info');
+      } catch { /* notice is best effort; missing UI stays silent */ }
+    }
+    return true;
+  }
+
+  function sessionContext(ctx, event) {
+    const cwd = typeof ctx?.cwd === 'string' && ctx.cwd ? ctx.cwd : undefined;
+    if (!cwd) return null;
+    const sessionId = ctx?.sessionManager?.getSessionId?.() ?? event?.sessionId ?? ctx?.sessionId;
+    return { cwd, sessionId };
+  }
 
   pi.on('tool_call', async (event, ctx) => {
+    if (deferredToGlobalBridge(ctx, event)) return undefined;
     const tool = String(toolName(event));
     const input = toolInput(event);
+    const agent = ctx?.agent;
+    if (agent?.kind === 'sub' && String(agent.name ?? '').toLowerCase() === 'dfwsc-reviewer' && !reviewerTools.has(tool)) {
+      return blocked('reviewer: The DFWSC reviewer can only use read, grep, glob and structured handback tools.');
+    }
     const cwd = typeof ctx?.cwd === 'string' && ctx.cwd ? ctx.cwd : undefined;
     const read = readTools.has(tool);
     const shell = shellTools.has(tool);
     const guardedShell = shell && (typeof input?.command !== 'string' || guarded.test(input.command));
-    const mutating = editTools.has(tool) || subagentTools.has(tool) || guardedShell
-      || /(?:^|__)mcp(?:__|$)/i.test(tool) && guarded.test(JSON.stringify(input));
     if (knownBypass(tool, input)) return blocked(`bypass tool ${tool} is not permitted`);
     if (!cwd) return read ? undefined : blocked('effective working directory (ctx.cwd) unavailable; call cannot be evaluated');
     const lib = await ready;
     if (lib.error || !lib.evaluate || !lib.loadConfig) {
-      if (read) return undefined;
-      return blocked(`safety library unavailable; ${mutating ? 'mutating or guarded calls are blocked' : 'call cannot be evaluated'}`);
+      // Same failure boundary as the stack's other hosts: guard git/gh, fail open otherwise.
+      if (shell && guardedShell) return blocked(`load: The safety guard failed to load (${lib.error?.message ?? 'shared library unavailable'}); git and gh commands are blocked until it is repaired.`);
+      return undefined;
     }
     const config = lib.loadConfig(cwd, cwd);
     const directory = config.path ? dirname(dirname(config.path)) : cwd;
+    if (editTools.has(tool) && config.value.safety?.subagents?.requireDelegatedEdits === true && agent?.kind !== 'sub') {
+      return blocked('delegation: Primary-session edits are disabled; delegate this edit to a child agent.');
+    }
     let normalized;
     try { normalized = normalizeInput(tool, input, cwd, lib.patchFilePaths); } catch (error) {
       return blocked(`unsupported path target: ${error.message}`);
@@ -190,6 +219,45 @@ export default function dfwscSafety(pi) {
         return blocked(`${decision.gate ?? 'safety'}: ${decision.reason}`);
       }
     }
+    return undefined;
+  });
+
+  pi.on('session_start', async (event, ctx) => {
+    if (deferredToGlobalBridge(ctx, event)) return undefined;
+    const located = sessionContext(ctx, event);
+    if (!located) return undefined;
+    const lib = await ready;
+    if (lib.error || !lib.evaluate || !lib.loadConfig) return undefined;
+    try {
+      const { cwd, sessionId } = located;
+      const config = lib.loadConfig(cwd, cwd);
+      const directory = config.path ? dirname(dirname(config.path)) : cwd;
+      lib.evaluate({
+        host: 'omp', phase: 'session-start', kind: 'tool', tool: 'session-start', input: {},
+        cwd, directory, sessionId,
+      }, { config });
+    } catch { /* SessionStart never blocks on internal error */ }
+    return undefined;
+  });
+
+  pi.on('session_stop', async (event, ctx) => {
+    if (deferredToGlobalBridge(ctx, event)) return undefined;
+    const located = sessionContext(ctx, event);
+    if (!located) return undefined;
+    const lib = await ready;
+    if (lib.error || !lib.evaluate || !lib.loadConfig) return undefined;
+    try {
+      const { cwd, sessionId } = located;
+      const config = lib.loadConfig(cwd, cwd);
+      const directory = config.path ? dirname(dirname(config.path)) : cwd;
+      const decision = lib.evaluate({
+        host: 'omp', phase: 'stop', kind: 'tool', tool: 'stop', input: {},
+        cwd, directory, sessionId, stopHookActive: false,
+      }, { config });
+      if (decision?.decision === 'block') {
+        return { decision: 'block', reason: `[dfwsc-safety:${decision.gate ?? 'completion'}] ${decision.reason}` };
+      }
+    } catch { /* Stop never blocks on internal error */ }
     return undefined;
   });
 }

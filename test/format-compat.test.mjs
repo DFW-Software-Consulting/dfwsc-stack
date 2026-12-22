@@ -4,7 +4,7 @@
 // names a project directory with prettier and markdownlint-cli2 installed; it is skipped otherwise.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -189,7 +189,34 @@ test('uninstall keeps plugin.mjs when a restyled index.js is preserved, so the k
 
 // Opt-in: DFWSC_FORMAT_PROJECT=<project with node_modules/.bin/prettier and markdownlint-cli2> npm test
 const project = process.env.DFWSC_FORMAT_PROJECT;
-const tools = project && ['prettier', 'markdownlint-cli2'].every((bin) => existsSync(join(project, 'node_modules/.bin', bin)));
+const prettier = project && resolve(project, 'node_modules/.bin/prettier');
+const tools = prettier && existsSync(prettier) && existsSync(join(project, 'node_modules/.bin/markdownlint-cli2'));
+const ompExtension = '.omp/extensions/dfwsc-safety.js';
+
+function ignoreOmpExtension(root) {
+  appendFileSync(join(root, '.prettierignore'), `\n/${ompExtension}\n`);
+}
+
+test('the documented Prettier ignore rule preserves the managed OMP extension', {
+  skip: prettier && existsSync(prettier) ? false : 'set DFWSC_FORMAT_PROJECT to a project with prettier installed',
+}, () => {
+  const root = fixture();
+  try {
+    ignoreOmpExtension(root);
+    assert.equal(installProject(root).ok, true);
+    const path = join(root, ompExtension);
+    const before = readFileSync(path);
+    const run = (flag) => spawnSync(prettier, [flag, ompExtension], { cwd: root, encoding: 'utf8' });
+    const info = run('--file-info');
+    assert.equal(info.status, 0, info.stdout + info.stderr);
+    assert.equal(JSON.parse(info.stdout).ignored, true, 'Prettier did not apply .prettierignore');
+    const result = run('--write');
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.ok(readFileSync(path).equals(before), 'Prettier rewrote the managed extension');
+    assert.equal(doctorProject(root).ok, true);
+    assert.deepEqual(installProject(root).changes, []);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 test('installed outputs pass the project prettier and markdownlint, and stay byte-identical after --fix/--write', {
   skip: tools ? false : 'set DFWSC_FORMAT_PROJECT to a project with prettier and markdownlint-cli2 installed',
 }, () => {
@@ -198,6 +225,7 @@ test('installed outputs pass the project prettier and markdownlint, and stay byt
     for (const name of ['.prettierrc', '.prettierrc.json', '.prettierignore', '.markdownlint.json', '.markdownlint.jsonc']) {
       if (existsSync(join(project, name))) copyFileSync(join(project, name), join(root, name));
     }
+    ignoreOmpExtension(root);
     assert.equal(installProject(root).ok, true);
     const manifest = JSON.parse(readFileSync(join(root, '.dfwsc/install-manifest.json'), 'utf8'));
     const installed = [...Object.keys(manifest.files), '.dfwsc/install-manifest.json', ...Object.keys(manifest.merged ?? {}), 'opencode.json'];

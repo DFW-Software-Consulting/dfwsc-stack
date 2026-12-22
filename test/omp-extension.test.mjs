@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { installProject } from '../scripts/install.mjs';
+import { installProject, uninstallProject, verifyProject } from '../scripts/install.mjs';
 import { validateConfig } from '../templates/.dfwsc/hooks/lib/validate-config.mjs';
 
 function fixture(config = {}) {
@@ -31,14 +31,36 @@ function pinHome(dir) {
   };
 }
 
-async function harness(root) {
-  const handlers = [];
-  const extension = await import(`${join(root, '.omp/extensions/dfwsc-safety.js')}?test=${Date.now()}`);
-  await extension.default({ on: (name, handler) => handlers.push([name, handler]) });
-  assert.equal(handlers.length, 1);
-  assert.equal(handlers[0][0], 'tool_call');
-  return handlers[0][1];
+
+async function loadHandlers(root) {
+  const handlers = new Map();
+  const extension = await import(`${join(root, '.omp/extensions/dfwsc-safety.js')}?test=${Date.now()}-${Math.random()}`);
+  await extension.default({
+    on: (name, handler) => {
+      const list = handlers.get(name) ?? [];
+      list.push(handler);
+      handlers.set(name, list);
+    },
+  });
+  return (name) => handlers.get(name) ?? [];
 }
+
+async function harness(root) {
+  const handlers = await loadHandlers(root);
+  const list = handlers('tool_call');
+  assert.ok(list.length, 'tool_call handler is registered');
+  return list[0];
+}
+
+function commitFixture(root) {
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root });
+  execFileSync('git', ['config', 'user.email', 'test@example.invalid'], { cwd: root });
+  execFileSync('git', ['config', 'user.name', 'test'], { cwd: root });
+  execFileSync('git', ['add', '.'], { cwd: root });
+  execFileSync('git', ['commit', '-qm', 'fixture'], { cwd: root });
+}
+
+const verificationCommand = { id: 'unit', executable: process.execPath, args: ['-e', ''], timeoutMs: 5000 };
 
 test('OMP extension loads as a factory and resolves project config for tool events', async () => {
   const root = fixture({ safety: { readLimits: { enabled: true, maxBytes: 100 } } });
@@ -468,4 +490,158 @@ test('OMP path-target readings are a union: tag-less wrappers, file: prefix and 
 test('config validation accepts omp alongside existing completion hosts and rejects unknown ones', () => {
   assert.equal(validateConfig({ safety: { completion: { hosts: ['claude', 'codex', 'opencode', 'omp'] } } }).valid, true);
   assert.equal(validateConfig({ safety: { completion: { hosts: ['omp', 'vim'] } } }).valid, false);
+});
+
+test('OMP blocks Git and gh when the shared safety library cannot load, but allows ordinary tools', async () => {
+  const root = fixture();
+  try {
+    rmSync(join(root, '.dfwsc/hooks/lib/core.mjs'));
+    const onToolCall = await harness(root);
+    for (const command of ['git status', 'gh pr create']) {
+      assert.match((await onToolCall({ toolName: 'bash', input: { command } }, ctx(root))).reason, /load/);
+    }
+    assert.equal(await onToolCall({ toolName: 'bash', input: { command: 'pwd' } }, ctx(root)), undefined);
+    assert.equal(await onToolCall({ toolName: 'read', input: { path: 'package.json' } }, ctx(root)), undefined);
+    assert.equal(await onToolCall({ toolName: 'write', input: { path: 'small.txt', content: 'new' } }, ctx(root)), undefined);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP enforces verification before push and PR create, including invalidation', async () => {
+  const root = fixture({ verification: { commands: [verificationCommand] }, safety: { requireVerificationBeforePush: true, pr: { enabled: true } } });
+  try {
+    commitFixture(root);
+    const onToolCall = await harness(root);
+    assert.match((await onToolCall({ toolName: 'bash', input: { command: 'git push origin feature' } }, ctx(root)))?.reason ?? '', /verify/i);
+    assert.match((await onToolCall({ toolName: 'bash', input: { command: 'gh pr create --title x --body y' } }, ctx(root)))?.reason ?? '', /verify|push/i);
+    assert.equal(verifyProject(root).ok, true);
+    assert.equal(await onToolCall({ toolName: 'bash', input: { command: 'git push origin feature' } }, ctx(root)), undefined);
+    writeFileSync(join(root, 'small.txt'), 'changed\n');
+    assert.match((await onToolCall({ toolName: 'bash', input: { command: 'git push origin feature' } }, ctx(root)))?.reason ?? '', /verify|clean/i);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP restricts the reviewer and blocks primary-session edits when delegated edits are required', async () => {
+  const root = fixture({ safety: { subagents: { requireDelegatedEdits: true } } });
+  try {
+    const onToolCall = await harness(root);
+    const reviewer = { kind: 'sub', name: 'dfwsc-reviewer' };
+    const subagent = { kind: 'sub', name: 'worker' };
+    const main = { kind: 'main', name: 'main' };
+    for (const [toolName, input] of [['bash', { command: 'echo hi' }], ['edit', { path: 'small.txt' }], ['write', { path: 'small.txt' }], ['task', { task: 'x' }], ['mcp__x__y', {}]]) {
+      assert.match((await onToolCall({ toolName, input }, { cwd: root, agent: reviewer }))?.reason ?? '', /reviewer|read, grep, glob/i, toolName);
+    }
+    for (const toolName of ['read', 'grep', 'glob', 'yield']) {
+      assert.equal(await onToolCall({ toolName, input: {} }, { cwd: root, agent: reviewer }), undefined, toolName);
+    }
+    assert.match((await onToolCall({ toolName: 'write', input: { path: 'small.txt', content: 'x' } }, { cwd: root, agent: main }))?.reason ?? '', /delegation|Primary-session edits/i);
+    assert.match((await onToolCall({ toolName: 'edit', input: { input: '@@\u200b:open small.txt\n@@\u200b:find\nok\n@@\u200b:rep\nx\n' } }, { cwd: root, agent: main }))?.reason ?? '', /delegation|Primary-session edits/i);
+    assert.equal(await onToolCall({ toolName: 'write', input: { path: 'small.txt', content: 'x' } }, { cwd: root, agent: subagent }), undefined);
+    assert.equal(await onToolCall({ toolName: 'bash', input: { command: 'echo hi' } }, { cwd: root, agent: main }), undefined);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP session_start records the completion baseline and session_stop blocks unverified changes', async () => {
+  const root = fixture({ verification: { commands: [verificationCommand] }, safety: { completion: { enabled: true, hosts: ['omp'] } } });
+  try {
+    commitFixture(root);
+    const handlers = await loadHandlers(root);
+    const sessionStart = handlers('session_start');
+    const sessionStop = handlers('session_stop');
+    assert.equal(sessionStart.length, 1);
+    assert.equal(sessionStop.length, 1);
+    const context = { cwd: root, sessionManager: { getSessionId: () => 'completion-session' } };
+    assert.equal(await sessionStart[0]({}, context), undefined);
+    assert.equal(await sessionStop[0]({}, context), undefined);
+    writeFileSync(join(root, 'small.txt'), 'changed\n');
+    const blocked = await sessionStop[0]({}, context);
+    assert.equal(blocked?.decision, 'block');
+    assert.match(blocked?.reason ?? '', /verify-worktree|verified/);
+    assert.equal(verifyProject(root, { worktree: true }).ok, true);
+    assert.equal(await sessionStop[0]({}, context), undefined);
+    writeFileSync(join(root, 'small.txt'), 'changed again\n');
+    assert.equal((await sessionStop[0]({}, context))?.decision, 'block');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP completion stays off when safety.completion.hosts omits omp', async () => {
+  const root = fixture({ verification: { commands: [verificationCommand] }, safety: { completion: { enabled: true, hosts: ['claude'] } } });
+  try {
+    commitFixture(root);
+    const handlers = await loadHandlers(root);
+    const sessionStart = handlers('session_start');
+    const sessionStop = handlers('session_stop');
+    assert.equal(sessionStart.length, 1);
+    assert.equal(sessionStop.length, 1);
+    const context = { cwd: root, sessionManager: { getSessionId: () => 'other-host-session' } };
+    await sessionStart[0]({}, context);
+    writeFileSync(join(root, 'small.txt'), 'changed\n');
+    assert.equal(await sessionStop[0]({}, context), undefined);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('OMP per-repo extension defers to the global bridge marker at event time with one notice per session', async () => {
+  const key = Symbol.for('dfwsc.omp.gate-owner');
+  const root = fixture({ verification: { commands: [verificationCommand] }, safety: { requireLinkedWorktree: true, completion: { enabled: true, hosts: ['omp'] } } });
+  try {
+    commitFixture(root);
+    const handlers = await loadHandlers(root);
+    const tool = handlers('tool_call');
+    const sessionStart = handlers('session_start');
+    const sessionStop = handlers('session_stop');
+    assert.equal(tool.length, 1);
+    assert.equal(sessionStart.length, 1);
+    assert.equal(sessionStop.length, 1);
+    const notices = [];
+    const context = { cwd: root, ui: { notify: (message) => notices.push(message) }, sessionManager: { getSessionId: () => 'session-a' } };
+    // Marker absent: the per-repo extension enforces.
+    assert.match((await tool[0]({ toolName: 'bash', input: { command: 'git push --force origin feature' } }, context))?.reason ?? '', /force-push|worktree/);
+    await sessionStart[0]({}, context);
+    writeFileSync(join(root, 'small.txt'), 'dirty\n');
+    assert.equal((await sessionStop[0]({}, context))?.decision, 'block');
+    // Marker set after load: every handler no-ops at event time, and one notice is emitted for the session.
+    globalThis[key] = { owner: 'global-bridge', version: 1 };
+    assert.equal(await tool[0]({ toolName: 'bash', input: { command: 'git push --force origin feature' } }, context), undefined);
+    assert.equal(await tool[0]({ toolName: 'github', input: { op: 'pr_create' } }, context), undefined);
+    assert.equal(await sessionStart[0]({}, context), undefined);
+    assert.equal(await sessionStop[0]({}, context), undefined);
+    assert.equal(notices.length, 1);
+    assert.equal(await tool[0]({ toolName: 'bash', input: { command: 'git status' } }, context), undefined);
+    assert.equal(notices.length, 1);
+    const otherSession = { ...context, sessionManager: { getSessionId: () => 'session-b' } };
+    assert.equal(await sessionStop[0]({}, otherSession), undefined);
+    assert.equal(notices.length, 2);
+    // Marker removed: enforcement resumes without reloading the extension.
+    delete globalThis[key];
+    assert.match((await tool[0]({ toolName: 'bash', input: { command: 'git push --force origin feature' } }, context))?.reason ?? '', /force-push|worktree/);
+    assert.equal((await sessionStop[0]({}, context))?.decision, 'block');
+  } finally {
+    delete globalThis[key];
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('uninstall keeps shared safety files and the manifest while a customized OMP extension remains', async () => {
+  const root = fixture();
+  try {
+    const path = join(root, '.omp/extensions/dfwsc-safety.js');
+    const customized = `${readFileSync(path, 'utf8')}\n// customized\n`;
+    writeFileSync(path, customized);
+    const manifest = join(root, '.dfwsc/install-manifest.json');
+    const library = join(root, '.dfwsc/hooks/lib/core.mjs');
+    const before = [manifest, library].map(file => readFileSync(file));
+    for (const dryRun of [true, false]) {
+      const result = uninstallProject(root, { dryRun });
+      assert.equal(result.ok, false, JSON.stringify(result));
+      assert.match(result.error, /move.*dfwsc-safety\.js.*run uninstall again/i);
+      assert.ok(result.leftovers?.some(({ path: leftover }) => leftover === '.omp/extensions/dfwsc-safety.js'));
+      assert.deepEqual([manifest, library].map(file => readFileSync(file)), before);
+      assert.equal(readFileSync(path, 'utf8'), customized);
+    }
+    assert.equal(existsSync(join(root, '.omp/agents/dfwsc-reviewer.md')), false);
+    rmSync(path);
+    const done = uninstallProject(root);
+    assert.equal(done.ok, true, JSON.stringify(done));
+    assert.equal(existsSync(library), false);
+    assert.equal(existsSync(manifest), false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

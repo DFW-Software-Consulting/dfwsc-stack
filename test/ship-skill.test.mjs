@@ -19,13 +19,13 @@ function runCheck(root) {
   return spawnSync(process.execPath, [join(root, 'scripts/check-distribution.mjs')], { encoding: 'utf8' });
 }
 
-test('dfwsc-ship installs byte-identical on all three hosts', () => {
+test('dfwsc-ship installs byte-identical on all supported hosts', () => {
   const root = mkdtempSync(join(tmpdir(), 'dfwsc-stack-'));
   try {
     writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { test: 'node -e ""' } }));
     assert.equal(installProject(root).ok, true);
     const source = readFileSync(join(repo, skill));
-    for (const dir of ['.opencode', '.claude', '.agents']) {
+    for (const dir of ['.opencode', '.claude', '.agents', '.omp']) {
       assert.deepEqual(readFileSync(join(root, dir, 'skills/dfwsc-ship/SKILL.md')), source, dir);
     }
   } finally {

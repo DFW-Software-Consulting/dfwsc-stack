@@ -154,11 +154,17 @@ test('setup wrappers preserve host argv, cwd and exit status, and refuse unknown
   mkdirSync(bin);
   const host = join(bin, 'claude');
   writeFileSync(host, '#!/bin/sh\nnode -e \'console.log(JSON.stringify({args:process.argv.slice(1),cwd:process.cwd()}));process.exit(7)\' -- "$@"\n', { mode: 0o700 });
+  writeFileSync(join(bin, 'omp'), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
   const oldPath = process.env.PATH;
   process.env.PATH = `${bin}:${oldPath}`;
   let setup;
   try { setup = setupUpdates({ home, root }); } finally { process.env.PATH = oldPath; }
   assert.ok(setup.hosts.includes('claude'));
+  const omp = spawnSync(join(home, 'bin', 'omp'), ['--cwd', 'with spaces'], {
+    cwd: home, encoding: 'utf8', env: { ...process.env, DFWSC_NO_UPDATE: '1' },
+  });
+  assert.equal(omp.status, 0, omp.stderr);
+  assert.equal(omp.stdout, '--cwd\nwith spaces\n');
   const result = spawnSync(join(home, 'bin', 'claude'), ['with spaces', '--flag', '$literal'], {
     cwd: home, encoding: 'utf8', env: { ...process.env, DFWSC_NO_UPDATE: '1' },
   });
