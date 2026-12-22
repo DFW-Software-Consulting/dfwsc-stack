@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { installProject } from '../scripts/install.mjs';
@@ -18,6 +18,18 @@ function fixture(config = {}) {
 }
 
 const ctx = (root) => ({ cwd: root });
+
+// The extension expands `~` through os.homedir(), which honours $HOME. A literal (unexpanded) `~/..` reading
+// resolves against the cwd, so `~/` forms built relative to the real home depend on how deep that home is
+// compared with the fixture; pin HOME next to the fixture so the layout is the same on every machine.
+function pinHome(dir) {
+  const previous = process.env.HOME;
+  process.env.HOME = dir;
+  return () => {
+    if (previous === undefined) delete process.env.HOME;
+    else process.env.HOME = previous;
+  };
+}
 
 async function harness(root) {
   const handlers = [];
@@ -231,6 +243,7 @@ test('OMP ~/ and file:// targets resolve before the worktree gate', async () => 
   execFileSync('git', ['add', '.'], { cwd: root });
   execFileSync('git', ['commit', '-qm', 'fixture'], { cwd: root });
   execFileSync('git', ['worktree', 'add', '-q', '-b', 'feature', linked], { cwd: root });
+  const restoreHome = pinHome(dirname(root));
   try {
     const onToolCall = await harness(root);
     const forms = (file) => ({
@@ -282,7 +295,7 @@ test('OMP ~/ and file:// targets resolve before the worktree gate', async () => 
       const viaHeader = await onToolCall({ toolName: 'edit', input: { input: `@@:open ${bad}\n` } }, ctx(linked));
       assert.match(viaHeader?.reason ?? '', /unsupported path target/, `header ${bad}`);
     }
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { restoreHome(); rmSync(root, { recursive: true, force: true }); }
 });
 
 function linkedFixture() {
@@ -299,6 +312,7 @@ function linkedFixture() {
 
 test('OMP-normalized prefixes and JSON-quoted headers cannot bypass the worktree gate', async () => {
   const { root, linked } = linkedFixture();
+  const restoreHome = pinHome(dirname(root));
   try {
     const onToolCall = await harness(root);
     const fromHome = (file) => relative(homedir(), file);
@@ -371,7 +385,7 @@ test('OMP-normalized prefixes and JSON-quoted headers cannot bypass the worktree
     }
     await allow('edit', { input: `@@:open ${json('small.txt')}\n` }, 'quoted relative header');
     await allow('edit', { input: `@@:open ${json(inside.replaceAll('/', '\\u002f'))}\n` }, 'quoted u002f linked header');
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { restoreHome(); rmSync(root, { recursive: true, force: true }); }
 });
 
 test('OMP path forms without a convertible reading keep their literal reading instead of being rejected', async () => {
