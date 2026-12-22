@@ -152,7 +152,7 @@ test('dfwsc-ship guards against publishing an already-merged branch twice', () =
   const text = read('dfwsc-ship');
   assert.match(text, /gh pr list --head <branch> --state all --json number,state,headRefOid,mergedAt,isCrossRepository,headRepositoryOwner/);
   assert.match(text, /If the query fails or its output cannot be parsed \(for example `gh` is unavailable or unauthenticated\), stop and hand back; do not treat it as no PRs and do not push\./);
-  assert.match(text, /Only entries from this repository count for this guard and for step 5 PR reuse: ignore entries where `isCrossRepository` is true or `headRepositoryOwner` is not this repository's owner\./);
+  assert.match(text, /Only entries from this repository count for this guard and for step 5 PR reuse: ignore entries where `isCrossRepository` is true or `headRepositoryOwner\.login` does not equal this repository's owner\./);
   assert.match(text, /Compare each entry's `state`, `mergedAt`, and `headRefOid` with the current HEAD\./);
   assert.match(text, /its `headRefOid` equals the current HEAD, stop: never open a second PR/);
   assert.match(text, /any merged entry for that branch has a different `headRefOid`, stop and require a new branch/);
@@ -160,7 +160,7 @@ test('dfwsc-ship guards against publishing an already-merged branch twice', () =
   const guard = text.indexOf('3. **Already-merged guard.**');
   assert.ok(guard < text.indexOf('4. **Push.'));
   assert.ok(guard < text.indexOf('gh pr create'));
-  assert.match(text, /reuse the open same-repository PR for this exact branch and current HEAD \(`gh pr list --head <branch> --json number,headRefOid,isCrossRepository,headRepositoryOwner`; ignore entries from other head repositories\)/);
+  assert.match(text, /reuse the open same-repository PR for this exact branch and current HEAD \(`gh pr list --head <branch> --json number,headRefOid,isCrossRepository,headRepositoryOwner`; ignore entries from other head repositories by checking `headRepositoryOwner\.login` against this repository's owner\)/);
 });
 
 test('dfwsc-ship makes hosted readiness explicitly GitHub-only and non-board-backed', () => {
