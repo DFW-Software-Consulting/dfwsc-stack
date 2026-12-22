@@ -40,7 +40,7 @@ function fixture(t) {
   return { root, target, home };
 }
 
-function runInstall(args, { cwd, home }, script = installScript) {
+function runInstall(args, { cwd, home }, script = installScript, extraEnv = {}) {
   return spawnSync('bash', [script, ...args], {
     cwd,
     encoding: 'utf8',
@@ -50,6 +50,7 @@ function runInstall(args, { cwd, home }, script = installScript) {
       XDG_CONFIG_HOME: join(home, '.config'),
       XDG_DATA_HOME: join(home, '.local/share'),
       XDG_CACHE_HOME: join(home, '.cache'),
+      ...extraEnv,
     },
   });
 }
@@ -105,6 +106,36 @@ test('install.sh --dry-run writes nothing to the target or HOME', (t) => {
   assert.equal(existsSync(join(target, '.omp')), false);
   assert.deepEqual(readdirSync(home), []);
   assert.match(result.stdout, /dry run/i);
+});
+
+test('install.sh rejects a git repository subdirectory and names the repository root', (t) => {
+  const { target, home } = fixture(t);
+  const subdirectory = join(target, 'sub');
+  mkdirSync(subdirectory);
+  const result = runInstall([subdirectory], { cwd: home, home });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /repository root/i);
+  assert.ok(result.stderr.includes(target), result.stderr);
+  assert.equal(existsSync(join(target, '.dfwsc')), false);
+  assert.equal(existsSync(join(subdirectory, '.dfwsc')), false);
+  assert.deepEqual(readdirSync(home), []);
+});
+
+test('install.sh rejects an explicitly empty target argument', (t) => {
+  const { target, home } = fixture(t);
+  const result = runInstall([''], { cwd: target, home });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /empty/i);
+  assert.equal(existsSync(join(target, '.dfwsc')), false);
+  assert.deepEqual(readdirSync(home), []);
+});
+
+test('install.sh works with CDPATH set and a relative target', (t) => {
+  const { root, target, home } = fixture(t);
+  const result = runInstall(['repo'], { cwd: root, home }, installScript, { CDPATH: root });
+  assert.equal(result.status, 0, `stdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
+  assert.equal(existsSync(join(target, '.omp/extensions/dfwsc-safety.js')), true);
+  assert.deepEqual(readdirSync(home), []);
 });
 
 test('install.sh rejects a target that is not a git repository', (t) => {

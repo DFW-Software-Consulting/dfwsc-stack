@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset CDPATH
 
 usage() {
   cat <<'EOF'
@@ -20,6 +21,7 @@ fail() {
 }
 
 target_arg=""
+target_set=0
 dry_run=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -40,6 +42,7 @@ while [ "$#" -gt 0 ]; do
           exit 2
         fi
         target_arg="$1"
+        target_set=1
         shift
       done
       ;;
@@ -55,37 +58,60 @@ while [ "$#" -gt 0 ]; do
         exit 2
       fi
       target_arg="$1"
+      target_set=1
       shift
       ;;
   esac
 done
 
-if [ -z "$target_arg" ]; then
+if [ "$target_set" -eq 0 ]; then
   target_arg="$PWD"
+elif [ -z "$target_arg" ]; then
+  fail "target repository path must not be empty"
 fi
 
 if [ ! -e "$target_arg" ] || [ ! -d "$target_arg" ]; then
   fail "target does not exist or is not a directory: $target_arg"
 fi
-target_real="$(cd -P "$target_arg" && pwd -P)"
+target_real="$(cd -P -- "$target_arg" && pwd -P)"
 
 command -v git >/dev/null 2>&1 || fail "git is required but was not found on PATH."
 inside_work_tree="$(git -C "$target_real" rev-parse --is-inside-work-tree 2>/dev/null || true)"
 if [ "$inside_work_tree" != "true" ]; then
   fail "target is not a git repository: $target_real"
 fi
+repo_root_raw="$(git -C "$target_real" rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -z "$repo_root_raw" ]; then
+  fail "target is not a git repository: $target_real"
+fi
+repo_root="$(cd -P -- "$repo_root_raw" && pwd -P)"
+if [ "$repo_root" != "$target_real" ]; then
+  fail "target must be the repository root, not a subdirectory (repository root: $repo_root)"
+fi
 
 # Resolve the stack root from this script's own location, following symlinks.
 source_path="${BASH_SOURCE[0]}"
 while [ -L "$source_path" ]; do
-  source_dir="$(cd -P "$(dirname "$source_path")" && pwd)"
+  source_parent="${source_path%/*}"
+  if [ "$source_parent" = "$source_path" ]; then
+    source_parent="."
+  elif [ -z "$source_parent" ]; then
+    source_parent="/"
+  fi
+  source_dir="$(cd -P -- "$source_parent" && pwd)"
   source_path="$(readlink "$source_path")"
   case "$source_path" in
     /*) ;;
     *) source_path="$source_dir/$source_path" ;;
   esac
 done
-stack_dir="$(cd -P "$(dirname "$source_path")" && pwd)"
+source_parent="${source_path%/*}"
+if [ "$source_parent" = "$source_path" ]; then
+  source_parent="."
+elif [ -z "$source_parent" ]; then
+  source_parent="/"
+fi
+stack_dir="$(cd -P -- "$source_parent" && pwd)"
 
 command -v node >/dev/null 2>&1 || fail "Node.js is required but 'node' was not found on PATH."
 cli="$stack_dir/bin/dfwsc-stack.mjs"
