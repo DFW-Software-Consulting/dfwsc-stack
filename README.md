@@ -85,6 +85,16 @@ npm exec --yes \
 
 The installer detects common `package.json` and Makefile checks. Review `.dfwsc/config.json` and keep only commands valid for the project.
 
+### Install into a repo
+
+From a clone of this repository, run the installer against a specific repository (it defaults to the current directory; pass `--dry-run` to preview without writing):
+
+```sh
+./install.sh /path/to/your-repo
+```
+
+`install.sh` writes only inside the target repository (nothing under `~/.omp`, `~/.claude`, or `~/.local`), runs `init` followed by `doctor`, and prints where the gates are active. Launch `omp` from the repository root so it discovers `.omp/extensions/dfwsc-safety.js`.
+
 ## Use
 
 Optional [frontend and handoff methods](docs/frontend-and-handoffs.md):

@@ -712,7 +712,7 @@ test('round 2 guard: setup at an equal version with different content switches t
   writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
   const copy = join(home, 'checkout');
   mkdirSync(copy);
-  for (const name of ['bin', 'scripts', 'templates', 'docs', 'package.json', 'README.md']) cpSync(join(root, name), join(copy, name), { recursive: true });
+  for (const name of ['bin', 'scripts', 'templates', 'docs', 'package.json', 'README.md', 'install.sh']) cpSync(join(root, name), join(copy, name), { recursive: true });
   const oldPath = process.env.PATH;
   process.env.PATH = `${bin}:${oldPath}`;
   try {
