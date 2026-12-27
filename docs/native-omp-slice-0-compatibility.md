@@ -14,8 +14,8 @@ The current stack can launch OMP with a disposable home and a loopback-only Olla
 - Stack rules: `AGENTS.md`, `README.md`, `docs/host-acceptance.md`, `docs/host-capabilities.md`.
 - Native source: `agents.dfwsc.config/ai-code-agents/omp` at source revision `377a8d2`; audited `AGENTS.md`, `README.md`, `RULES.md`, `config.yml`, `mcp.json`, `agents/`, `skills/`, `commands/`, `extensions/`, and tests.
 - Installer/distribution: `scripts/install.mjs`, `scripts/distribution-contract.mjs`, `scripts/activation.mjs`, `scripts/recovery.mjs`, `scripts/status.mjs`, and all `templates/.omp/*`.
-- Bridge anchors: `extensions/claude-hook-bridge/{manifest,bridge,events,run}.ts`; manifest references 14 tool/lifecycle gates, including response-cap, completion, and handback.
-- Behavioral references: Wayfinder, Craftmap, and Greenlight source skills were read from their reference checkouts.
+- Bridge anchors: `extensions/claude-hook-bridge/{manifest,bridge,events,run}.ts`; the manifest references 19 scripts: 13 blocking tool gates and 6 advisory lifecycle scripts, including response-cap, completion, and handback.
+- Behavioral references: Wayfinder, Craftmap, and Greenlight source skills were read from their reference checkouts; their checkout revisions were not recorded.
 
 ## One-owner inventory
 
@@ -50,18 +50,18 @@ Current precedence table:
 
 ## Critical-gate differential inventory
 
-The bridge manifest is the differential baseline, not proof of native ownership. Every listed gate requires a native counterpart or an explicit unsupported result before cutover:
+The bridge manifest is the differential baseline, not proof of native ownership. Every listed blocking tool gate requires a native counterpart or an explicit unsupported result before cutover; advisory lifecycle scripts are compared for behavior and ownership separately:
 
 - Git safety: `git-guard`, `commit-gate`, `pr-gate`, `checks-gate`, `public-repo-text-gate`, `worktree-gate`, `merge-gate`, `no-agent-mention`, `no-Google-URL-redirect`.
 - Tool boundaries: `delegate-gate`, `read-size-gate`, `require-acceptance-criteria`, `shared-db-write-gate`.
-- Lifecycle: `enforce-response-cap`, `reply-cap-prompt`, `context-docs-start`, `clock-reminder`, `completion-gate`, `handback-gate`.
+- Advisory lifecycle scripts (not blocking gates): `enforce-response-cap`, `reply-cap-prompt`, `context-docs-start`, `clock-reminder`, `completion-gate`, `handback-gate`; Claude-only `message-display-cap.sh` is not bridged and has no OMP counterpart.
 
-The project safety extension directly evaluates the shared library for tool calls; it does not implement the bridge lifecycle gates. The bridge lifecycle source maps response-cap to `session_stop`, prompt context to `before_agent_start`, and handback to `turn_end`/`yield`. The differential must compare behavior, not file names, and must record one owner for each row.
+The project safety extension directly evaluates the shared library for tool calls; it does not implement the bridge lifecycle scripts. The lifecycle scripts are advisory, never a gate: missing scripts, failures, timeouts and crashes warn and let the turn or prompt continue. A blocking `session_stop` result can request at most one continuation because `stop_hook_active` suppresses a second; this remains advisory bridge behavior, not a native blocking guarantee. The bridge lifecycle source maps response-cap to `session_stop`, prompt context to `before_agent_start`, and handback to `turn_end`/`yield`. The differential must compare behavior, not file names, and must record one owner for each row.
 
 ## Conversion, refresh, and duplicate risks
 
 - Native source contains converted agent files and explicitly documents conversions from Claude formats; `omp/AGENTS.md` imports `~/.claude/CLAUDE.md`, and the bridge resolves Claude hook assets. These are migration candidates, not acceptable project dependencies.
-- `setup-agent-configs.sh` is a global-linking/refresh mechanism outside the stack installer. Its documented `link_omp` target is `omp/skills`, while current live links reportedly target `claude/skills`; this mismatch must be inventoried and resolved only by an authorized migration.
+- `setup-agent-configs.sh` is a global-linking/refresh mechanism outside the stack installer. Its documented `link_omp` target is `omp/skills`, while read-only `readlink -f` inspection at record time resolved `~/.omp/agent/skills` and `~/.omp/agent/commands` to `ai-code-agents/claude/skills` and `ai-code-agents/claude/commands`; `AGENTS.md`, `APPEND_SYSTEM.md`, and `agents` resolved to the `worktrees/omp-delegate-reads` OMP checkout. The live host can therefore run assets from a worktree other than audited revision `377a8d2`; this mismatch must be inventoried and resolved only by an authorized migration.
 - The stack installer is separate: `scripts/install.mjs` distributes project `.omp` files and never writes home/global config. `distribution-contract.mjs` names those files; it does not convert Claude files at install time.
 - `config.yml` and `mcp.json` are copied once by global setup because OMP rewrites them; symlinking would create an unintended write path. A project bundle must not use them as personal-state shims.
 
@@ -92,15 +92,15 @@ Results:
 - Primary fixture root: exit 0, local response `DISCOVERY_OK`; a temporary load-time extension marker recorded `primary:loaded`.
 - Nested raw launch (`primary/nested/deeper`): exit 0, but no marker; parent `.omp` extension was not loaded. This is concrete evidence for the root-launch requirement.
 - Linked worktree root: exit 0, local response; its independent marker recorded `linked:loaded`, not `primary:loaded`.
-- Disposable home remained separate; no real home/global files were changed.
+- Disposable home remained separate; no real home/global files were changed. The temporary fixtures were not preserved, and their Git revisions were not recorded.
 
 ## Pre-display response interception gate
 
-The decisive test used the production host with the Claude bridge explicitly loaded, a disposable home, and the loopback Ollama model. The requested sentinel was not emitted; output instead contained a bridge/model-generated continuation-style message. A no-bridge local run could emit a deterministic short sentinel, but that only proves model/output plumbing. This is an **inconclusive host run**, not proof that interception is unavailable: the model/provider fixture did not yield the requested deterministic sentinel, so no display-order assertion can be made from that run.
+The decisive test used the production host with the Claude bridge explicitly loaded, a disposable home, and the loopback Ollama model. The requested sentinel was not emitted; output instead contained continuation-style text. A no-bridge local run could emit a deterministic short sentinel, but that only proves model/output plumbing. This is an **inconclusive host run**, not proof that interception is unavailable: the model/provider fixture did not yield the requested deterministic sentinel, so no display-order assertion can be made from that run.
 
 Installed runtime source inspection gives a sharper boundary. `extensibility/extensions/types.ts:1538-1543` exposes `message_update` token snapshots; `:1545-1570` documents `message_end` as notification-only and exposes `assistant_message` as a finalized-message rewrite. `types.ts:2034-2047` permits a rewrite of existing text blocks, and `extensions/runner.ts:2654-2724` chains that hook before final `message_end` delivery. However, the same contract explicitly says text already streamed through `message_update` is not retracted (`types.ts:1562-1564`). The interactive renderer consumes `message_update` in `modes/controllers/event-controller.ts:2487-2500`, while `streaming-reveal.ts:331-333` says the stable render occurs at `message_end`. The SDK invokes the rewrite at `sdk.ts:5960-5975`, after the provider stream has produced its assistant message. Thus `assistant_message` can rewrite a completed message before persistence/final notification, but it cannot hold or retract the first streamed display bytes.
 
-The bridge itself remains post-generation: `manifest.ts:43` registers `enforce-response-cap.sh` only for `stop`; `events.ts:6-9` maps that to `session_stop`; and its result is a continuation rather than a pre-display replacement. No deterministic offline provider fixture returning a known 1001-code-point visible string was available through the installed production host without adding host/provider patches or relying on a model to follow a counting prompt. The interactive TUI path therefore remains unproven by observation, while the event/type/renderer contract establishes the concrete limitation above.
+Claude's `message-display-cap.sh` is the pre-display companion, but it is Claude-only and is not in the bridge manifest. The bridged `enforce-response-cap.sh` covers only the post-hoc half of that Claude behavior: `manifest.ts:43` registers it only for `stop`; `events.ts:6-9` maps that to `session_stop`; and its result is a continuation rather than a pre-display replacement. No deterministic offline provider fixture returning a known 1001-code-point visible string was available through the installed production host without adding host/provider patches or relying on a model to follow a counting prompt. The interactive TUI path therefore remains unproven by observation, while the event/type/renderer contract establishes the concrete limitation above.
 
 Conclusion: **pre-display buffering/interception is unsupported by the currently available lifecycle contract, and the live sentinel run is inconclusive rather than a failure proof.** Do not claim the reply cap or response enforcement exists. Require a native host change that intercepts before streamed `message_update` rendering (or disables streaming until a rewritten final message is ready), then repeat a deterministic real-host TUI test.
 
@@ -110,7 +110,7 @@ Conclusion: **pre-display buffering/interception is unsupported by the currently
 - No native `/discovery` or `/greenlight` implementation exists yet.
 - No verified pre-display response interception exists.
 - The bridge depends on Claude hook paths and private cache state, so it is not a self-contained native project bundle.
-- The response test did not produce the sentinel under the bridge; that failed observation is retained, not normalized into a success claim.
+- The response test did not produce the sentinel under the bridge; that inconclusive observation is retained as such, not normalized into a success claim.
 
 ## Scope guard
 
