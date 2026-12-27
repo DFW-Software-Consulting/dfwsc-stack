@@ -73,8 +73,8 @@ Implement migration as an explicit, inspectable operation, not as a side effect 
 
 1. Inventory the current global OMP skills/commands symlinked to Claude, `dfwsc-hooks`, personal Claude import/bridge, and related scripts/home assumptions without reading secrets. Record explicitly that `setup-agent-configs.sh` has `link_omp` targeting `omp/skills`, while the live links currently point to `claude/skills`; the project installer is a separate path.
 2. Produce a dry-run report listing each candidate, owner, target, conflict, and rollback material. Do not delete or rewrite anything in dry-run.
-3. Implement and install the native gates and response interception first, in a disposable clean home with no Claude installation. Compare every critical gate against its native contract, then run actual OMP launch checks. This is the prerequisite for any global cutover.
-4. Install the native project subset and manifest, leaving global live assets untouched until all project checks pass.
+3. Install the native project subset and manifest, leaving global live assets untouched until all project checks pass.
+4. Implement and validate the native gates and response interception in a disposable clean home with no Claude installation. Compare every critical gate against its native contract, then run actual OMP launch checks. This validation is delivered by Slices 1–4 and is the prerequisite for Slice 5's global cutover.
 5. Verify real OMP behavior, including pre-display response interception described below. Only then, with explicit authorization, swap OMP-owned links to native assets; restore each prior target on failure and never delete user files.
 6. Only after the verified swap, remove replaced global bridge components and obsolete script/home assumptions. Preserve unrelated Claude files and all user-owned files.
 7. Update is version-aware and refuses to overwrite modified managed files; it reports conflicts with exact paths and keeps the previous known-good bundle. Uninstall removes only unchanged project-owned assets and never removes global OMP or Claude assets.
