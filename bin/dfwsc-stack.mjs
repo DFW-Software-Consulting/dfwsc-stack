@@ -9,6 +9,9 @@ import { unknownAttribution } from '../scripts/attribution.mjs';
 import { statusProject } from '../scripts/status.mjs';
 import { launchHost, prelaunch, refreshUpdates, setupUpdates, defaultHome } from '../scripts/updates.mjs';
 import { inspectUpstreams, advanceBaseline, markdown as upstreamMarkdown } from '../scripts/upstream-watch.mjs';
+import { recordReview, readReview } from '../scripts/review-record.mjs';
+import { prWatch } from '../scripts/pr-watcher.mjs';
+import { readFileSync } from 'node:fs';
 
 function usage() {
   return `DFWSC Stack
@@ -27,12 +30,26 @@ Usage:
   dfwsc-stack rollback --operation UUID [--target PATH]
   dfwsc-stack uninstall [--target PATH] [--dry-run]
   dfwsc-stack upstream status [--target PATH] [--markdown]
-  dfwsc-stack upstream diff [--target PATH] [--markdown] [--advance-baseline]`;
+  dfwsc-stack upstream diff [--target PATH] [--markdown] [--advance-baseline]
+  dfwsc-stack review-record --verdict approved|rejected|blocked [--reason TEXT] [--finding TEXT]...
+  dfwsc-stack review-status [--target PATH] [--json] [--mode worktree|publication]
+  dfwsc-stack pr-watch <observe|wait|stop|status> --repo OWNER/REPO --pr NUMBER
+  dfwsc-stack capabilities`;
 }
 
 function parse(argv) {
   const [command = 'help', ...rest] = argv;
   const options = { target: process.cwd(), dryRun: false };
+  if (command === 'review-record' || command === 'review-status') {
+    options.findings = [];
+    options.reasons = [];
+    options.mode = 'worktree';
+  }
+  if (command === 'pr-watch') {
+    options.action = rest.shift();
+    options.reset = false;
+    if (!['observe', 'wait', 'stop', 'status'].includes(options.action)) throw new Error('pr-watch requires observe, wait, stop, or status.');
+  }
   if (command === 'upstream') {
     const subcommand = rest.shift() ?? 'status';
     options.upstreamCommand = subcommand;
@@ -55,39 +72,63 @@ function parse(argv) {
   for (let index = 0; index < rest.length; index += 1) {
     const argument = rest[index];
     if (argument === '--dry-run') options.dryRun = true;
-    else if (argument === '--json' && command === 'status') continue; // status always prints JSON
-    else if (['--repo', '--pr', '--coderabbit', '--deck-id'].includes(argument)) {
+    else if (argument === '--json' && (command === 'status' || command === 'review-status')) continue;
+    else if (argument === '--verdict') {
+      if (!rest[index + 1]) throw new Error('--verdict requires a value.');
+      options.verdict = rest[++index];
+    } else if (argument === '--finding' || argument === '--reason') {
+      if (!rest[index + 1] || rest[index + 1].startsWith('--')) throw new Error(`${argument} requires text.`);
+      options[argument === '--finding' ? 'findings' : 'reasons'].push(rest[++index]);
+    } else if (argument === '--reviewer') {
+      if (!rest[index + 1]) throw new Error('--reviewer requires a name.');
+      options.reviewer = rest[++index];
+    }     else if (argument === '--mode') {
+      if (!rest[index + 1] || rest[index + 1].startsWith('--')) throw new Error('--mode requires a value.');
+      const mode = rest[++index];
+      if (!['worktree', 'publication'].includes(mode)) throw new Error('--mode must be worktree or publication.');
+      options.mode = mode;
+    } else if (argument === '--timeout-ms' || argument === '--interval-ms') {
+      if (!rest[index + 1] || rest[index + 1].startsWith('--')) throw new Error(`${argument} requires a number.`);
+      const value = Number(rest[++index]);
+      if (!Number.isInteger(value) || value < 0 || (argument === '--interval-ms' && value < 20)) throw new Error(`${argument} must be an integer${argument === '--interval-ms' ? ' >= 20' : ' >= 0'}.`);
+      options[argument === '--timeout-ms' ? 'timeoutMs' : 'intervalMs'] = value;
+    } else if (argument === '--reset') {
+      if (command !== 'pr-watch' || options.action !== 'observe') throw new Error('--reset is only valid with pr-watch observe.');
+      options.reset = true;
+    } else if (['--repo', '--pr', '--coderabbit', '--deck-id'].includes(argument)) {
       if (!rest[index + 1] || rest[index + 1].startsWith('--')) throw new Error(`${argument} requires a value.`);
       const key = argument === '--deck-id' ? 'deckId' : argument.slice(2);
       options[key] = rest[++index];
-    }
-    else if (argument === '--base') {
+    } else if (argument === '--base') {
       if (!rest[index + 1]) throw new Error('--base requires a ref.');
       options.base = rest[++index];
-    }
-    else if (argument === '--operation') {
+    } else if (argument === '--operation') {
       if (!rest[index + 1]) throw new Error('--operation requires a UUID.');
       options.operation = rest[++index];
-    }
-    else if (argument === '--target') {
+    } else if (argument === '--target') {
       if (!rest[index + 1]) throw new Error('--target requires a path.');
-      options.target = rest[index + 1];
-      index += 1;
+      options.target = rest[++index];
     } else {
       throw new Error(`Unknown argument: ${argument}`);
     }
   }
 
+  if (command === 'review-record' && !options.verdict) throw new Error('--verdict is required.');
+  if (command === 'pr-watch' && (!options.repo || options.pr == null)) throw new Error('pr-watch requires --repo and --pr.');
+  if (command === 'pr-watch' && !/^[1-9]\d*$/.test(String(options.pr))) throw new Error('--pr must be a positive integer.');
   return { command, options };
 }
 
-function print(result) {
+function print(result, { fail = !result.ok } = {}) {
   console.log(JSON.stringify(result, null, 2));
-  if (!result.ok) process.exitCode = 1;
+  if (fail) process.exitCode = 1;
 }
 
 try {
-  if (process.argv[2] === 'launch') {
+  if (process.argv[2] === '--version' || process.argv[2] === '-v') {
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    console.log(version);
+  } else if (process.argv[2] === 'launch') {
     if (process.argv[4] !== '--') throw new Error('Use launch HOST -- [HOST ARGS...]');
     await launchHost(process.argv[3], process.argv.slice(5), { home: process.env.DFWSC_UPDATE_HOME ?? defaultHome() });
   } else if (process.argv[2] === 'prelaunch') {
@@ -104,6 +145,19 @@ try {
     else if (command === 'status') print(statusProject(options.target));
     else if (command === 'preflight') print(preflightProject(options.target, options));
     else if (command === 'pr-ready') print(prReady({ ...options, cwd: options.target }));
+    else if (command === 'review-record') print(recordReview(options.target, options));
+    else if (command === 'review-status') {
+      const result = readReview(options.target, { mode: options.mode });
+      print(result, { fail: result.passing !== true });
+    }
+    else if (command === 'pr-watch') {
+      const result = await prWatch(options);
+      const normal = result.status === 'stopped' || (result.ok && !['not-found', 'unknown'].includes(result.status));
+      print(result, { fail: !normal });
+    } else if (command === 'capabilities') {
+      const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+      print({ ok: true, command: 'capabilities', schemaVersion: 1, version, capabilities: ['review-record', 'review-status', 'pr-watch'] });
+    }
     else if (command === 'rollback') print(rollbackProject(options.target, options.operation));
     else if (command === 'uninstall') print(uninstallProject(options.target, options));
     else if (command === 'upstream') {
@@ -124,6 +178,8 @@ try {
     console.log(JSON.stringify({ ok: false, command: 'status', error: error.message }, null, 2));
   } else if (process.argv[2] === 'pr-ready') {
     console.log(JSON.stringify({ ok: false, ready: false, missing: ['lookup-or-input-error'], attribution: unknownAttribution('GitHub lookup or attribution input was unavailable.'), error: error.message }, null, 2));
+  } else if (['review-record', 'review-status', 'pr-watch', 'capabilities'].includes(process.argv[2])) {
+    console.log(JSON.stringify({ ok: false, command: process.argv[2], error: error.message }, null, 2));
   } else if (process.argv[2] === 'upstream') {
     console.error(error.message);
     process.exitCode = 1;
