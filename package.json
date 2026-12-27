@@ -1,6 +1,6 @@
 {
   "name": "dfwsc-stack",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "Portable Claude Code, Codex, OpenCode, and OMP engineering workflows for DFW Software Consulting projects.",

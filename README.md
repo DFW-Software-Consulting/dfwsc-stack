@@ -237,7 +237,27 @@ dfwsc-stack rollback --operation UUID [--target PATH]
 dfwsc-stack uninstall [--target PATH] [--dry-run]
 dfwsc-stack upstream status [--target PATH] [--markdown]
 dfwsc-stack upstream diff [--target PATH] [--markdown] [--advance-baseline]
+dfwsc-stack review-record --verdict approved|rejected|blocked [--reason TEXT] [--finding TEXT]...
+dfwsc-stack review-status [--target PATH] [--json] [--mode worktree|publication]
+dfwsc-stack pr-watch <observe|wait|stop|status> --repo OWNER/REPO --pr NUMBER [--timeout-ms N --interval-ms N]
+dfwsc-stack pr-watch observe --repo OWNER/REPO --pr NUMBER [--reset]
+dfwsc-stack capabilities
 ```
+
+`dfwsc-stack --version` reports the installed CLI version. `capabilities`
+returns a machine-readable probe for the review and watcher commands so older
+installed launchers can be rejected before invocation.
+
+`review-status` exits nonzero for missing, stale, non-approved, or unavailable
+approval evidence. Recording `rejected` or `blocked` succeeds when the record is
+valid. Use `--mode publication` after `verify` for clean publication evidence;
+the default mode is `worktree`. `--json` is supported on `review-status` (not
+`review-record`). PR watching is opt-in; it stores only redacted snapshots.
+Changed or terminal observations and normal timeout/stop return zero. Unknown
+polling failures and invalid/not-found operations return nonzero. Watch epochs
+allow concurrent waiters; `stop` applies only to the current epoch, and a later
+observe automatically starts a new epoch. Use `observe --reset` to explicitly
+supersede an active epoch; `--reset` is valid only with `observe`.
 
 ### Status
 
@@ -245,7 +265,7 @@ dfwsc-stack upstream diff [--target PATH] [--markdown] [--advance-baseline]
 
 ```json
 {
-  "ok": true, "command": "status", "schemaVersion": 1, "stackVersion": "0.4.0",
+  "ok": true, "command": "status", "schemaVersion": 1, "stackVersion": "0.5.0",
   "target": "<git top level>", "head": "<full sha>",
   "installed": true, "configPath": "<path or null>",
   "gates": { "verificationBeforePush": true, "secrets": false, "pr": false,

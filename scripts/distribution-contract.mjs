@@ -50,7 +50,8 @@ export const RELEASE_REQUIRED_FILES = [
   'scripts/activation.mjs', 'scripts/attribution.mjs', 'scripts/build-release.mjs', 'scripts/check-distribution.mjs',
   'scripts/check-runner.mjs', 'scripts/distribution-contract.mjs', 'scripts/host-config.mjs', 'scripts/install.mjs',
   'scripts/launcher.mjs', 'scripts/opencode-permissions.mjs', 'scripts/preflight.mjs', 'scripts/pr-ready.mjs',
-  'scripts/recovery.mjs', 'scripts/release-bundle.mjs', 'scripts/status.mjs', 'scripts/updates.mjs', 'scripts/upstream-watch.mjs', ...TEMPLATE_FILES,
+  'scripts/recovery.mjs', 'scripts/release-bundle.mjs', 'scripts/status.mjs', 'scripts/updates.mjs', 'scripts/upstream-watch.mjs',
+  'scripts/review-record.mjs', 'scripts/pr-watcher.mjs', ...TEMPLATE_FILES,
 ];
 export const PACKAGE_FILES = ['install.sh', ...RELEASE_DIRECTORIES, ...RELEASE_DOCUMENTS, 'README.md'];
 export function isManagedTemplatePath(name) {
