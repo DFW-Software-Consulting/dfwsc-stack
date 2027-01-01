@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { doctorProject, installProject, uninstallProject } from '../scripts/install.mjs';
 import { evaluate } from '../templates/.dfwsc/hooks/lib/core.mjs';
 import { treeSnapshot } from '../templates/.dfwsc/hooks/lib/git-state.mjs';
@@ -161,6 +161,73 @@ test('bad drafts and names are refused without writing', (t) => {
   assert.deepEqual(savedFiles(folder), []);
 });
 
+// A preload that writes half of a handoff and then fails (or kills the process), as a full disk or a crash would.
+function interruptedWrite(base, how) {
+  const path = join(base, `interrupt-${how}.mjs`);
+  writeFileSync(path, `import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const original = fs.writeFileSync;
+fs.writeFileSync = (file, data, options) => {
+  if (!String(data).startsWith('# Handoff ')) return original(file, data, options);
+  original(file, String(data).slice(0, 20), options);
+  ${how === 'kill' ? 'process.exit(1);' : "throw new Error('disk full');"}
+};
+syncBuiltinESMExports();
+`);
+  return { ...process.env, NODE_OPTIONS: `--import ${pathToFileURL(path).href}` };
+}
+
+test('an interrupted write never leaves a handoff that lists, loads or shows in git status', (t) => {
+  const { base, primary, draft, folder } = fixture(t);
+  refused(save(primary, draft, { env: interruptedWrite(base, 'throw') }), /disk full/);
+  assert.deepEqual(readdirSync(folder), ['.gitignore']);
+  assert.equal(save(primary, draft, { env: interruptedWrite(base, 'kill') }).status, 1);
+  assert.deepEqual(savedFiles(folder), []);
+  assert.deepEqual(cliAt(primary, ['handoff', 'list']).json.handoffs, []);
+  assert.equal(git(primary, 'status', '--porcelain', '--untracked-files=all'), '');
+  const result = saved(primary, draft);
+  assert.deepEqual(cliAt(primary, ['handoff', 'list']).json.handoffs.map(({ id }) => id), [result.id]);
+});
+
+test('an empty ignore file left by an interrupted first save is recovered', (t) => {
+  const { primary, draft, folder } = fixture(t);
+  mkdirSync(folder);
+  writeFileSync(join(folder, '.gitignore'), '');
+  saved(primary, draft);
+  assert.equal(readFileSync(join(folder, '.gitignore'), 'utf8'), '*\n');
+  assert.equal(git(primary, 'status', '--porcelain', '--untracked-files=all'), '');
+});
+
+test('URLs carrying a password are refused without echo, other URLs still save', (t) => {
+  const { primary, draft, folder } = fixture(t);
+  const password = ['s3cr3t', 'Passw0rd'].join('-');
+  const host = 'db.example.invalid';
+  for (const line of [
+    `DATABASE_URL=${['postgres://app', `${password}@${host}/app`].join(':')}`,
+    `See <${['https://deploy', `${password}@${host}`].join(':')}>.`,
+    ['redis://', `${password}@${host}`].join(':'),
+  ]) {
+    writeFileSync(draft, `${draftText}\n${line}\n`);
+    const result = save(primary, draft);
+    refused(result, /password in a URL/);
+    assert.equal(`${result.stdout}${result.stderr}`.includes(password), false);
+  }
+  assert.deepEqual(savedFiles(folder), []);
+  writeFileSync(draft, `${draftText}\nhttps://github.com/x/y ssh://git@host/x http://localhost:3000/a@b mailto:dev@example.invalid\n`);
+  saved(primary, draft);
+});
+
+test('a heading without text is refused by name; None and subsections count as text', (t) => {
+  const { primary, draft, folder } = fixture(t);
+  for (const heading of headings) {
+    writeFileSync(draft, draftText.replace(`Sample ${heading.toLowerCase()}.\n`, '  \n'));
+    refused(save(primary, draft), new RegExp(`empty sections?: ${heading}\\.`));
+  }
+  assert.deepEqual(savedFiles(folder), []);
+  writeFileSync(draft, draftText.replace('Sample non-goals.', 'None').replace('Sample evidence.', '### Tests\n\nPassed.').replaceAll('\n', '\r\n'));
+  saved(primary, draft);
+});
+
 test('load takes an ID, never a path', (t) => {
   const { primary, draft } = fixture(t);
   const result = saved(primary, draft);
@@ -285,4 +352,9 @@ test('resume skill saves only on request, names the draft headings and rechecks 
   assert.match(text, /capabilit(y|ies)[^.]*missing, say so/i);
   assert.match(text, /Compare repository, HEAD, branch, working tree/);
   assert.match(text, /Never put credentials or client data/);
+  assert.match(text, /handoff load --name ID` and then follow Resume/);
+  assert.match(text, /`## Evidence`[^.]*open threads[^.]*status/);
+  assert.match(text, /`## Next safe action`[^.]*authorization still in force/);
+  assert.match(text, /readable only by you/);
+  assert.match(text, /remove the draft, also when the save is refused/);
 });

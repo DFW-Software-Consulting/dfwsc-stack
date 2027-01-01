@@ -38,18 +38,26 @@ Do either only when the user asks; never save a handoff on your own.
   complete prompt for a new session that has none of this conversation.
 - **Pause this work** (`--kind pause`): record the checkpoint above.
 
+Both use the same six headings, each with text ("None" when there is nothing):
+
+- `## Goal`, `## Acceptance criteria`, `## Non-goals`: checkpoint point 1.
+- `## Decisions`: point 3.
+- `## Evidence`: what is proven (point 4), the open threads with their status,
+  and relevant existing work (point 2; the command records repository, branch,
+  HEAD and working-tree state itself).
+- `## Next safe action`: point 5, with the authorization still in force.
+
 `dfwsc-stack handoff` is the only writer of `.dfwsc/handoffs/` in the primary
 checkout. Do not write there with an edit tool or shell redirection.
 
 1. Check that `dfwsc-stack capabilities` lists `handoff`. If the command or
    capability is missing, say so and stop; do not invent another location.
-2. Write a draft file in the OS temporary folder with the headings `## Goal`,
-   `## Acceptance criteria`, `## Non-goals`, `## Decisions`, `## Evidence` and
-   `## Next safe action`. Never put credentials or client data in it: the command
-   rejects recognized credentials but cannot detect client data. When edits must
-   be delegated, a worker writes the draft.
-3. Run `dfwsc-stack handoff save --kind plan|pause --name short-slug --from FILE`,
-   then remove the draft.
+2. Write a draft file with those headings in the OS temporary folder, readable
+   only by you (for example one made by `mktemp`). Never put credentials or
+   client data in it: the command rejects recognized credentials but cannot
+   detect client data. When edits must be delegated, a worker writes the draft.
+3. Run `dfwsc-stack handoff save --kind plan|pause --name short-slug --from FILE`.
+   Then remove the draft, also when the save is refused.
 4. Give the user the returned `pasteLine` as the one line to paste into the new
    session. The file is kept until the user deletes it.
 

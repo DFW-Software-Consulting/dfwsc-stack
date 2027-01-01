@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { chmodSync, closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { secretText } from '../templates/.dfwsc/hooks/lib/gates/secrets.mjs';
 import { repositoryVariables } from './status.mjs';
@@ -10,6 +11,8 @@ const HEADINGS = ['Goal', 'Acceptance criteria', 'Non-goals', 'Decisions', 'Evid
 const SLUG = /^[a-z0-9-]{1,60}$/;
 const ID = /^\d{8}-\d{6}-[a-z0-9-]{1,60}$/;
 const DRAFT_LIMIT = 64 * 1024;
+// scheme://user:password@host, including an empty user.
+const URL_PASSWORD = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/?#@:]*:[^\s/?#]+@/i;
 
 // The caller's repository-selecting git variables are ignored, so only the target picks the repository.
 function git(directory, args) {
@@ -73,13 +76,24 @@ function handoffFolder(primary, { create = false } = {}) {
   return path;
 }
 
+// The file appears only when complete and never replaces one: linking fails when the name is taken.
+// The temporary file is covered by the folder's ignore file and does not end in ".md", so it is never listed.
 function writeNew(path, content) {
-  writeFileSync(path, content, { mode: 0o600, flag: 'wx' });
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, content, { mode: 0o600, flag: 'wx' });
+    linkSync(temporary, path);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
 }
 
+// Written in place, so that nothing exists in the folder before it is ignored. An empty file is what an
+// interrupted first save leaves behind, and is filled in.
 function ensureIgnored(folder) {
   const path = join(folder, '.gitignore');
-  if (!regularFile(path, 'ignore file')) writeNew(path, '*\n');
+  const stat = regularFile(path, 'ignore file');
+  if (!stat || stat.size === 0) writeFileSync(path, '*\n', { mode: 0o600, flag: constants.O_WRONLY | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0) });
   else if (!/^\*\r?\n?$/.test(readFileSync(path, 'utf8'))) throw new Error(`${path} has other content; it must contain only "*".`);
 }
 
@@ -97,12 +111,31 @@ function readRegular(path, label, limit = Infinity) {
   }
 }
 
+// Required headings with no text before the next required heading, or one of the same or a higher level.
+function emptySections(text) {
+  const lines = text.split(/\r?\n/).map((line) => {
+    const heading = /^(#{1,6})[ \t]+(.*?)[ \t]*$/.exec(line);
+    const required = heading && HEADINGS.find((name) => name.toLowerCase() === heading[2].toLowerCase());
+    return { level: heading?.[1].length, required, text: line.trim() };
+  });
+  return HEADINGS.filter((name) => {
+    const start = lines.findIndex((line) => line.required === name);
+    for (const line of lines.slice(start + 1)) {
+      if (line.required || line.level <= lines[start].level) break;
+      if (!line.level && line.text) return false;
+    }
+    return true;
+  });
+}
+
 function readDraft(from) {
   const text = readRegular(resolve(from), 'draft', DRAFT_LIMIT);
   const missing = HEADINGS.filter((heading) => !new RegExp(`^#{1,6}[ \\t]+${heading}[ \\t]*\\r?$`, 'im').test(text));
   if (missing.length) throw new Error(`The draft is missing headings: ${missing.join(', ')}.`);
+  const empty = emptySections(text);
+  if (empty.length) throw new Error(`The draft has empty sections: ${empty.join(', ')}. Write "None" where there is nothing to say.`);
   // The match itself is never echoed.
-  const secret = secretText(text);
+  const secret = secretText(text) ?? (URL_PASSWORD.test(text) ? 'a password in a URL' : null);
   if (secret) throw new Error(`The draft contains ${secret}; nothing was saved.`);
   return text;
 }

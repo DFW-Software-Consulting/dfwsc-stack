@@ -29,12 +29,12 @@ dfwsc-stack handoff load --name ID [--target PATH]
   is the exception.
 - `SLUG` is `a-z`, `0-9` and `-`, at most 60 characters. The draft (64 KiB at
   most) needs the headings Goal, Acceptance criteria, Non-goals, Decisions,
-  Evidence and Next safe action. The command records kind, time, worktree path,
+  Evidence and Next safe action, each with text ("None" is enough). The command records kind, time, worktree path,
   branch, HEAD and clean or dirty.
 - `save` prints the file path and a `pasteLine` to paste into the new session.
 - The command refuses non-Git folders, bare repositories, layouts whose primary
   checkout it cannot confirm, symlinks, existing files and drafts with recognized
-  credentials. It cannot detect client data; keep that out yourself.
+  credentials, including a password in a URL. It cannot detect client data; keep that out yourself.
 - Files are kept until you delete them (`git clean -x` also removes them). They
   are not synced between machines.
 - `dfwsc-stack` must be on `PATH`; a project-only `install.sh` setup may not
