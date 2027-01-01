@@ -150,6 +150,17 @@ Inspect the authoritative `agents.dfwsc.config/ai-code-agents/omp` tree, current
 
 Author the native OMP rules, skills, commands, agents, extensions, config defaults, and enforcement from behavior; do not convert or mirror Claude files. Compare every critical native gate against its intended contract before packaging. Add the self-contained versioned subset and owner manifest to the release contract. Extend existing init/update/doctor/status/recovery/uninstall paths with explicit OMP-only opt-in while keeping default init behavior unchanged. Add dry-run conflict reporting and preserve manifest hash safeguards. **Checks:** distribution check, fresh project init, repeat/update, modified-file conflict, uninstall, rollback, partial-write recovery, and proof that Claude files/clients remain unchanged.
 
+**Status (2027-01-01).** Done: the explicit `init --omp-mode project` opt-in through init, update, doctor, status, uninstall and recovery; the OMP-only file set with one owner per installed path, checked by the distribution check; dry-run conflict reporting; default `init` unchanged.
+
+Deferred:
+
+- Root identity and allowed override keys in the project declaration (Slice 2).
+- Native rules and config defaults, and the per-gate comparison against the private source. They are not copied here because this repository is public.
+- An `install.sh` flag.
+- Global migration.
+
+Slices 3 and 5 are parked: there is no supported pre-display interception. `/greenlight` is delivered by the merged `dfwsc-greenlight` skill, with handoffs saved in `.dfwsc/handoffs/`.
+
 ### Slice 2 — Effective configuration and gate isolation
 
 Implement root launch resolution, project-vs-global precedence, named override allowlisting, strict-personal-policy preservation, and duplicate-gate detection. Ensure MCP, credentials, model choices, unrelated repositories, other clients, and user defaults are byte-for-byte untouched. **Checks:** global-only, project-only, both active, nested launch, sibling worktree, nested repository, conflicting owner, stricter personal policy, and MCP/model/credential isolation fixtures.

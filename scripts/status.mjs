@@ -5,6 +5,7 @@ import { loadConfig } from '../templates/.dfwsc/hooks/lib/config.mjs';
 import { receiptStatus, evidencePath } from '../templates/.dfwsc/hooks/lib/evidence.mjs';
 import { verificationStatus } from '../templates/.dfwsc/hooks/lib/git.mjs';
 import { recoveryStatus } from './recovery.mjs';
+import { manifestMode } from './distribution-contract.mjs';
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const manifestName = '.dfwsc/install-manifest.json';
@@ -16,9 +17,9 @@ function git(directory, args) {
 function ownedManifest(directory) {
   try {
     const manifest = JSON.parse(readFileSync(join(directory, manifestName), 'utf8').replace(/^﻿/, ''));
-    return manifest?.owner === 'dfwsc-stack';
+    return manifest?.owner === 'dfwsc-stack' ? manifest : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -56,6 +57,7 @@ function safeStatus(target) {
   // HEAD moving while the records were checked would pair them with the wrong commit.
   const after = git(root, ['rev-parse', '--verify', 'HEAD']);
   if (after.status !== 0 || after.stdout.trim() !== head.stdout.trim()) throw new Error('HEAD changed while the records were being checked; run status again.');
+  const manifest = configPath ? ownedManifest(dirname(dirname(configPath))) : null;
   return {
     ok: true,
     command: 'status',
@@ -63,7 +65,8 @@ function safeStatus(target) {
     stackVersion: version,
     target: root,
     head: head.stdout.trim(),
-    installed: configPath ? ownedManifest(dirname(dirname(configPath))) : false,
+    installed: Boolean(manifest),
+    ...(manifestMode(manifest) === 'omp-project' ? { ompMode: 'project' } : {}),
     configPath,
     gates: {
       verificationBeforePush: safety?.requireVerificationBeforePush === true,
