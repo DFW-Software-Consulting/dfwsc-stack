@@ -18,12 +18,14 @@ checkpoints, handoffs and interrupted work.
 1. **Frame the outcome.** Restate the requested behavior, constraints, and observable acceptance criteria. Ask only about a consequential unknown.
 2. **Understand the project.** Load the `dfwsc-context` skill. Read applicable `AGENTS.md`, project guides, affected code, tests, and current diff before editing.
 3. **Assess risk.** Load `dfwsc-impact` before substantive implementation. Trace indirect consumers, legacy data and concurrency, not just imports. Treat authentication, authorization, payments, billing, migrations, destructive operations, public APIs, infrastructure, and secrets as high risk.
-4. **Design and make the smallest coherent change.** Use `dfwsc-design` for substantive state, data-shape, interface or cross-component changes; keep a narrow repair proportional. Follow existing boundaries and naming. Fix root causes, preserve unrelated behavior, and avoid speculative cleanup.
-5. **Prove behavior.** Add or update tests when behavior changes. A bug fix should have evidence that would fail before the fix when practical.
-6. **Verify.** Load the `dfwsc-verify` skill and run the narrowest relevant checks, then the configured broader checks. These checks are delivery evidence, not the shipping stamp.
-7. **Review.** For high-risk or cross-boundary changes, load `dfwsc-review` and use `dfwsc-reviewer` when available. If the reviewer is installed but cannot be launched from where you are, hand the review to your coordinator rather than skipping it. Resolve findings with evidence.
-8. **Hand off.** Lead with the result. Name files changed, checks run and their status, and remaining uncertainty or manual follow-up.
-9. **Ship, only when the user asks.** Load `dfwsc-ship` (`/dfwsc/ship` where command routing supports it, or "ship this").
+4. **Design.** Use `dfwsc-design` for substantive state, data-shape, interface or cross-component changes; keep a narrow repair proportional.
+5. **Challenge high-risk plans.** Only for work step 3 classed as high risk, before the first project edit: give `dfwsc-reviewer` the plan, acceptance criteria and impact table, without arguing for the plan. Ask it to attack the requirements and premise, affected consumers, and edge cases (old data, repeats, concurrency, empty input, unauthorized access); to look for gaps in the impact table, not rebuild it; to back each finding with evidence or label it hypothetical; and to list dismissed concerns with reasons. Resolve each finding, or have the user accept it, before building. If you cannot launch the reviewer from where you are, hand the challenge to your coordinator and wait. If no reviewer is available at all, do the same pass yourself, say it was not independent, and get the user's go-ahead before editing. If work proves high risk after editing began, stop and challenge first.
+6. **Make the smallest coherent change.** Follow existing boundaries and naming. Fix root causes, preserve unrelated behavior, and avoid speculative cleanup.
+7. **Prove behavior.** Add or update tests when behavior changes. A bug fix should have evidence that would fail before the fix when practical.
+8. **Verify.** Load the `dfwsc-verify` skill and run the narrowest relevant checks, then the configured broader checks. These checks are delivery evidence, not the shipping stamp.
+9. **Review.** For high-risk or cross-boundary changes, load `dfwsc-review` and use `dfwsc-reviewer` when available. If the reviewer is installed but cannot be launched from where you are, hand the review to your coordinator rather than skipping it. Resolve findings with evidence.
+10. **Hand off.** Lead with the result. Name files changed, checks run and their status, and remaining uncertainty or manual follow-up.
+11. **Ship, only when the user asks.** Load `dfwsc-ship` (`/dfwsc/ship` where command routing supports it, or "ship this").
 
 ## Rules
 

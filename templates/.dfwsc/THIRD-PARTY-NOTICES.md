@@ -10,6 +10,7 @@ Diagnosis, conflict-resolution and issue-drafting guidance also acknowledge Matt
 (https://github.com/mattpocock/skills), credited by Craft.
 DFWSC implementations and portable wording are independently scoped adaptations.
 Frontend journey and resume/handoff guidance uses the same adaptation credit.
+The delivery skill's plan challenge also adapts ideas directly from CYC Stack 0.11.0 (`cyc-challenge`).
 
 ## MIT License
 
