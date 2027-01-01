@@ -393,8 +393,15 @@ test('dfwsc-ship undoes a ready pull request before any early not-ready stop', (
 });
 
 test('dfwsc-converge undoes a ready pull request before any early not-ready stop', () => {
-  const rule = step('dfwsc-converge', 1);
-  assert.match(rule, /Before any not-ready stop before step 5[^.]*valid finding whose fix is not authorized[^.]*once `pr-draft status` has been read[^.]*not a draft[^.]*apply step 5's undo rule[^.]*unknown ownership still asks first[^.]*give no merge command/);
+  const rule = section('dfwsc-converge', 'Draft state');
+  assert.match(rule, /Before every not-ready stop, including a "Before acting" handoff \(dirty unrelated work, a conflict needing a product decision, missing push permission\)/);
+  assert.match(rule, /valid finding whose fix is not authorized/);
+  assert.match(rule, /run `pr-draft status` first if it has not been read[^.]*not a draft[^.]*apply step 5's undo rule[^.]*unknown ownership still asks first[^.]*give no merge command/);
+  assert.match(rule, /without checking out or touching the dirty tree/);
+  assert.match(rule, /closed pull request[^.]*missing `pr-draft` capability[^.]*`failed` or `unknown`[^.]*drafts unsupported[^.]*already said no/);
+  assert.match(rule, /still pending[^.]*not created yet[^.]*not a reason to undo/);
+  assert.match(section('dfwsc-converge', 'Before acting'), /"Draft state"/);
+  assert.doesNotMatch(step('dfwsc-converge', 1), /not-ready stop/);
 });
 
 test('both skills block re-promotion only for a head this run promoted', () => {
