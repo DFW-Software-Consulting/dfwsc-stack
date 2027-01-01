@@ -27,6 +27,18 @@ checkpoints, handoffs and interrupted work.
 10. **Hand off.** Lead with the result. Name files changed, checks run and their status, and remaining uncertainty or manual follow-up.
 11. **Ship, only when the user asks.** Load `dfwsc-ship` (`/dfwsc/ship` where command routing supports it, or "ship this").
 
+## Corrections
+
+When the user says the result is wrong ("that's not it"), before editing again:
+
+1. Quote what they said was wrong.
+2. Name the acceptance criterion that was missing or misread, as something you can observe, and add it to the list. Keep the earlier criteria unless the user drops them.
+3. Fix it, then recheck the new and earlier criteria. The next handoff shows the result for each.
+
+After two misses on the same point, stop and ask one focused question instead of guessing again.
+A correction does not widen the scope beyond what the user asked for, or grant new permission.
+If the fix changes a challenged high-risk plan, challenge the changed part first.
+
 ## Rules
 
 - Do not commit, push, deploy or publish unless the user explicitly requests it (asking to ship counts; see `dfwsc-ship`). Do not migrate shared data or mutate external services without an explicit request.
