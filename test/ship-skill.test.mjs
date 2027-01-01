@@ -132,6 +132,11 @@ test('dfwsc-ship pushes with -u and never merges', () => {
   assert.match(text, /Never merge/);
 });
 
+test('dfwsc-ship ends a ready report with the merge command for the user to run', () => {
+  const text = read('dfwsc-ship');
+  assert.match(text, /^9\. \*\*Report\.\*\*[^\n]*`gh pr merge <number> --repo <owner>\/<repo>`[^\n]*the user/m);
+});
+
 test('dfwsc commit rule does not contradict shipping', () => {
   assert.match(read('dfwsc'), /asking to ship counts/);
 });
