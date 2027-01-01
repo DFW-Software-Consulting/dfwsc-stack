@@ -88,7 +88,9 @@ worktree or create a fresh isolated one for this task.
 Publish replies or thread resolutions only if explicitly authorized. Recheck
 after any additional push. Report PR URL, exact head, readiness JSON, check
 results, open/out-of-scope findings and consumed rounds. `ready: true` is a
-snapshot, not a guarantee every hosting policy is satisfied.
+snapshot, not a guarantee every hosting policy is satisfied. When the PR is ready,
+end with `gh pr merge <number> --repo <owner>/<repo>`, filled in, for the user to
+run in their own terminal; the safety gates deny merges by an agent.
 
 Never merge, enable auto-merge, deploy, weaken checks, bypass hooks, start an
 unlimited loop or hold a session with a Stop watch. A blocked result is not ready.

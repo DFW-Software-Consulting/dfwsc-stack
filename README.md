@@ -396,6 +396,7 @@ added, updated, or removed. OMP uses files in `.omp/` and needs no settings merg
 | Gate | OpenCode | Codex | Claude Code (CLI and desktop) | OMP |
 | --- | --- | --- | --- | --- |
 | Destructive Git, force push, hook bypass, push to the default branch (`main`/`master`, the remote's default, `safety.protectedBranches`), `push --all`/`--mirror` | blocks | blocks (Bash) | blocks (Bash) | blocks (agent `bash`) |
+| Pull request merge (`gh pr merge`, GitHub API merge and auto-merge calls); always on | blocks | blocks (Bash) | blocks (Bash) | blocks (agent `bash`) |
 | Verification stamp before push or PR | blocks | blocks (Bash) | blocks (Bash) | blocks (agent `bash`) |
 | Linked-worktree requirement (opt-in) | blocks | blocks (Bash, `apply_patch`) | blocks (Bash, edit tools) | blocks (agent `bash` and supported local edit calls) |
 | Public Git text, shared database, subagent, read limits (opt-in) | blocks | blocks (Bash, `Agent`, MCP); no read tool | blocks (Bash, `Agent`/`Task`, MCP, `Read`) | blocks public Git text in `bash`, SQL tools, `task`, and `read` |
@@ -590,6 +591,8 @@ The gates guard against agent mistakes and common wrappers, not deliberate obfus
 - OpenCode reviewer policy: `npm run check` evaluates only the shipped agent file using the documented V2 rule order. It does not model global or project rules, `agents.dfwsc-reviewer` overlays, policies, or saved approvals, and has not been confirmed against a running OpenCode. Observe the loaded agent before relying on it.
 - OpenCode reviewer secrets: the `.env` rules apply to `read` only. The V2 docs check `grep` against its search pattern, not the files searched, and `glob` lists file names, so these rules may not keep `.env` contents or names out of search results (not yet confirmed at runtime). Other credential files (keys, `*.pem`, service account JSON) are readable. The reviewer is not a secret-handling boundary.
 - OpenCode reviewer reach: `external_directory` is denied, so the reviewer may be unable to read paths outside the session's location and its worktree (for example the main worktree's `.dfwsc/config.json` when working in a linked worktree). It cannot run `git`, so the coordinator must supply diffs, check output, and PR metadata. Whether this leaves enough access for real reviews has not been confirmed at runtime.
+
+- Pull request merges: the gate denies `gh pr merge` (except `--help` and `--disable-auto`), GitHub API writes to a pull request or branch merge endpoint, and the merge, auto-merge and merge-queue GraphQL mutations, through `gh api`, `curl` or `wget`. No setting turns it off; a person merges. It does not see merges made in the browser, through MCP or other non-shell GitHub tools, by auto-merge already configured on GitHub, in script files, through `gh` aliases or Git aliases, with a GraphQL query or body held in a shell variable or read from a file or a pipe, to a fully dynamic URL or a `curl`/`wget` URL whose host is a variable, by commands run inside a container (`docker exec ... curl ...`), through `git rebase -x`, or by other HTTP clients. A script the parser cannot read (a dynamic `bash -c` or `eval`, a pipe into a shell) is judged by its text, so it can be denied for only reading or naming a merge.
 
 <!-- Known limits: add further items to the list above. -->
 

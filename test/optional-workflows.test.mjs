@@ -19,6 +19,7 @@ test('optional workflows install portably without publishing or overwriting loca
   const converge = readFileSync(join(root, '.opencode/skills/dfwsc-converge/SKILL.md'), 'utf8');
   assert.match(converge, /two fix\n   rounds in total/);
   assert.match(converge, /Never merge/);
+  assert.match(converge, /`gh pr merge <number> --repo <owner>\/<repo>`[^.]*the user/);
   assert.match(converge, /even when no fixes were needed/);
   assert.match(converge, /posting\/amending the single review comment/);
   const issue = readFileSync(join(root, '.opencode/skills/dfwsc-issues/SKILL.md'), 'utf8');
