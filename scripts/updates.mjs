@@ -7,6 +7,7 @@ import { constants as osConstants, homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildBundle, digest, RELEASE_ASSET, RELEASE_REPOSITORY, validateBundle } from './release-bundle.mjs';
+import { manifestMode } from './distribution-contract.mjs';
 
 const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
 const hosts = ['opencode', 'claude', 'codex', 'omp'];
@@ -395,7 +396,7 @@ export function projectNotice(cwd, installedVersion) {
     const info = lstatSync(manifest);
     if (!info.isFile() || info.size > 1024 * 1024) return null;
     const value = readJson(manifest);
-    if (value.owner !== 'dfwsc-stack' || value.schemaVersion !== 1) return null;
+    if (value.owner !== 'dfwsc-stack' || !manifestMode(value)) return null;
     if (!newerVersion(installedVersion, value.version)) return null;
     return `[dfwsc-stack] This project uses stack ${value.version}; ${installedVersion} is installed. `
       + 'To apply it, run dfwsc-stack init in a worktree or branch and commit the result.';

@@ -59,3 +59,30 @@ export function isManagedTemplatePath(name) {
   return typeof name === 'string' && !name.includes('\\') && name.split('/').every(part => part && part !== '.' && part !== '..')
     && /^(?:\.dfwsc\/(?:hooks\/.+|config\.json|install-manifest\.json|THIRD-PARTY-NOTICES\.md)|\.(?:opencode|claude|agents|omp)\/skills\/dfwsc(?:-[a-z-]+)?\/.+|\.opencode\/(?:plugins\/dfwsc-safety\/.+|commands\/dfwsc\.md|agents\/dfwsc-reviewer\.md)|\.omp\/(?:commands\/dfwsc\.md|agents\/dfwsc-reviewer\.md|extensions\/dfwsc-safety\.js)|\.claude\/(?:agents\/dfwsc-reviewer\.md|settings\.json)|\.codex\/(?:agents\/dfwsc-reviewer\.toml|hooks\.json)|opencode\.json)$/.test(name);
 }
+
+const TEMPLATE_OWNERS = { '.claude': 'claude', '.codex': 'codex', '.dfwsc': 'dfwsc', '.omp': 'omp', '.opencode': 'opencode' };
+const OMP_PROJECT_TEMPLATES = /^(?:\.omp\/|\.dfwsc\/(?:hooks\/lib\/|THIRD-PARTY-NOTICES\.md$))/;
+
+/** Installed files for template names (relative to templates/), in installation order. */
+export function inventory(names) {
+  const entries = [];
+  const copies = [];
+  const add = (list, path, source, owner, ompProject) => list.push({ path, source, owner, modes: ompProject ? ['full', 'omp-project'] : ['full'] });
+  for (const source of names) {
+    const owner = TEMPLATE_OWNERS[source.split('/')[0]];
+    if (!owner) continue;
+    add(entries, source, source, owner, OMP_PROJECT_TEMPLATES.test(source));
+    const skill = source.match(/^\.opencode\/skills\/(.+)$/);
+    if (!skill) continue;
+    for (const host of ['.claude', '.agents', '.omp']) add(copies, `${host}/skills/${skill[1]}`, source, owner, host === '.omp');
+  }
+  return [...entries, ...copies];
+}
+
+/** The one reader of an installation manifest's mode: 'full', 'omp-project', or null when invalid. */
+export function manifestMode(manifest) {
+  if (manifest?.schemaVersion === 1) return Object.hasOwn(manifest, 'mode') ? null : 'full';
+  if (manifest?.schemaVersion !== 2 || manifest.mode !== 'omp-project') return null;
+  if (Object.hasOwn(manifest, 'merged') || Object.hasOwn(manifest, 'opencode')) return null;
+  return Object.keys(manifest.files ?? {}).every(name => /^\.(?:omp|dfwsc)\//.test(name)) ? 'omp-project' : null;
+}

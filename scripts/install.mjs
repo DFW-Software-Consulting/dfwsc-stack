@@ -18,6 +18,8 @@ import { atomicEvidence, evidencePath, sourceIdentity } from '../templates/.dfws
 import { runCheck } from './check-runner.mjs';
 import { applyTransaction, managedName, needsAttention, recoveryStatus, withInstallerLock } from './recovery.mjs';
 import { activationStatus } from './activation.mjs';
+import { inventory, manifestMode } from './distribution-contract.mjs';
+import { repositoryVariables } from './status.mjs';
 import {
   CODEX_TRUST_NOTICE,
   HOSTS,
@@ -192,7 +194,7 @@ function loadManifest(root) {
   const content = read(root, manifestName);
   if (!content) return null;
   const manifest = parseJson(content, manifestName);
-  if (manifest.schemaVersion !== 1 || manifest.owner !== 'dfwsc-stack' || !manifest.files) {
+  if (!manifestMode(manifest) || manifest.owner !== 'dfwsc-stack' || !manifest.files) {
     throw new Error('Invalid DFWSC Stack installation manifest.');
   }
   if (typeof manifest.files !== 'object' || Array.isArray(manifest.files) || Object.entries(manifest.files).some(([name, digest]) => !managedName(name) || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest))) {
@@ -204,6 +206,55 @@ function loadManifest(root) {
   if (manifest.opencode?.created !== undefined && (!Array.isArray(manifest.opencode.created) || manifest.opencode.created.some(key => !['automations', 'tools', 'tools.execute'].includes(key)))) throw new Error('Invalid OpenCode ownership metadata.');
   return manifest;
 }
+
+/** Top level of the worktree holding `root`, ignoring inherited repository variables; null outside Git. */
+function worktreeTop(root) {
+  const env = { ...process.env };
+  for (const name of repositoryVariables) delete env[name];
+  const out = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, env, encoding: 'utf8', timeout: 10_000, windowsHide: true });
+  return out.status === 0 && out.stdout.trim() ? realpathSync.native(out.stdout.trim()) : null;
+}
+
+/** True when `root` or an ancestor has a `.git` entry, whether or not Git can read it. */
+function underGitEntry(root) {
+  for (let current = root; ; current = dirname(current)) {
+    try { lstatSync(join(current, '.git')); return true; } catch (error) { if (error.code !== 'ENOENT') return true; }
+    if (dirname(current) === current) return false;
+  }
+}
+
+/** The mode this init runs in. Throws, before any project file changes, when the request cannot be honoured. */
+function initMode(root, previous, ompMode) {
+  if (ompMode !== undefined && ompMode !== 'project') throw new Error('--omp-mode accepts only the value "project".');
+  const previousMode = previous && manifestMode(previous);
+  if (ompMode && previousMode === 'full') {
+    throw new Error('This project has a full DFWSC Stack install; no project files changed. Run "dfwsc-stack uninstall" first, then "dfwsc-stack init --omp-mode project".');
+  }
+  const ompOnly = Boolean(ompMode) || previousMode === 'omp-project';
+  const top = worktreeTop(root);
+  // Installing below an unconfirmed root would leave gates that never load.
+  if (!top && ompOnly && underGitEntry(root)) {
+    throw new Error('Git could not confirm the worktree root; no project files changed. Check that Git runs in the target, then retry.');
+  }
+  if (!top || top === realpathSync.native(root)) return ompOnly;
+  // A plain init below an OMP-only root would otherwise add a second, full install.
+  let topMode = null;
+  // An unreadable or invalid manifest above the target leaves subdirectory installs as they were.
+  try { topMode = manifestMode(loadManifest(top)); } catch { /* not an OMP-only root */ }
+  // A subdirectory that already has its own full install stays updatable.
+  if (ompOnly || (topMode === 'omp-project' && previousMode !== 'full')) {
+    throw new Error(`An OMP-only install belongs at the worktree root; no project files changed. Use --target ${top}`);
+  }
+  return ompOnly;
+}
+
+/** True when the config limits the completion gate to hosts that leave out `host`. */
+function completionOmits(config, host) {
+  const hosts = config?.safety?.completion?.hosts;
+  return Array.isArray(hosts) && !hosts.includes(host);
+}
+
+const ompGateFix = `safety.completion is enabled but no completion gate runs: add "omp" to safety.completion.hosts in ${configName}, e.g. "hosts": ["omp"].`;
 
 function detectChecks(root) {
   const checks = new Map();
@@ -246,11 +297,11 @@ function apply(root, operations) {
   return applyTransaction(root, operations);
 }
 
-export function installProject(target, { dryRun = false } = {}) {
-  if (dryRun) return installUnlocked(target, { dryRun });
-  return withInstallerLock(target, () => installUnlocked(target, { dryRun }));
+export function installProject(target, { dryRun = false, ompMode } = {}) {
+  if (dryRun) return installUnlocked(target, { dryRun, ompMode });
+  return withInstallerLock(target, () => installUnlocked(target, { dryRun, ompMode }));
 }
-function installUnlocked(target, { dryRun = false } = {}) {
+function installUnlocked(target, { dryRun = false, ompMode } = {}) {
   let root = resolve(target);
   const result = { ok: true, action: 'init', dryRun, projectRoot: root, changes: [], conflicts: [], warnings: [] };
 
@@ -258,9 +309,12 @@ function installUnlocked(target, { dryRun = false } = {}) {
     root = project(target);
     result.projectRoot = root;
     const previous = loadManifest(root);
+    const ompOnly = initMode(root, previous, ompMode);
+    if (ompOnly) result.ompMode = 'project';
     const width = prettierWidth(root);
     let existingConfig = read(root, configName);
     let delegationMigration = null;
+    let parsedConfig = null;
     if (existingConfig) {
       delegationMigration = migrateDelegationConfig({ path: resolve(root, configName), expectedHash: hash(existingConfig), write: false });
       if (!delegationMigration.ok) result.warnings.push(`Delegation migration refused: ${delegationMigration.reason}`);
@@ -269,21 +323,19 @@ function installUnlocked(target, { dryRun = false } = {}) {
         if (delegationMigration.changed) existingConfig = Buffer.from(delegationMigration.content);
       }
       try {
-        result.config = validateConfig(parseJson(existingConfig, configName));
+        parsedConfig = parseJson(existingConfig, configName);
+        result.config = validateConfig(parsedConfig);
       } catch (error) {
         result.config = { valid: false, ready: false, errors: [error.message], warnings: [] };
       }
       result.warnings.push(...result.config.errors, ...result.config.warnings);
       if (!result.config.ready) result.warnings.push('Existing config preserved; verification is unconfigured or invalid. Run doctor and correct it manually.');
     }
-    const desired = new Map(walk(templatesRoot));
-    for (const [name, content] of [...desired]) {
-      const match = name.match(/^\.opencode\/skills\/(.+)$/);
-      if (!match) continue;
-      desired.set(`.claude/skills/${match[1]}`, content);
-      desired.set(`.agents/skills/${match[1]}`, content);
-      desired.set(`.omp/skills/${match[1]}`, content);
-    }
+    const templates = new Map(walk(templatesRoot));
+    const mode = ompOnly ? 'omp-project' : 'full';
+    const desired = new Map(inventory([...templates.keys()])
+      .filter(entry => entry.modes.includes(mode))
+      .map(entry => [entry.path, templates.get(entry.source)]));
 
     if (!read(root, configName)) {
       desired.set(configName, json({
@@ -294,12 +346,14 @@ function installUnlocked(target, { dryRun = false } = {}) {
           requireVerificationBeforePush: true,
           secrets: { enabled: true },
           pr: { enabled: true },
-          completion: { enabled: true, hosts: ['claude'] },
+          completion: { enabled: true, hosts: [ompOnly ? 'omp' : 'claude'] },
         },
       }, width));
     }
 
-    const next = { schemaVersion: 1, owner: 'dfwsc-stack', version, files: {} };
+    const next = ompOnly
+      ? { schemaVersion: 2, owner: 'dfwsc-stack', version, mode: 'omp-project', files: {} }
+      : { schemaVersion: 1, owner: 'dfwsc-stack', version, files: {} };
     const operations = [];
 
     for (const [name, content] of desired) {
@@ -336,7 +390,7 @@ function installUnlocked(target, { dryRun = false } = {}) {
     // Host hook files are merged, never owned: only our entries are added or updated.
     const merged = {};
     const hostErrors = [];
-    for (const [host, { path }] of Object.entries(HOSTS)) {
+    for (const [host, { path }] of ompOnly ? [] : Object.entries(HOSTS)) {
       const { content: current, symlink } = readHost(root, path);
       const outcome = symlink
         ? { ok: false, reason: `${path} is a symlink (or sits under one); DFWSC does not write through symlinks. Add the hooks by hand or replace it with a regular file, then re-run init.` }
@@ -362,14 +416,14 @@ function installUnlocked(target, { dryRun = false } = {}) {
     };
     let ocBlocked = false;
     let ocRecord = null;
-    for (const path of [OPENCODE_OTHER_CONFIGS.jsonc, OPENCODE_OTHER_CONFIGS.dotted]) {
+    for (const path of ompOnly ? [] : [OPENCODE_OTHER_CONFIGS.jsonc, OPENCODE_OTHER_CONFIGS.dotted]) {
       const { content, symlink } = readHost(root, path);
       const text = symlink ? followSymlink(root, path) : content?.toString('utf8');
       if (!symlink && !content) continue;
       const outcome = path === OPENCODE_OTHER_CONFIGS.jsonc ? openCodeJsoncConflict(path) : checkOpenCodeConfig(text, path);
       if (!outcome.ok) { ocBlocked = true; ocConflict(path, outcome.reason); }
     }
-    if (!ocBlocked) {
+    if (!ompOnly && !ocBlocked) {
       const { content: current, symlink } = readHost(root, OPENCODE_CONFIG);
       const outcome = symlink
         ? { ok: false, reason: `${OPENCODE_CONFIG} is a symlink (or sits under one); DFWSC does not write through symlinks. Set "automations": false and "tools": {"execute": false} by hand, then re-run init. The execute/automation bypass stays open until then.` }
@@ -390,8 +444,13 @@ function installUnlocked(target, { dryRun = false } = {}) {
     if (!previous || !isDeepStrictEqual(previous, next)) {
       operations.push({ path: manifestName, content: json(next, width) });
     }
-    result.warnings.push(CODEX_TRUST_NOTICE);
-    result.warnings.push('Commit opencode.json with the other installed files: linked worktrees only get it from Git. OpenCode Code Mode (execute) is disabled by design.');
+    if (ompOnly) {
+      if (parsedConfig?.safety?.completion?.enabled === true && completionOmits(parsedConfig, 'omp')) result.warnings.push(ompGateFix);
+      result.warnings.push('Commit the installed files (other clones and linked worktrees only get them from Git), then launch `omp` from the repository root: started anywhere else it loads no gates and shows no warning.');
+    } else {
+      result.warnings.push(CODEX_TRUST_NOTICE);
+      result.warnings.push('Commit opencode.json with the other installed files: linked worktrees only get it from Git. OpenCode Code Mode (execute) is disabled by design.');
+    }
 
     const fileConflicts = result.conflicts.filter((conflict) => !conflict.host);
     result.ok = result.conflicts.length === 0;
@@ -427,6 +486,7 @@ export function doctorProject(target) {
     check('node', Number(process.versions.node.split('.')[0]) >= 20, process.versions.node);
     const manifest = loadManifest(root);
     check('manifest', Boolean(manifest), manifestName);
+    const ompOnly = Boolean(manifest) && manifestMode(manifest) === 'omp-project';
     try {
       const recovery = recoveryStatus(root);
       const attention = recovery.records.filter(needsAttention);
@@ -442,6 +502,10 @@ export function doctorProject(target) {
       validation.ready,
       [...validation.errors, ...validation.warnings, validation.ready ? configName : 'Verification is unconfigured or invalid.'].join('; '),
     );
+    if (ompOnly && parsedConfig?.safety?.completion?.enabled === true) {
+      const omitted = completionOmits(parsedConfig, 'omp');
+      check('omp completion gate', !omitted, omitted ? ompGateFix : 'Completion runs on OMP.');
+    }
     if (manifest) {
       const changed = Object.entries(manifest.files)
         .filter(([name, expected]) => {
@@ -462,7 +526,7 @@ export function doctorProject(target) {
         }
       }
     }
-    if (manifest) {
+    if (manifest && !ompOnly) {
       const entry = (status, detail) => { result.checks.push({ name: 'opencode config', ok: status === 'ok', status, detail }); if (status !== 'ok') result.ok = false; };
       const rootCfg = readHost(root, OPENCODE_CONFIG);
       let health = rootCfg.symlink ? { status: 'conflicting', detail: `${OPENCODE_CONFIG} is a symlink; not inspected` }
@@ -519,9 +583,10 @@ export function doctorProject(target) {
       }
     }
     check('dead hooks', dead.length === 0, dead.length
-      ? `${dead.join(', ')} still reference .dfwsc/hooks/dfwsc-hook.mjs, which is missing; delete those hook entries or re-run init`
+      ? `${dead.join(', ')} still reference .dfwsc/hooks/dfwsc-hook.mjs, which is missing; delete those hook entries${ompOnly ? '' : ' or re-run init'}`
       : 'No host hook points at a missing script.');
-    result.activation = Object.fromEntries(['claude', 'codex', 'opencode', 'omp'].map(host => [host, activationStatus(root, host)]));
+    const activationHosts = ompOnly ? ['omp'] : ['claude', 'codex', 'opencode', 'omp'];
+    result.activation = Object.fromEntries(activationHosts.map(host => [host, activationStatus(root, host)]));
   } catch (error) {
     check('inspection', false, error.message);
   }
@@ -657,6 +722,7 @@ function uninstallUnlocked(target, { dryRun = false } = {}) {
       return result;
     }
 
+    const ompOnly = manifestMode(manifest) === 'omp-project';
     const operations = [];
     for (const [name, expected] of Object.entries(manifest.files)) {
       if (name === configName) continue;
@@ -676,7 +742,8 @@ function uninstallUnlocked(target, { dryRun = false } = {}) {
     const emptyDirectories = [];
     const leftovers = [];
     const leave = (path, details) => details.forEach((detail) => leftovers.push({ path, detail }));
-    for (const [host, { path }] of Object.entries(HOSTS)) {
+    // An OMP-only install wrote no host file, so none is rewritten here.
+    for (const [host, { path }] of ompOnly ? [] : Object.entries(HOSTS)) {
       // Scan every host file, recorded or not: a user may have added our hook by hand after a conflicted install.
       const record = manifest.merged?.[path];
       const { content: current, symlink } = readHost(root, path);
@@ -745,6 +812,11 @@ function uninstallUnlocked(target, { dryRun = false } = {}) {
       }
     }
     result.warnings.push(`Preserved project-owned ${configName}.`);
+    if (ompOnly) {
+      let preserved = null;
+      try { preserved = parseJson(read(root, configName), configName); } catch { /* no readable config: nothing to warn about */ }
+      if (completionOmits(preserved, 'claude')) result.warnings.push(`${configName} is kept, and its safety.completion.hosts omits "claude": add it before a later full install, or the completion gate will not run on Claude Code.`);
+    }
   } catch (error) {
     result.ok = false;
     result.error = error.message;
