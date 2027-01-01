@@ -100,8 +100,10 @@ From a clone of this repository, run the installer against a specific repository
 Optional [frontend and handoff methods](docs/frontend-and-handoffs.md):
 use `dfwsc-frontend` for new pages/redesigns and `dfwsc-resume` for checkpoints
 and interrupted work. Neither requires permanent project documentation.
-On request, `dfwsc-resume` also saves a plan or paused work to the gitignored
+On request, `dfwsc-resume` also saves paused work to the gitignored
 `.dfwsc/handoffs/` in the primary checkout, [kept until you delete it](docs/frontend-and-handoffs.md#saved-handoffs).
+Ask to "greenlight" a plan settled in chat and `dfwsc-greenlight` saves it there as
+one full prompt for a fresh agent; it builds and publishes nothing.
 
 - **Claude Code:** run `/dfwsc <request>` or let Claude load the skill when the request matches.
 - **Codex:** mention `$dfwsc` in the request or select it through `/skills`.
