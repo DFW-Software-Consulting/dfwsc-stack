@@ -77,3 +77,25 @@ test('dfwsc turns a correction into a named acceptance criterion', () => {
     assert.ok(section.includes(phrase), `dfwsc corrections must say: ${phrase}`);
   }
 });
+
+test('dfwsc-diagnose searches a failure signature and keeps tried fixes before proposing a fix', () => {
+  const skill = readFileSync(new URL('../templates/.opencode/skills/dfwsc-diagnose/SKILL.md', import.meta.url), 'utf8').replace(/\s+/g, ' ');
+  const reproduce = skill.indexOf('Reproduce the actual reported symptom');
+  const search = skill.indexOf('Before proposing any fix');
+  const hypotheses = skill.indexOf('State up to three falsifiable hypotheses');
+  assert.ok(reproduce >= 0 && search > reproduce && hypotheses > search, 'Reproduce, search and hypotheses must appear in that order');
+  for (const phrase of [
+    '`<error type> | <message> | <file> <function>`',
+    'Leave out line numbers',
+    'Before proposing any fix',
+    'tell the user which fixes already failed',
+    'Tried and failed',
+    'After two failed fixes',
+    'after four',
+    "Keep the project ledger's own format",
+    'Write history only when authorized',
+    'never retain client data',
+  ]) {
+    assert.ok(skill.includes(phrase), `dfwsc-diagnose must say: ${phrase}`);
+  }
+});
