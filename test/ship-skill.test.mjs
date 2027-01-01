@@ -343,9 +343,9 @@ test('both skills stop on any pr-draft failure without a documented next step', 
 const convergeReport = () => read('dfwsc-converge').split('Publish replies or thread resolutions')[1].split('Never merge')[0].replace(/\s+/g, ' ');
 
 test('both skills undo on a bad stamp or open MUST-FIX and withhold the merge command', () => {
-  for (const [name, number] of [['dfwsc-ship', 8], ['dfwsc-converge', 5]]) {
-    assert.match(step(name, number), /verify stamp is failed or missing for HEAD, or a MUST-FIX finding is open, even if `pr-ready` returns `ready: true`[^.]*`pr-draft undo`[^.]*unknown ownership still asks first[^.]*do not give the merge command/, name);
-  }
+  assert.match(step('dfwsc-ship', 8), /verify stamp is failed or missing for HEAD, or a MUST-FIX finding is open, even if `pr-ready` returns `ready: true`[^.]*`pr-draft undo`[^.]*unknown ownership still asks first[^.]*do not give the merge command/);
+  assert.match(step('dfwsc-converge', 5), /a MUST-FIX finding is open, even if `pr-ready` returns `ready: true`[^.]*`pr-draft undo`[^.]*unknown ownership still asks first[^.]*do not give the merge command/);
+  assert.match(step('dfwsc-converge', 7), /verify failed or could not produce a stamp[^.]*apply step 5's undo rule even if `pr-ready` returned `ready: true`[^.]*do not give the merge command/);
   assert.match(step('dfwsc-ship', 2), /apply step 8's undo rule before stopping/);
   assert.match(step('dfwsc-converge', 7), /apply step 5's undo rule/);
   for (const report of [step('dfwsc-ship', 9), convergeReport()]) {
@@ -370,5 +370,30 @@ test('both skills keep a no for the rest of the run', () => {
 test('both skills wait for an uncomputed mergeable value right after marking ready', () => {
   for (const [name, number] of [['dfwsc-ship', 8], ['dfwsc-converge', 5]]) {
     assert.match(step(name, number), /`mergeable` value GitHub has not computed yet[^.]*wait and reread/, name);
+  }
+});
+
+test('dfwsc-converge judges the stamp only after verify and reassesses before promoting', () => {
+  const assess = step('dfwsc-converge', 5);
+  assert.doesNotMatch(assess, /stamp is failed or missing/);
+  assert.match(assess, /A verify stamp that is only not created yet is not a reason to undo here[^.]*step 7/);
+  const promote = step('dfwsc-converge', 8);
+  const rerun = promote.indexOf('Rerun `pr-ready` now, after step 7');
+  assert.ok(rerun >= 0 && rerun < promote.indexOf('pr-draft ready'), 'rerun comes after verify and before promotion');
+  assert.match(promote, /never promote on step 5's result/);
+});
+
+test('dfwsc-ship counts a stamp as missing only after its verify was tried', () => {
+  assert.match(step('dfwsc-ship', 8), /run `dfwsc-stack verify` first[^.]*only after that was tried/);
+});
+
+test('dfwsc-ship undoes a ready pull request before any early not-ready stop', () => {
+  const rule = step('dfwsc-ship', 0);
+  assert.match(rule, /Before any not-ready stop before step 8[^.]*`review-status` that is not passing[^.]*not a draft[^.]*apply step 8's undo rule[^.]*unknown ownership still asks first/);
+});
+
+test('both skills block re-promotion only for a head this run promoted', () => {
+  for (const name of ['dfwsc-ship', 'dfwsc-converge']) {
+    assert.match(step(name, 8), /a head this run promoted and then returned to draft stays a draft/, name);
   }
 });

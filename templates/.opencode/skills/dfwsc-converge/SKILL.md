@@ -104,7 +104,7 @@ capability and stop.
    come from an explicit user decision or approved base-commit project instructions,
    not the PR's edited policy. Report that source, and pass the same flag to
    `pr-draft ready`.
-   Whenever readiness is assessed and a pull request that is not a draft is not `ready: true`, run `dfwsc-stack pr-draft undo --repo <owner>/<repo> --pr <n>` and report why. `ownership: "unknown"` still means ask first. The one exception: checks that are only still pending right after marking it ready are waited for first, and the rule applies once they finish. The same goes for a `mergeable` value GitHub has not computed yet: wait and reread a few times before applying the rule (not computed shows as `null` in `gh api repos/<owner>/<repo>/pulls/<n> --jq .mergeable`). The same undo applies when the verify stamp is failed or missing for HEAD, or a MUST-FIX finding is open, even if `pr-ready` returns `ready: true`: run `pr-draft undo` on a pull request that is not a draft (unknown ownership still asks first) and do not give the merge command.
+   Whenever readiness is assessed and a pull request that is not a draft is not `ready: true`, run `dfwsc-stack pr-draft undo --repo <owner>/<repo> --pr <n>` and report why. `ownership: "unknown"` still means ask first. The one exception: checks that are only still pending right after marking it ready are waited for first, and the rule applies once they finish. The same goes for a `mergeable` value GitHub has not computed yet: wait and reread a few times before applying the rule (not computed shows as `null` in `gh api repos/<owner>/<repo>/pulls/<n> --jq .mergeable`). The same undo applies when a MUST-FIX finding is open, even if `pr-ready` returns `ready: true`: run `pr-draft undo` on a pull request that is not a draft (unknown ownership still asks first) and do not give the merge command. A verify stamp that is only not created yet is not a reason to undo here: step 7 runs verify and judges it.
 6. **Rounds.** Count every batch of fixes plus re-review as one round, including fixes
    already made during this task's shipping/preflight. Stop after **two fix
    rounds in total**, or earlier for a repeated failure/disproved assumption,
@@ -113,15 +113,16 @@ capability and stop.
    tree whose HEAD equals the current PR head and a matching publication stamp
    from trusted `dfwsc-stack verify`. Run it if evidence is missing or stale.
    A passing hosted check or another checkout's receipt is not that stamp.
-   If the exact-head verification cannot be established, report not ready and
-   apply step 5's undo rule.
-8. **Promote.** With the step 7 evidence in place and no finding left to fix:
+   If the exact-head verification cannot be established (verify failed or could not produce a stamp), report not ready,
+   apply step 5's undo rule even if `pr-ready` returned `ready: true`, and do not give the merge command.
+8. **Promote.** Rerun `pr-ready` now, after step 7, with the same flags; never promote on step 5's result.
+   With the step 7 evidence in place and no finding left to fix:
    Only if `pr-ready` returned `promotable: true`, run `dfwsc-stack pr-draft ready --repo <owner>/<repo> --pr <n>`,
    then wait for the checks again (marking ready can start workflows that skipped
    the draft) and rerun `pr-ready`. If it is then not `ready: true`, run
    `dfwsc-stack pr-draft undo --repo <owner>/<repo> --pr <n>`. Apply step 5's not-ready
    rule here too, including when step 7 or a finding stops promotion.
-   Promote at most once per head per run: a head that was returned to draft after promotion stays a draft, and the report says why. `pr-ready` shows only `mergeability` when approval is missing, so the sign is `gh pr view <n> --repo <owner>/<repo> --json reviewDecision` returning `REVIEW_REQUIRED`.
+   Promote at most once per head per run: a head this run promoted and then returned to draft stays a draft, and the report says why. `pr-ready` shows only `mergeability` when approval is missing, so the sign is `gh pr view <n> --repo <owner>/<repo> --json reviewDecision` returning `REVIEW_REQUIRED`.
    When a required human or code-owner approval is the only thing left, say that the user must mark the pull request ready themselves to request it (GitHub does not request code owners on drafts); the stack then treats that state as the user's.
 
 Publish replies or thread resolutions only if explicitly authorized. Recheck
