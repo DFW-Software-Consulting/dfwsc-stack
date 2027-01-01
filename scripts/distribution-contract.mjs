@@ -42,7 +42,8 @@ export const TEMPLATE_FILES = [
   'templates/.opencode/skills/dfwsc-prototype/SKILL.md', 'templates/.opencode/skills/dfwsc-resolve-conflicts/SKILL.md',
   'templates/.opencode/skills/dfwsc-resume/SKILL.md', 'templates/.opencode/skills/dfwsc-review-fixes/SKILL.md',
   'templates/.opencode/skills/dfwsc-review/SKILL.md', 'templates/.opencode/skills/dfwsc-ship/SKILL.md',
-  'templates/.opencode/skills/dfwsc-verify/SKILL.md', 'templates/.opencode/skills/dfwsc/SKILL.md',
+  'templates/.opencode/skills/dfwsc-verify/SKILL.md', 'templates/.opencode/skills/dfwsc-wrap/SKILL.md',
+  'templates/.opencode/skills/dfwsc/SKILL.md',
   'templates/.omp/commands/dfwsc.md', 'templates/.omp/agents/dfwsc-reviewer.md',
   'templates/.omp/extensions/dfwsc-safety.js',
 ];
