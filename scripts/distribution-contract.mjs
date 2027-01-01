@@ -36,6 +36,7 @@ export const TEMPLATE_FILES = [
   'templates/.opencode/skills/dfwsc-design/references/code-standards.md', 'templates/.opencode/skills/dfwsc-design/references/domain-design.md',
   'templates/.opencode/skills/dfwsc-design/references/failure-handling.md', 'templates/.opencode/skills/dfwsc-diagnose/SKILL.md',
   'templates/.opencode/skills/dfwsc-frontend/SKILL.md', 'templates/.opencode/skills/dfwsc-frontend/references/journey-checks.md',
+  'templates/.opencode/skills/dfwsc-greenlight/SKILL.md',
   'templates/.opencode/skills/dfwsc-impact/SKILL.md', 'templates/.opencode/skills/dfwsc-issues/SKILL.md',
   'templates/.opencode/skills/dfwsc-local-ci/SKILL.md', 'templates/.opencode/skills/dfwsc-preflight/SKILL.md',
   'templates/.opencode/skills/dfwsc-prototype/SKILL.md', 'templates/.opencode/skills/dfwsc-resolve-conflicts/SKILL.md',

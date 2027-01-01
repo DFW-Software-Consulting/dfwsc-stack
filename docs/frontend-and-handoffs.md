@@ -13,8 +13,11 @@ controller, Brain, session naming, permanent documentation or remote notificatio
 
 ## Saved handoffs
 
-On request only, `dfwsc-resume` saves an agreed plan ("hand off a plan") or
-paused work ("pause this work") for a new session:
+On request only, `dfwsc-greenlight` saves an agreed plan ("greenlight", "hand
+off a plan") and `dfwsc-resume` saves paused work ("pause this work") for a new
+session. A greenlight plan adds Steps, Repo rules, Open questions and Stop point
+to the required headings; the command does not enforce those four. Saving a plan
+does not approve building or publishing it.
 
 ```sh
 dfwsc-stack handoff save --kind plan|pause --name SLUG --from FILE [--target PATH]
@@ -40,7 +43,7 @@ dfwsc-stack handoff load --name ID [--target PATH]
 - `dfwsc-stack` must be on `PATH`; a project-only `install.sh` setup may not
   provide it.
 
-Both skills and the frontend checklist install identically across all supported
+These skills and the frontend checklist install identically across all supported
 hosts. Installation tests cover packaging, parity, links, customization protection
 and uninstall; they do not establish live host discovery, accessibility compliance
 or whether a model will follow the guidance on an unseen task.

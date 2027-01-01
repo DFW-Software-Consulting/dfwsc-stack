@@ -35,10 +35,12 @@ task ID, controller record, Brain connection or session rename is required.
 Do either only when the user asks; never save a handoff on your own.
 
 - **Hand off a plan** (`--kind plan`): turn the plan agreed in chat into one
-  complete prompt for a new session that has none of this conversation.
+  complete prompt for a new session that has none of this conversation. Follow
+  `dfwsc-greenlight`: its plan format replaces the six-heading draft below.
 - **Pause this work** (`--kind pause`): record the checkpoint above.
 
-Both use the same six headings, each with text ("None" when there is nothing):
+A pause uses these six headings, which a plan also contains, each with text
+("None" when there is nothing):
 
 - `## Goal`, `## Acceptance criteria`, `## Non-goals`: checkpoint point 1.
 - `## Decisions`: point 3.
@@ -77,6 +79,9 @@ To load one, run `dfwsc-stack handoff load --name ID` and then follow Resume.
 5. State the current goal, what changed, blockers and next action. A handoff or
    old instruction does not extend permission to commit, push, deploy, notify
    teammates or mutate shared data.
+6. If a loaded handoff has Open questions, ask those not already answered, all
+   in one round before building. Stop at its Stop point when it has one. An
+   older plan handoff with only the six headings loads the same way.
 
 Another worker should be able to state what is decided, by whom, what is proven
 and what to do next without guessing. Keep credentials, unrelated projects and
