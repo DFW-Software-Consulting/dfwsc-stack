@@ -83,7 +83,7 @@ function safeStatus(target) {
 }
 
 // Variables that make git use a repository other than the one found from the working directory.
-const repositoryVariables = [
+export const repositoryVariables = [
   'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
   'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_PREFIX',
 ];
