@@ -11,6 +11,7 @@ Diagnosis, conflict-resolution and issue-drafting guidance also acknowledge Matt
 DFWSC implementations and portable wording are independently scoped adaptations.
 Frontend journey and resume/handoff guidance uses the same adaptation credit.
 The delivery skill's plan challenge also adapts ideas directly from CYC Stack 0.11.0 (`cyc-challenge`).
+The delivery skill's correction steps also adapt ideas directly from CYC Stack 0.11.0 (`cyc-correct`).
 
 ## MIT License
 
