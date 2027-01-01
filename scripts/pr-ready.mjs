@@ -4,6 +4,8 @@ import { githubAttribution } from './attribution.mjs';
 const SHA = /^[a-f0-9]{40}$/;
 const PASS = new Set(['success', 'neutral', 'skipped']);
 const BOT = 'coderabbitai[bot]';
+const BOT_APP = 'coderabbitai';
+const BOT_STATUS = /^coderabbit(ai)?$/i;
 const MARKER = '<!-- dfwsc-review -->';
 
 function object(value, label) {
@@ -56,7 +58,9 @@ export function assessPullRequest({ pull, checks, statuses, required, reviews, c
   const failed = [], pending = [], skipped = [];
   if (pull.state !== 'open' || pull.merged === true) missing.push('open');
   if (pull.draft !== false) missing.push('draft');
-  if (pull.mergeable !== true || !['clean', 'has_hooks', 'unstable'].includes(pull.mergeable_state)) missing.push('mergeability');
+  // A mergeable draft can report the state "draft"; that alone is what `draft` above already says.
+  const draftState = pull.draft === true && pull.mergeable_state === 'draft';
+  if (pull.mergeable !== true || !(draftState || ['clean', 'has_hooks', 'unstable'].includes(pull.mergeable_state))) missing.push('mergeability');
 
   // Old attempts and legacy statuses must not override their newest observation.
   const newest = (rows, key) => {
@@ -70,28 +74,43 @@ export function assessPullRequest({ pull, checks, statuses, required, reviews, c
   // GitHub's filter=latest handles reruns within suites. Different suites can
   // legitimately share an app/name: every returned check must remain visible.
   statuses = newest(statuses, s => s.context);
+  // With the policy off, the bot's own checks are reported but only block when branch protection requires them.
+  const requires = (context, appId) => required.some(r => r.context === context && (r.appId === null || r.appId === appId));
+  const optionalCheck = c => coderabbit === 'off' && c.app.slug === BOT_APP && !requires(c.name, c.app.id);
+  const optionalStatus = s => coderabbit === 'off' && BOT_STATUS.test(s.context) && !requires(s.context, null);
+  let blocking = 0;
   for (const check of checks) {
-    if (check.status !== 'completed') pending.push(check.name);
-    else if (!PASS.has(check.conclusion)) failed.push(check.name);
-    else if (check.conclusion !== 'success') skipped.push(check.name);
+    const into = check.status !== 'completed' ? pending : !PASS.has(check.conclusion) ? failed : null;
+    if (into) {
+      into.push(check.name);
+      if (!optionalCheck(check)) blocking++;
+    } else if (check.conclusion !== 'success') skipped.push(check.name);
   }
   for (const status of statuses) {
-    if (status.state === 'pending') pending.push(status.context);
-    else if (status.state !== 'success') failed.push(status.context);
+    if (status.state === 'success') continue;
+    (status.state === 'pending' ? pending : failed).push(status.context);
+    if (!optionalStatus(status)) blocking++;
   }
   for (const requirement of required) {
     const matches = checks.filter(c => c.name === requirement.context
       && (requirement.appId === null || c.app.id === requirement.appId));
     const legacy = requirement.appId === null && statuses.some(s => s.context === requirement.context);
-    if (!matches.length && !legacy) pending.push(`${requirement.context} (required, not reported)`);
+    if (!matches.length && !legacy) {
+      pending.push(`${requirement.context} (required, not reported)`);
+      blocking++;
+    }
   }
-  if (!checks.length && !statuses.length) pending.push('(no checks reported)');
-  if (failed.length || pending.length) missing.push('ci');
+  if (checks.every(optionalCheck) && statuses.every(optionalStatus)) {
+    pending.push('(no checks reported)');
+    blocking++;
+  }
+  if (blocking) missing.push('ci');
   if (!reviewAtHead(comments, login, head)) missing.push('review');
   if (threads.some(t => !t.isResolved)) missing.push('review-threads');
   // A later APPROVED review can clear the same person's changes request, not another person's.
   const decisions = newest(reviews.filter(r => ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)), r => r.user.login);
-  if (decisions.some(r => r.state === 'CHANGES_REQUESTED')) missing.push('changes-requested');
+  // The bot's findings still block through their review threads.
+  if (decisions.some(r => r.state === 'CHANGES_REQUESTED' && !(coderabbit === 'off' && r.user.login === BOT))) missing.push('changes-requested');
   const active = coderabbit === 'required' || (coderabbit === 'auto' && (botConfigured
     || reviews.some(r => r.user.login === BOT) || comments.some(c => c.user?.login === BOT)
     || checks.some(c => c.app.slug === 'coderabbitai')
@@ -104,7 +123,7 @@ export function assessPullRequest({ pull, checks, statuses, required, reviews, c
   };
 }
 
-export function prReady({ repo, pr, cwd = process.cwd(), coderabbit = 'auto', deckId = null, run = args => request(args, cwd) }) {
+export function prReady({ repo, pr, cwd = process.cwd(), coderabbit = 'off', deckId = null, run = args => request(args, cwd) }) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo ?? '')) throw new Error('--repo must be OWNER/REPO.');
   if (!/^[1-9]\d*$/.test(String(pr ?? '')) || !Number.isSafeInteger(Number(pr))) throw new Error('--pr must be a positive safe integer.');
   if (!['auto', 'required', 'off'].includes(coderabbit)) throw new Error('--coderabbit must be auto, required or off.');
@@ -215,5 +234,7 @@ export function prReady({ repo, pr, cwd = process.cwd(), coderabbit = 'auto', de
     result.missing.push('pull-request-moved');
     result.ok = result.ready = false;
   }
-  return { ...result, rulesets, repo, pr: Number(pr) };
+  // Everything passes except the draft state, so marking the pull request ready is all that is left.
+  const promotable = result.missing.length === 1 && result.missing[0] === 'draft';
+  return { ...result, draft: pull.draft, promotable, rulesets, repo, pr: Number(pr) };
 }

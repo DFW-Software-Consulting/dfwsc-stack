@@ -41,6 +41,7 @@ them. Valid v1 checkpoints migrate only their redacted snapshot/stopped state;
 active/lease fields are never trusted. Pagination/truncation errors are
 unknown rather than silently ignored. It never captures raw external comment
 text, uses no network hook, performs no GitHub writes, and does not auto-merge.
+On a `head-changed` event, run `pr-draft status` and apply the draft rules below.
 After a resume, return to the same bounded convergence round (at most two fix
 rounds total); do not start an unbounded watcher loop. If the CLI capability is
 absent, report that and use a single manually bounded observation instead.
@@ -51,14 +52,36 @@ Confirm repository, PR number, base and head SHA, head branch, permissions and
 authorization for commits, pushes and posting/amending the single review comment.
 Without comment-publication authorization, return the review report unpublished
 and do not claim its hosted review condition is satisfied.
-A fork, draft, closed PR, dirty unrelated work,
+A draft is expected, not a blocker.
+A fork, closed PR, dirty unrelated work,
 conflict requiring a new product decision, or missing push permission is a
 blocked handoff. Do not check out over user changes. Reuse an existing authorized
 worktree or create a fresh isolated one for this task.
 
+## Draft state
+
+A pull request stays a draft until it is ready to merge, and `pr-draft` is the
+only way this workflow changes that. Require `ok:true` and `pr-draft` in
+`capabilities` from `dfwsc-stack capabilities`; otherwise report the missing
+capability and stop.
+
+- A state is the stack's only while `pr-draft status` reports `ownership: "stack"`.
+  On `ownership: "unknown"` (the user marked it ready or draft, or there is no
+  matching record, as in a new clone) ask the user before changing it. Add
+  `--confirmed` only after the user says yes. If the user says no, leave it as it
+  is, carry on, and report it.
+- When `outcome` is `failed` or `unknown`, stop and report it; run
+  `pr-draft status` before any retry.
+- When drafts are not supported (`draftsUnsupported: true`, or GitHub says so),
+  say so, skip every draft step and continue.
+- Pushes made outside the stack leave the pull request ready until the next ship
+  or converge run.
+
 ## Bounded rounds
 
-1. Read CI and reviews for the head. Use a background `gh pr checks <n> --watch`
+1. **Start.** Run `dfwsc-stack pr-draft status --repo <owner>/<repo> --pr <n>`.
+   If `headMoved` is true, the head changed after the stack marked it ready: run
+   `pr-draft undo` first. Read CI and reviews for the head. Use a background `gh pr checks <n> --watch`
    when supported; do not sleep-poll or rerun a failure until it turns green.
    Missing CI, rate limits, unavailable services and unrelated failures stay
    visible. Do not change project settings or request paid reviews.
@@ -68,27 +91,37 @@ worktree or create a fresh isolated one for this task.
 3. Fix only valid in-scope findings within the authorization. Run relevant checks,
    review independently where required, commit normal fix commits only when
    authorized, then run trusted `dfwsc-stack verify` on the clean HEAD.
-4. Before an authorized push, confirm the remote head still equals the last
+4. **Push.** Before an authorized push, confirm the remote head still equals the last
    head observed or pushed by this session. If another person moved it, stop.
+   Before pushing to a pull request that is not a draft, run `dfwsc-stack pr-draft undo --repo <owner>/<repo> --pr <n>`.
    Push normally, never amend/force-push, and refresh the single PR review comment.
-5. Run `dfwsc-stack pr-ready --repo <owner>/<repo> --pr <n>` at the latest head and inspect the canonical attribution record. Missing Deck/Craft metadata is explicitly unknown; conflicting, malformed, unavailable or stale attribution cannot authorize readiness.
-   Default to `--coderabbit auto`. An override (`required` or `off`) must come from
-   an explicit user decision or approved base-commit project instructions, not the
-   PR's edited policy. Report that source; never choose off to bypass review.
-6. Count every batch of fixes plus re-review as one round, including fixes
+5. **Assess.** Run `dfwsc-stack pr-ready --repo <owner>/<repo> --pr <n>` at the latest head and inspect the canonical attribution record. Missing Deck/Craft metadata is explicitly unknown; conflicting, malformed, unavailable or stale attribution cannot authorize readiness.
+   `--coderabbit off` is the default: the review bot never holds a pull request
+   back, but fix the findings it leaves and resolve their threads (only if
+   authorized; otherwise report them open). An override (`auto` or `required`) must
+   come from an explicit user decision or approved base-commit project instructions,
+   not the PR's edited policy. Report that source, and pass the same flag to
+   `pr-draft ready`.
+6. **Rounds.** Count every batch of fixes plus re-review as one round, including fixes
    already made during this task's shipping/preflight. Stop after **two fix
    rounds in total**, or earlier for a repeated failure/disproved assumption,
    denied hook, missing permission or consequential unknown.
-7. Before reporting ready, even when no fixes were needed, require a clean local
+7. **Evidence.** Before reporting ready, even when no fixes were needed, require a clean local
    tree whose HEAD equals the current PR head and a matching publication stamp
    from trusted `dfwsc-stack verify`. Run it if evidence is missing or stale.
    A passing hosted check or another checkout's receipt is not that stamp.
    If the exact-head verification cannot be established, report not ready.
+8. **Promote.** With the step 7 evidence in place and no finding left to fix:
+   Only if `pr-ready` returned `promotable: true`, run `dfwsc-stack pr-draft ready --repo <owner>/<repo> --pr <n>`,
+   then wait for the checks again (marking ready can start workflows that skipped
+   the draft) and rerun `pr-ready`. If it is then not `ready: true`, run
+   `dfwsc-stack pr-draft undo --repo <owner>/<repo> --pr <n>`.
 
 Publish replies or thread resolutions only if explicitly authorized. Recheck
 after any additional push. Report PR URL, exact head, readiness JSON, check
-results, open/out-of-scope findings and consumed rounds. `ready: true` is a
-snapshot, not a guarantee every hosting policy is satisfied. When the PR is ready,
+results, open/out-of-scope findings, consumed rounds, and whether the pull request
+is a draft or ready, and why. `ready: true` is a
+snapshot, not a guarantee every hosting policy is satisfied. Only when `pr-ready` returned `ready: true`,
 end with `gh pr merge <number> --repo <owner>/<repo>`, filled in, for the user to
 run in their own terminal; the safety gates deny merges by an agent.
 

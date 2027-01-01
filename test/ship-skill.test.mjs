@@ -240,3 +240,74 @@ test('portable skills and reviewer name no personal model, provider, agent, or m
     assert.doesNotMatch(text, /^\s*(?:model|provider|variant):/m);
   }
 });
+
+// One numbered step, or one "## " section, so a rule cannot pass from somewhere else in the file.
+const step = (name, number) => {
+  const found = read(name).match(new RegExp(`^${number}\\. \\*\\*[\\s\\S]*?(?=^\\d+\\. \\*\\*|^## |(?![\\s\\S]))`, 'm'));
+  assert.ok(found, `${name} step ${number}`);
+  return found[0].replace(/\s+/g, ' ');
+};
+const section = (name, title) => {
+  const found = read(name).split(/^## /m).find((part) => part.startsWith(`${title}\n`));
+  assert.ok(found, `${name} section ${title}`);
+  return found.replace(/\s+/g, ' ');
+};
+
+test('dfwsc-ship opens every pull request as a draft and records it, or says drafts are unsupported', () => {
+  const open = step('dfwsc-ship', 5);
+  assert.match(open, /`gh pr create --draft`/);
+  assert.match(open, /`dfwsc-stack pr-draft record --repo <owner>\/<repo> --pr <n>`/);
+  assert.match(open, /only for a pull request this run just created/);
+  assert.match(open, /If GitHub says drafts are not supported, say so, check with `gh pr list --head <branch> --state all[^`]*` that nothing was created, then run `gh pr create` without `--draft` and skip every draft step/);
+  assert.match(open, /Any other error stops/);
+});
+
+test('dfwsc-ship returns its ready pull request to draft at the start of a run and before every push', () => {
+  assert.match(step('dfwsc-ship', 0), /`pr-draft` in `capabilities`/);
+  assert.match(step('dfwsc-ship', 0), /`dfwsc-stack pr-draft status[^`]*`[^.]*\. If `headMoved` is true[^.]*`pr-draft undo`/);
+  assert.match(step('dfwsc-ship', 4), /Before pushing to an open pull request that is not a draft, run `dfwsc-stack pr-draft undo[^`]*`/);
+  assert.match(step('dfwsc-ship', 7), /step 4's draft rule applies to every push/);
+});
+
+test('dfwsc-ship asks before changing a draft state the stack did not set', () => {
+  const rules = section('dfwsc-ship', 'Draft state');
+  assert.match(rules, /`ownership: "unknown"`[^.]*ask the user before changing it/);
+  assert.match(rules, /Add `--confirmed` only after the user says yes/);
+  assert.match(rules, /If the user says no, leave it as it is, carry on, and report it/);
+  assert.match(rules, /`outcome` is `failed` or `unknown`[^.]*stop/);
+});
+
+test('dfwsc-ship marks ready only when promotable, rechecks, and reports the state', () => {
+  const readiness = step('dfwsc-ship', 8);
+  assert.match(readiness, /Only if it returns `promotable: true`[^.]*`dfwsc-stack pr-draft ready/);
+  assert.match(readiness, /wait for the checks again[^.]*rerun `pr-ready`/);
+  assert.match(readiness, /If it is then not `ready: true`, run `dfwsc-stack pr-draft undo/);
+  assert.match(readiness, /`--coderabbit off` is the default/);
+  assert.match(readiness, /resolve their threads/);
+  assert.doesNotMatch(readiness, /`--coderabbit auto` by default/);
+  const report = step('dfwsc-ship', 9);
+  assert.match(report, /whether the pull request is a draft or ready, and why/);
+  assert.match(report, /Only when `pr-ready` returned `ready: true`, end with `gh pr merge/);
+  assert.match(report, /deny merges by an agent/);
+});
+
+test('dfwsc-converge treats a draft as expected and drives its state the same way', () => {
+  assert.doesNotMatch(section('dfwsc-converge', 'Before acting'), /A fork, draft/);
+  assert.match(section('dfwsc-converge', 'Before acting'), /A draft is expected, not a blocker/);
+  const rules = section('dfwsc-converge', 'Draft state');
+  assert.match(rules, /`pr-draft` in `capabilities`/);
+  assert.match(rules, /`ownership: "unknown"`[^.]*ask the user before changing it/);
+  assert.match(rules, /Add `--confirmed` only after the user says yes/);
+  assert.match(rules, /If the user says no, leave it as it is, carry on, and report it/);
+  assert.match(rules, /`outcome` is `failed` or `unknown`[^.]*stop/);
+  assert.match(rules, /drafts are not supported[^.]*say so[^.]*skip every draft step/);
+  assert.match(step('dfwsc-converge', 1), /`dfwsc-stack pr-draft status[^`]*`[^.]*\. If `headMoved` is true[^.]*`pr-draft undo`/);
+  assert.match(step('dfwsc-converge', 4), /Before pushing to a pull request that is not a draft, run `dfwsc-stack pr-draft undo/);
+  assert.match(step('dfwsc-converge', 5), /`--coderabbit off` is the default/);
+  assert.match(step('dfwsc-converge', 5), /resolve their threads/);
+  const promote = step('dfwsc-converge', 8);
+  assert.match(promote, /Only if `pr-ready` returned `promotable: true`[^.]*`dfwsc-stack pr-draft ready/);
+  assert.match(promote, /wait for the checks again[^.]*rerun `pr-ready`/);
+  assert.match(promote, /If it is then not `ready: true`, run `dfwsc-stack pr-draft undo/);
+  assert.match(section('dfwsc-converge', 'Optional persistent observation'), /`head-changed`[^.]*`pr-draft status`/);
+});

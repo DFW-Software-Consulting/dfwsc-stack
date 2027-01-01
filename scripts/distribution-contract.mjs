@@ -49,7 +49,7 @@ export const RELEASE_REQUIRED_FILES = [
   ...RELEASE_ROOT_FILES, 'bin/dfwsc-stack.mjs', ...RELEASE_DOCUMENTS,
   'scripts/activation.mjs', 'scripts/attribution.mjs', 'scripts/build-release.mjs', 'scripts/check-distribution.mjs',
   'scripts/check-runner.mjs', 'scripts/distribution-contract.mjs', 'scripts/handoff.mjs', 'scripts/host-config.mjs', 'scripts/install.mjs',
-  'scripts/launcher.mjs', 'scripts/opencode-permissions.mjs', 'scripts/preflight.mjs', 'scripts/pr-ready.mjs',
+  'scripts/launcher.mjs', 'scripts/opencode-permissions.mjs', 'scripts/preflight.mjs', 'scripts/pr-draft.mjs', 'scripts/pr-ready.mjs',
   'scripts/recovery.mjs', 'scripts/release-bundle.mjs', 'scripts/status.mjs', 'scripts/updates.mjs', 'scripts/upstream-watch.mjs',
   'scripts/review-record.mjs', 'scripts/pr-watcher.mjs', ...TEMPLATE_FILES,
 ];

@@ -13,8 +13,9 @@ Approval rules are instructions, not machine-enforced consent.
 
 Convergence requires the `pr-ready` CLI capability delivered by the PR-readiness
 change. Use a trusted release that includes hosted PR readiness before invoking
-convergence. Older installed CLIs stop with a missing-capability report; they
-never fetch an update as a workaround.
+convergence. It also requires the `pr-draft` capability, because a pull request
+stays a draft until it is ready. Older installed CLIs stop with a
+missing-capability report; they never fetch an update as a workaround.
 
 Installation tests establish host-byte parity, idempotence and preservation of
 customized files. They do not execute a live conflict resolution, prototype
