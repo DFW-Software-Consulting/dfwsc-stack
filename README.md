@@ -100,6 +100,8 @@ From a clone of this repository, run the installer against a specific repository
 Optional [frontend and handoff methods](docs/frontend-and-handoffs.md):
 use `dfwsc-frontend` for new pages/redesigns and `dfwsc-resume` for checkpoints
 and interrupted work. Neither requires permanent project documentation.
+On request, `dfwsc-resume` also saves a plan or paused work to the gitignored
+`.dfwsc/handoffs/` in the primary checkout, [kept until you delete it](docs/frontend-and-handoffs.md#saved-handoffs).
 
 - **Claude Code:** run `/dfwsc <request>` or let Claude load the skill when the request matches.
 - **Codex:** mention `$dfwsc` in the request or select it through `/skills`.
@@ -241,11 +243,14 @@ dfwsc-stack review-record --verdict approved|rejected|blocked [--reason TEXT] [-
 dfwsc-stack review-status [--target PATH] [--json] [--mode worktree|publication]
 dfwsc-stack pr-watch <observe|wait|stop|status> --repo OWNER/REPO --pr NUMBER [--timeout-ms N --interval-ms N]
 dfwsc-stack pr-watch observe --repo OWNER/REPO --pr NUMBER [--reset]
+dfwsc-stack handoff save --kind plan|pause --name SLUG --from FILE [--target PATH]
+dfwsc-stack handoff list [--target PATH]
+dfwsc-stack handoff load --name ID [--target PATH]
 dfwsc-stack capabilities
 ```
 
 `dfwsc-stack --version` reports the installed CLI version. `capabilities`
-returns a machine-readable probe for the review and watcher commands so older
+returns a machine-readable probe for the review, watcher and handoff commands so older
 installed launchers can be rejected before invocation.
 
 `review-status` exits nonzero for missing, stale, non-approved, or unavailable

@@ -10,6 +10,8 @@ replacement for current verification. Use an existing task/project record when
 authorized. Otherwise keep a private temporary artifact and give its location;
 keep it outside the working tree to avoid dirtying verification or accidental
 publication. Do not create permanent project documentation without permission.
+The two requests under "Hand off a plan, or pause this work" are the exception:
+they are saved with `dfwsc-stack handoff`.
 
 ## Checkpoint
 
@@ -27,6 +29,32 @@ Record at most five bullets:
 For consequential changes of direction, retain the superseded decision and
 reason rather than rewriting it as if it was always the plan. No per-edit log,
 task ID, controller record, Brain connection or session rename is required.
+
+## Hand off a plan, or pause this work
+
+Do either only when the user asks; never save a handoff on your own.
+
+- **Hand off a plan** (`--kind plan`): turn the plan agreed in chat into one
+  complete prompt for a new session that has none of this conversation.
+- **Pause this work** (`--kind pause`): record the checkpoint above.
+
+`dfwsc-stack handoff` is the only writer of `.dfwsc/handoffs/` in the primary
+checkout. Do not write there with an edit tool or shell redirection.
+
+1. Check that `dfwsc-stack capabilities` lists `handoff`. If the command or
+   capability is missing, say so and stop; do not invent another location.
+2. Write a draft file in the OS temporary folder with the headings `## Goal`,
+   `## Acceptance criteria`, `## Non-goals`, `## Decisions`, `## Evidence` and
+   `## Next safe action`. Never put credentials or client data in it: the command
+   rejects recognized credentials but cannot detect client data. When edits must
+   be delegated, a worker writes the draft.
+3. Run `dfwsc-stack handoff save --kind plan|pause --name short-slug --from FILE`,
+   then remove the draft.
+4. Give the user the returned `pasteLine` as the one line to paste into the new
+   session. The file is kept until the user deletes it.
+
+To load one, run `dfwsc-stack handoff load --name ID` and then follow Resume.
+`dfwsc-stack handoff list` shows the IDs; do not pick one by recency alone.
 
 ## Resume
 

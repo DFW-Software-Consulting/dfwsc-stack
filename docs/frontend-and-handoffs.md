@@ -11,6 +11,35 @@ revalidates it on resume. It preserves the difference between proposals, user
 decisions, historical tests and current proof. Neither method requires a task
 controller, Brain, session naming, permanent documentation or remote notifications.
 
+## Saved handoffs
+
+On request only, `dfwsc-resume` saves an agreed plan ("hand off a plan") or
+paused work ("pause this work") for a new session:
+
+```sh
+dfwsc-stack handoff save --kind plan|pause --name SLUG --from FILE [--target PATH]
+dfwsc-stack handoff list [--target PATH]
+dfwsc-stack handoff load --name ID [--target PATH]
+```
+
+- Files are `.dfwsc/handoffs/<YYYYMMDD-HHMMSS-SLUG>.md` (UTC) in the primary
+  checkout, so they survive removal of a linked worktree. The folder ignores
+  itself, so saving does not dirty the tree or change verification evidence; the
+  project's `.gitignore` is not edited. A file listed in `verification.inputs`
+  is the exception.
+- `SLUG` is `a-z`, `0-9` and `-`, at most 60 characters. The draft (64 KiB at
+  most) needs the headings Goal, Acceptance criteria, Non-goals, Decisions,
+  Evidence and Next safe action. The command records kind, time, worktree path,
+  branch, HEAD and clean or dirty.
+- `save` prints the file path and a `pasteLine` to paste into the new session.
+- The command refuses non-Git folders, bare repositories, layouts whose primary
+  checkout it cannot confirm, symlinks, existing files and drafts with recognized
+  credentials. It cannot detect client data; keep that out yourself.
+- Files are kept until you delete them (`git clean -x` also removes them). They
+  are not synced between machines.
+- `dfwsc-stack` must be on `PATH`; a project-only `install.sh` setup may not
+  provide it.
+
 Both skills and the frontend checklist install identically across all supported
 hosts. Installation tests cover packaging, parity, links, customization protection
 and uninstall; they do not establish live host discovery, accessibility compliance

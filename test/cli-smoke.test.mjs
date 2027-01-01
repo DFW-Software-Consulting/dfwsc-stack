@@ -23,7 +23,7 @@ test('version and capability probes identify the installed CLI', () => {
   assert.match(version.stdout.trim(), /^0\.5\.0$/);
   const capabilities = run('capabilities');
   assert.equal(capabilities.status, 0);
-  assert.deepEqual(capabilities.json.capabilities, ['review-record', 'review-status', 'pr-watch']);
+  assert.deepEqual(capabilities.json.capabilities, ['review-record', 'review-status', 'pr-watch', 'handoff']);
 });
 
 test('review and watcher bad arguments fail with machine-readable errors', () => {
@@ -40,6 +40,18 @@ test('review and watcher bad arguments fail with machine-readable errors', () =>
   const resetWait = run('pr-watch', 'wait', '--reset', '--repo', 'owner/repo', '--pr', '1');
   assert.notEqual(resetWait.status, 0);
   assert.match(resetWait.json.error, /only valid with pr-watch observe/);
+});
+
+test('handoff usage and argument errors are machine-readable', () => {
+  assert.match(run('help').stdout, /dfwsc-stack handoff save --kind plan\|pause --name SLUG --from FILE/);
+  const missing = run('handoff');
+  assert.equal(missing.status, 1);
+  assert.equal(missing.json.ok, false);
+  assert.equal(missing.json.command, 'handoff');
+  assert.match(missing.json.error, /save, list, or load/);
+  const stdin = run('handoff', 'save', '--kind', 'plan', '--name', 'sample', '--from', '-', '--target', '/nonexistent-dfwsc');
+  assert.equal(stdin.status, 1);
+  assert.equal(stdin.json.ok, false);
 });
 
 test('review-status is nonzero without an installed project record', () => {
