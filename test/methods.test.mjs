@@ -28,17 +28,23 @@ test('dfwsc challenges high-risk plans between design and make', () => {
   const challenge = skill.indexOf('**Challenge high-risk plans.**');
   const make = skill.indexOf('**Make the smallest coherent change.**');
   assert.ok(design >= 0 && challenge > design && make > challenge, 'Design, Challenge and Make must appear in that order');
+  const step = skill.slice(challenge, make);
   for (const phrase of [
     'Only for work step 3 classed as high risk',
     'before the first project edit',
     'dfwsc-reviewer',
     'requirements and premise',
+    'affected consumers',
+    'edge cases (old data, repeats, concurrency, empty input, unauthorized access)',
     'label it hypothetical',
     'dismissed concerns with reasons',
     'or have the user accept it, before building',
-    'hand the challenge to your coordinator',
+    'hand the challenge to your coordinator and wait',
     'no reviewer is available at all',
+    'do the same pass yourself',
+    'say it was not independent',
+    'get the user\'s go-ahead before editing',
   ]) {
-    assert.ok(skill.includes(phrase), `dfwsc skill must say: ${phrase}`);
+    assert.ok(step.includes(phrase), `dfwsc challenge step must say: ${phrase}`);
   }
 });
