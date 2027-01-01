@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
 
@@ -23,7 +23,7 @@ test('version and capability probes identify the installed CLI', () => {
   assert.match(version.stdout.trim(), /^0\.5\.0$/);
   const capabilities = run('capabilities');
   assert.equal(capabilities.status, 0);
-  assert.deepEqual(capabilities.json.capabilities, ['review-record', 'review-status', 'pr-watch']);
+  assert.deepEqual(capabilities.json.capabilities, ['review-record', 'review-status', 'pr-watch', 'handoff']);
 });
 
 test('review and watcher bad arguments fail with machine-readable errors', () => {
@@ -40,6 +40,31 @@ test('review and watcher bad arguments fail with machine-readable errors', () =>
   const resetWait = run('pr-watch', 'wait', '--reset', '--repo', 'owner/repo', '--pr', '1');
   assert.notEqual(resetWait.status, 0);
   assert.match(resetWait.json.error, /only valid with pr-watch observe/);
+});
+
+test('handoff usage and argument errors are machine-readable', () => {
+  assert.match(run('help').stdout, /dfwsc-stack handoff save --kind plan\|pause --name SLUG --from FILE/);
+  const missing = run('handoff');
+  assert.equal(missing.status, 1);
+  assert.equal(missing.json.ok, false);
+  assert.equal(missing.json.command, 'handoff');
+  assert.match(missing.json.error, /save, list, or load/);
+});
+
+test('handoff save does not accept the draft on stdin', () => {
+  const target = mkdtempSync(`${tmpdir()}/dfwsc-cli-stdin-`);
+  try {
+    assert.equal(git(target, 'init', '-q').status, 0);
+    const input = ['Goal', 'Acceptance criteria', 'Non-goals', 'Decisions', 'Evidence', 'Next safe action'].map((heading) => `## ${heading}\n\nNone\n`).join('\n');
+    for (const [from, expected] of [[['--from', '-'], /No draft/], [[], /--from/]]) {
+      const result = spawnSync(process.execPath, [cli, 'handoff', 'save', '--kind', 'plan', '--name', 'sample', ...from], { cwd: target, input, encoding: 'utf8' });
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(JSON.parse(result.stdout).error, expected);
+    }
+    assert.equal(existsSync(`${target}/.dfwsc/handoffs`), false);
+  } finally {
+    rmSync(target, { recursive: true, force: true });
+  }
 });
 
 test('review-status is nonzero without an installed project record', () => {

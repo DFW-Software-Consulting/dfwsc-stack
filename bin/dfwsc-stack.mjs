@@ -11,6 +11,7 @@ import { launchHost, prelaunch, refreshUpdates, setupUpdates, defaultHome } from
 import { inspectUpstreams, advanceBaseline, markdown as upstreamMarkdown } from '../scripts/upstream-watch.mjs';
 import { recordReview, readReview } from '../scripts/review-record.mjs';
 import { prWatch } from '../scripts/pr-watcher.mjs';
+import { listHandoffs, loadHandoff, saveHandoff } from '../scripts/handoff.mjs';
 import { readFileSync } from 'node:fs';
 
 function usage() {
@@ -34,6 +35,9 @@ Usage:
   dfwsc-stack review-record --verdict approved|rejected|blocked [--reason TEXT] [--finding TEXT]...
   dfwsc-stack review-status [--target PATH] [--json] [--mode worktree|publication]
   dfwsc-stack pr-watch <observe|wait|stop|status> --repo OWNER/REPO --pr NUMBER
+  dfwsc-stack handoff save --kind plan|pause --name SLUG --from FILE [--target PATH]
+  dfwsc-stack handoff list [--target PATH]
+  dfwsc-stack handoff load --name ID [--target PATH]
   dfwsc-stack capabilities`;
 }
 
@@ -49,6 +53,18 @@ function parse(argv) {
     options.action = rest.shift();
     options.reset = false;
     if (!['observe', 'wait', 'stop', 'status'].includes(options.action)) throw new Error('pr-watch requires observe, wait, stop, or status.');
+  }
+  if (command === 'handoff') {
+    options.action = rest.shift();
+    const allowed = { save: ['--kind', '--name', '--from', '--target'], list: ['--target'], load: ['--name', '--target'] };
+    if (!Object.hasOwn(allowed, options.action ?? '')) throw new Error('handoff requires save, list, or load.');
+    for (let index = 0; index < rest.length; index += 2) {
+      const argument = rest[index];
+      if (!allowed[options.action].includes(argument)) throw new Error(`Unknown argument: ${argument}`);
+      if (!rest[index + 1] || rest[index + 1].startsWith('--')) throw new Error(`${argument} requires a value.`);
+      options[argument.slice(2)] = rest[index + 1];
+    }
+    return { command, options };
   }
   if (command === 'upstream') {
     const subcommand = rest.shift() ?? 'status';
@@ -154,9 +170,12 @@ try {
       const result = await prWatch(options);
       const normal = result.status === 'stopped' || (result.ok && !['not-found', 'unknown'].includes(result.status));
       print(result, { fail: !normal });
+    } else if (command === 'handoff') {
+      const handlers = { save: saveHandoff, list: listHandoffs, load: loadHandoff };
+      print(handlers[options.action](options.target, options));
     } else if (command === 'capabilities') {
       const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-      print({ ok: true, command: 'capabilities', schemaVersion: 1, version, capabilities: ['review-record', 'review-status', 'pr-watch'] });
+      print({ ok: true, command: 'capabilities', schemaVersion: 1, version, capabilities: ['review-record', 'review-status', 'pr-watch', 'handoff'] });
     }
     else if (command === 'rollback') print(rollbackProject(options.target, options.operation));
     else if (command === 'uninstall') print(uninstallProject(options.target, options));
@@ -178,7 +197,7 @@ try {
     console.log(JSON.stringify({ ok: false, command: 'status', error: error.message }, null, 2));
   } else if (process.argv[2] === 'pr-ready') {
     console.log(JSON.stringify({ ok: false, ready: false, missing: ['lookup-or-input-error'], attribution: unknownAttribution('GitHub lookup or attribution input was unavailable.'), error: error.message }, null, 2));
-  } else if (['review-record', 'review-status', 'pr-watch', 'capabilities'].includes(process.argv[2])) {
+  } else if (['review-record', 'review-status', 'pr-watch', 'handoff', 'capabilities'].includes(process.argv[2])) {
     console.log(JSON.stringify({ ok: false, command: process.argv[2], error: error.message }, null, 2));
   } else if (process.argv[2] === 'upstream') {
     console.error(error.message);
