@@ -392,6 +392,11 @@ test('dfwsc-ship undoes a ready pull request before any early not-ready stop', (
   assert.match(rule, /Before any not-ready stop before step 8[^.]*`review-status` that is not passing[^.]*not a draft[^.]*apply step 8's undo rule[^.]*unknown ownership still asks first/);
 });
 
+test('dfwsc-converge undoes a ready pull request before any early not-ready stop', () => {
+  const rule = step('dfwsc-converge', 1);
+  assert.match(rule, /Before any not-ready stop before step 5[^.]*valid finding whose fix is not authorized[^.]*once `pr-draft status` has been read[^.]*not a draft[^.]*apply step 5's undo rule[^.]*unknown ownership still asks first[^.]*give no merge command/);
+});
+
 test('both skills block re-promotion only for a head this run promoted', () => {
   for (const name of ['dfwsc-ship', 'dfwsc-converge']) {
     assert.match(step(name, 8), /a head this run promoted and then returned to draft stays a draft/, name);

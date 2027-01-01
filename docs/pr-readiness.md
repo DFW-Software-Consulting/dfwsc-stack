@@ -103,7 +103,7 @@ recorded as the stack's.
 
 Both skills return a stack-owned ready pull request to draft whenever it is
 assessed as not ready, after first waiting for checks still pending right after
-promotion.
+promotion. A run that stops not ready before that assessment does the same.
 
 Required approvals: GitHub does not request code owners on a draft, so a draft
 that needs a human or code-owner approval may read `blocked` and never become
