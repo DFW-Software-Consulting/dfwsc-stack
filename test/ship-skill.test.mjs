@@ -339,3 +339,36 @@ test('both skills stop on any pr-draft failure without a documented next step', 
     assert.match(rules, /`refused: "needs-confirmation"` means ask/, name);
   }
 });
+
+const convergeReport = () => read('dfwsc-converge').split('Publish replies or thread resolutions')[1].split('Never merge')[0].replace(/\s+/g, ' ');
+
+test('both skills undo on a bad stamp or open MUST-FIX and withhold the merge command', () => {
+  for (const [name, number] of [['dfwsc-ship', 8], ['dfwsc-converge', 5]]) {
+    assert.match(step(name, number), /verify stamp is failed or missing for HEAD, or a MUST-FIX finding is open, even if `pr-ready` returns `ready: true`[^.]*`pr-draft undo`[^.]*unknown ownership still asks first[^.]*do not give the merge command/, name);
+  }
+  assert.match(step('dfwsc-ship', 2), /apply step 8's undo rule before stopping/);
+  assert.match(step('dfwsc-converge', 7), /apply step 5's undo rule/);
+  for (const report of [step('dfwsc-ship', 9), convergeReport()]) {
+    assert.match(report, /merge command also requires the verify stamp matching HEAD and no MUST-FIX finding open/);
+  }
+});
+
+test('both skills promote a head at most once and say how to see that approval is left', () => {
+  for (const name of ['dfwsc-ship', 'dfwsc-converge']) {
+    const text = step(name, 8);
+    assert.match(text, /Promote at most once per head per run/, name);
+    assert.match(text, /`gh pr view <n> --repo <owner>\/<repo> --json reviewDecision` returning `REVIEW_REQUIRED`/, name);
+  }
+});
+
+test('both skills keep a no for the rest of the run', () => {
+  for (const name of ['dfwsc-ship', 'dfwsc-converge']) {
+    assert.match(section(name, 'Draft state'), /A no from the user about a draft-state change holds for the rest of the run[^.]*do not ask again/, name);
+  }
+});
+
+test('both skills wait for an uncomputed mergeable value right after marking ready', () => {
+  for (const [name, number] of [['dfwsc-ship', 8], ['dfwsc-converge', 5]]) {
+    assert.match(step(name, number), /`mergeable` value GitHub has not computed yet[^.]*wait and reread/, name);
+  }
+});
