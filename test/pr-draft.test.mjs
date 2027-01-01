@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -66,7 +66,7 @@ function github(initial = {}) {
 
 function setup(t, initial) {
   const root = checkoutAt(directory(t));
-  const gh = github(initial);
+  const gh = github({ head: git(root, 'rev-parse', 'HEAD'), ...initial });
   const go = (action, options = {}) => prDraft({ action, repo, pr: 1, target: root, run: gh.run, wait: () => {}, ...options });
   return { root, gh, go };
 }
@@ -80,7 +80,7 @@ test('record then ready then undo tracks the state the stack set', (t) => {
   const ready = go('ready');
   assert.deepEqual([ready.ok, ready.outcome, ready.changed, ready.draft], [true, 'confirmed', true, false]);
   assert.deepEqual(gh.mutations(), [['pr', 'ready', '1', '--repo', repo]]);
-  assert.deepEqual(JSON.parse(saved(root)), { ...JSON.parse(saved(root)), schemaVersion: 1, repo, pr: 1, draft: false, eventId: 100, head });
+  assert.deepEqual(JSON.parse(saved(root)), { ...JSON.parse(saved(root)), schemaVersion: 1, repo, pr: 1, draft: false, eventId: 100, head: gh.state.head });
   assert.deepEqual([go('status').ownership, go('status').headMoved], ['stack', false]);
   assert.equal(go('ready').changed, false, 'a repeat changes nothing');
 
@@ -252,4 +252,58 @@ test('a repository without drafts is reported as such, without echoing GitHub ou
   assert.deepEqual([result.ok, result.outcome, result.draftsUnsupported, result.draft], [false, 'failed', true, false]);
   assert.doesNotMatch(JSON.stringify(result), /secret/);
   assert.equal(existsSync(recordFile(root)), false);
+});
+
+test('record refuses a draft whose head is not the checkout HEAD', (t) => {
+  const { root, go } = setup(t, { head: nextHead });
+  const result = go('record');
+  assert.deepEqual([result.ok, result.refused], [false, 'head-mismatch']);
+  assert.match(result.error, /not this checkout's HEAD/);
+  assert.equal(existsSync(recordFile(root)), false);
+});
+
+test('a change between the readiness read and the write is refused', (t) => {
+  const changes = {
+    'the user toggles': gh => { gh.toggle(false); gh.toggle(true); },
+    'the user marks it ready': gh => gh.toggle(false),
+    'the head moves': gh => { gh.state.head = nextHead; },
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    const { root, gh, go } = setup(t);
+    go('record');
+    const before = saved(root);
+    // After the root listing, readiness reads the pull request once more; the next read is the one before the write.
+    let listed = false, reads = 0;
+    gh.state.intercept = args => {
+      if (args[1]?.includes('/contents?')) listed = true;
+      else if (listed && args[1] === `repos/${repo}/pulls/1` && ++reads === 2) change(gh);
+    };
+    const result = go('ready');
+    assert.deepEqual([result.ok, result.refused, result.changed], [false, 'changed-before-write', false], name);
+    assert.equal(gh.mutations().length, 0, name);
+    assert.equal(saved(root), before, name);
+  }
+});
+
+test('a head that moves between the first read and readiness is not promoted', (t) => {
+  const { gh, go } = setup(t);
+  go('record');
+  let reads = 0;
+  gh.state.intercept = args => {
+    if (args[1] === `repos/${repo}/pulls/1` && ++reads === 2) gh.state.head = nextHead;
+  };
+  assert.equal(go('ready').refused, 'not-promotable');
+  assert.equal(gh.mutations().length, 0);
+});
+
+test('a confirmed change that cannot be recorded is not ok', (t) => {
+  const { root, gh, go } = setup(t);
+  go('record');
+  gh.state.intercept = args => {
+    if (args[0] !== 'pr') return;
+    rmSync(recordFile(root));
+    mkdirSync(recordFile(root));
+  };
+  const result = go('ready');
+  assert.deepEqual([result.ok, result.outcome, result.reason, result.ownership], [false, 'confirmed', 'record-not-written', 'unknown']);
 });

@@ -28,12 +28,15 @@ function gh(args, cwd) {
 
 const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
 
-// Under the git common directory, so every worktree shares it and a new clone has none.
-function recordPath(target, repo, pr) {
+function git(target, args) {
   const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0' };
   for (const name of repositoryVariables) delete env[name];
-  const result = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'],
-    { cwd: resolve(target), env, encoding: 'utf8', timeout: 10_000, windowsHide: true });
+  return spawnSync('git', args, { cwd: resolve(target), env, encoding: 'utf8', timeout: 10_000, windowsHide: true });
+}
+
+// Under the git common directory, so every worktree shares it and a new clone has none.
+function recordPath(target, repo, pr) {
+  const result = git(target, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
   if (result.status !== 0) throw new Error('pr-draft needs a Git repository; the target is not inside one.');
   return join(result.stdout.trim(), 'dfwsc', 'pr-draft', ...repo.toLowerCase().split('/'), `${pr}.json`);
 }
@@ -109,6 +112,10 @@ export function prDraft({ action, repo, pr, target = process.cwd(), confirmed = 
     if (before.state !== 'open' || !before.draft || before.eventId !== null) {
       return refuse('not-new-draft', 'Only a new open draft that nobody has toggled can be recorded.');
     }
+    const local = git(target, ['rev-parse', '--verify', 'HEAD']);
+    if (local.status !== 0 || local.stdout.trim() !== before.head) {
+      return refuse('head-mismatch', "The pull request head is not this checkout's HEAD, so it is not the one just opened from here.");
+    }
     writeRecord(path, repo, number, before);
     return report(before, { ownership: 'stack', reason: undefined });
   }
@@ -125,6 +132,16 @@ export function prDraft({ action, repo, pr, target = process.cwd(), confirmed = 
     if (!readiness.promotable || readiness.head !== head) {
       return refuse('not-promotable', 'pr-ready does not pass for the current head.', { missing: readiness.missing });
     }
+  }
+
+  // The user may have acted during the reads above. A toggle between this read and GitHub applying the
+  // change cannot be detected; their event would then be recorded as the stack's.
+  const now = observe(call, repo, number);
+  if (now.draft !== before.draft || now.eventId !== before.eventId || now.head !== head) {
+    const same = Boolean(record) && record.draft === now.draft && record.eventId === now.eventId;
+    return report(now, { ok: false, refused: 'changed-before-write', ownership: same ? 'stack' : 'unknown',
+      reason: same ? undefined : reason ?? 'changed-since-recorded',
+      error: 'The pull request changed while it was being checked; nothing was changed.' });
   }
 
   let sent = true, unsupported = false;

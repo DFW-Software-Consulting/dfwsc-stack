@@ -311,3 +311,31 @@ test('dfwsc-converge treats a draft as expected and drives its state the same wa
   assert.match(promote, /If it is then not `ready: true`, run `dfwsc-stack pr-draft undo/);
   assert.match(section('dfwsc-converge', 'Optional persistent observation'), /`head-changed`[^.]*`pr-draft status`/);
 });
+
+test('both skills return their ready pull request to draft whenever it is assessed as not ready', () => {
+  for (const [name, number] of [['dfwsc-ship', 8], ['dfwsc-converge', 5]]) {
+    const text = step(name, number);
+    assert.match(text, /Whenever readiness is assessed and a pull request that is not a draft is not `ready: true`, run `dfwsc-stack pr-draft undo[^`]*` and report why/, name);
+    assert.match(text, /`ownership: "unknown"` still means ask first/, name);
+    assert.match(text, /checks that are only still pending right after marking it ready are waited for first/, name);
+  }
+  assert.match(step('dfwsc-converge', 8), /step 5's not-ready rule/);
+});
+
+test('both skills say the user must mark ready when only a required approval is left', () => {
+  for (const name of ['dfwsc-ship', 'dfwsc-converge']) {
+    const text = step(name, 8);
+    assert.match(text, /required human or code-owner approval is the only thing left/, name);
+    assert.match(text, /the user must mark the pull request ready themselves to request it/, name);
+    assert.match(text, /treats that state as the user's/, name);
+  }
+});
+
+test('both skills stop on any pr-draft failure without a documented next step', () => {
+  for (const name of ['dfwsc-ship', 'dfwsc-converge']) {
+    const rules = section(name, 'Draft state');
+    assert.match(rules, /`ok: false` that has no next step in this section[^.]*stop and report it/, name);
+    assert.match(rules, /`record-not-written`/, name);
+    assert.match(rules, /`refused: "needs-confirmation"` means ask/, name);
+  }
+});

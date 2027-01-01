@@ -77,7 +77,8 @@ export function assessPullRequest({ pull, checks, statuses, required, reviews, c
   // With the policy off, the bot's own checks are reported but only block when branch protection requires them.
   const requires = (context, appId) => required.some(r => r.context === context && (r.appId === null || r.appId === appId));
   const optionalCheck = c => coderabbit === 'off' && c.app.slug === BOT_APP && !requires(c.name, c.app.id);
-  const optionalStatus = s => coderabbit === 'off' && BOT_STATUS.test(s.context) && !requires(s.context, null);
+  const optionalStatus = s => coderabbit === 'off' && BOT_STATUS.test(s.context) && s.creator?.login === BOT
+    && !requires(s.context, null);
   let blocking = 0;
   for (const check of checks) {
     const into = check.status !== 'completed' ? pending : !PASS.has(check.conclusion) ? failed : null;

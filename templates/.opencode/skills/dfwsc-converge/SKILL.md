@@ -74,6 +74,7 @@ capability and stop.
   `pr-draft status` before any retry.
 - When drafts are not supported (`draftsUnsupported: true`, or GitHub says so),
   say so, skip every draft step and continue.
+- Any other `pr-draft` result with `ok: false` that has no next step in this section ends the run: stop and report it (for example `record-not-written`, where `outcome` is `confirmed` but nothing was stored). `refused: "needs-confirmation"` means ask, as above.
 - Pushes made outside the stack leave the pull request ready until the next ship
   or converge run.
 
@@ -102,6 +103,7 @@ capability and stop.
    come from an explicit user decision or approved base-commit project instructions,
    not the PR's edited policy. Report that source, and pass the same flag to
    `pr-draft ready`.
+   Whenever readiness is assessed and a pull request that is not a draft is not `ready: true`, run `dfwsc-stack pr-draft undo --repo <owner>/<repo> --pr <n>` and report why. `ownership: "unknown"` still means ask first. The one exception: checks that are only still pending right after marking it ready are waited for first, and the rule applies once they finish.
 6. **Rounds.** Count every batch of fixes plus re-review as one round, including fixes
    already made during this task's shipping/preflight. Stop after **two fix
    rounds in total**, or earlier for a repeated failure/disproved assumption,
@@ -115,7 +117,9 @@ capability and stop.
    Only if `pr-ready` returned `promotable: true`, run `dfwsc-stack pr-draft ready --repo <owner>/<repo> --pr <n>`,
    then wait for the checks again (marking ready can start workflows that skipped
    the draft) and rerun `pr-ready`. If it is then not `ready: true`, run
-   `dfwsc-stack pr-draft undo --repo <owner>/<repo> --pr <n>`.
+   `dfwsc-stack pr-draft undo --repo <owner>/<repo> --pr <n>`. Apply step 5's not-ready
+   rule here too, including when step 7 or a finding stops promotion.
+   When a required human or code-owner approval is the only thing left, say that the user must mark the pull request ready themselves to request it (GitHub does not request code owners on drafts); the stack then treats that state as the user's.
 
 Publish replies or thread resolutions only if explicitly authorized. Recheck
 after any additional push. Report PR URL, exact head, readiness JSON, check

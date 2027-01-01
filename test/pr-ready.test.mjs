@@ -274,7 +274,7 @@ test('a draft with failed CI, a stale review, conflicts or a moved head is not p
 });
 
 const bot = { login: 'coderabbitai[bot]' };
-const botPending = { id: 9, context: 'CodeRabbit', state: 'pending' };
+const botPending = { id: 9, context: 'CodeRabbit', state: 'pending', creator: bot };
 const botCheck = { id: 9, name: 'CodeRabbit', status: 'in_progress', app: { id: 347564, slug: 'coderabbitai' } };
 const botChanges = { id: 1, user: bot, state: 'CHANGES_REQUESTED', commit_id: baseSha };
 const unit = fixture().values.checks[0];
@@ -320,4 +320,14 @@ test('required and auto keep waiting for the review bot', () => {
     assert.deepEqual(result.missing, ['draft', 'ci', 'coderabbit']);
   }
   assert.ok(check({ reviews: [botChanges] }, 'auto').missing.includes('changes-requested'));
+});
+
+test('only a status the bot created is exempt', () => {
+  for (const creator of [undefined, null, {}, { login: 'person' }, { login: 'coderabbitai' }]) {
+    for (const state of ['pending', 'failure']) {
+      const result = byDefault({ ...draftPull(), statuses: [{ ...botPending, state, creator }] });
+      assert.equal(result.promotable, false, JSON.stringify([state, creator]));
+      assert.ok(result.missing.includes('ci'));
+    }
+  }
 });

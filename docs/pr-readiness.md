@@ -56,7 +56,8 @@ pending because the status response cannot prove its integration identity.
 The review bot policy defaults to `--coderabbit off`: CodeRabbit never holds a
 pull request back. Its approval is not needed, and its own pending or failed
 check or status and its changes request do not block, unless branch protection or
-a ruleset requires that check. Those checks are still listed under `ci`, and do
+a ruleset requires that check. A legacy status is exempt only when the bot
+itself created it. Those checks are still listed under `ci`, and do
 not count as evidence that CI ran. Unresolved review threads block whoever opened
 them, so fix what the bot found and resolve its threads. A person's changes
 request still blocks. `auto` and `required` are for a project that wants the bot:
@@ -87,13 +88,28 @@ dfwsc-stack pr-draft <status|record|ready|undo> --repo OWNER/REPO --pr NUMBER [-
 ```
 
 `record` claims a new open draft that nobody has toggled, right after the stack
-opened it. `ready` and `undo` are the only writes (`gh pr ready`); `ready` also
+opened it, and only when its head is the checkout's `HEAD`. `ready` and `undo` are the only writes (`gh pr ready`); `ready` also
 requires `promotable` at the current head and takes `--coderabbit` and
 `--deck-id`. The stack acts with your GitHub login, so it cannot see who toggled
 a pull request. It therefore stores, under the git common directory, the state it
 set and the newest draft toggle event. `ownership: unknown` (no record, a damaged
 record, or a later toggle) means `ready` and `undo` refuse until you agree and
 `--confirmed` is passed. Worktrees share the record; a new clone has none and asks.
+
+`ready` and `undo` read the pull request again just before writing and refuse if
+its draft state, toggle event or head changed. A small window remains: a toggle
+between that read and GitHub applying the change cannot be detected, and would be
+recorded as the stack's.
+
+Both skills return a stack-owned ready pull request to draft whenever it is
+assessed as not ready, after first waiting for checks still pending right after
+promotion.
+
+Required approvals: GitHub does not request code owners on a draft, so a draft
+that needs a human or code-owner approval may read `blocked` and never become
+promotable, or be marked ready and then returned to draft. When approval is the
+only thing left, mark the pull request ready yourself to request it; the stack
+then treats that state as yours and asks before changing it.
 
 A change is recorded only when GitHub shows the new state with a new timeline
 event. `outcome: failed` means nothing changed; `outcome: unknown` means it could
