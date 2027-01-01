@@ -120,6 +120,8 @@ On request, `dfwsc-resume` also saves paused work to the gitignored
 `.dfwsc/handoffs/` in the primary checkout, [kept until you delete it](docs/frontend-and-handoffs.md#saved-handoffs).
 Ask to "greenlight" a plan settled in chat and `dfwsc-greenlight` saves it there as
 one full prompt for a fresh agent; it builds and publishes nothing.
+Say "I'm lost" or ask for a recap and `dfwsc-recap` gives one short card about the
+current session, changes nothing and waits for you.
 
 - **Claude Code:** run `/dfwsc <request>` or let Claude load the skill when the request matches.
 - **Codex:** mention `$dfwsc` in the request or select it through `/skills`.
