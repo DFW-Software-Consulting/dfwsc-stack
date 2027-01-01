@@ -41,11 +41,16 @@ const denied = [
   'xargs -I{} gh -R o/r pr merge {}',
   'ssh host gh pr merge 12',
   "ssh host 'gh pr merge 12'",
+  "watch 'gh pr merge 12'",
+  "parallel 'gh pr merge {}' ::: 12",
+  "flock /tmp/l -c 'gh pr merge 12'",
   // --help and --disable-auto only count as real options
   'gh pr merge 12 --body "--help"',
   'gh pr merge 12 -b --help',
   'gh pr merge 12 --subject --disable-auto',
   'gh pr merge 12 -t --help',
+  'gh pr merge 12 -b -h',
+  'gh pr merge 12 --subject -h',
   'gh pr merge 12 -st --help',
   'gh pr merge 12 --disable-auto=false',
   // gh api, merge endpoint
@@ -68,6 +73,7 @@ const denied = [
   // branch merge API
   'gh api repos/o/r/merges -f base=main -f head=feat',
   'gh api -X POST repos/o/r/merges',
+  'gh api -X POST "repos/${SLUG}/merges"',
   // GraphQL
   ...['mergePullRequest', 'enablePullRequestAutoMerge', 'enqueuePullRequest', 'mergeBranch']
     .map((name) => `gh api graphql -f query='${graphql(name)}'`),
@@ -102,6 +108,11 @@ const allowed = [
   'git merge origin/main',
   'git fetch origin && git merge --no-ff origin/main',
   'gh pr merge --help',
+  'gh pr merge -h',
+  'gh pr merge 12 -h',
+  'xargs -a files.txt grep -n "gh pr merge"',
+  'find . -name "*.md" -exec grep -n "gh pr merge" {} +',
+  "watch 'gh pr checks 12'",
   'gh pr merge 12 --disable-auto',
   'gh pr merge --disable-auto 12 -R o/r',
   // reads of the merge endpoint and other API writes
@@ -153,6 +164,25 @@ for (const [label, inspect] of [['shared lib', shared], ['OpenCode mirror', mirr
     assert.equal(inspect('gh pr merge https://github.com/o/r/pull/7 --admin').message, `${lead}gh pr merge 7 --repo o/r`)
     assert.equal(inspect('gh api -X PUT repos/o/r/pulls/9/merge').message, `${lead}gh pr merge 9 --repo o/r`)
     assert.equal(inspect('gh pr merge "$N" --repo "$REPO"').message, `${lead}gh pr merge <number> --repo <owner>/<repo>`)
+  })
+
+  test(`${label}: the message only ever fills in literal values`, () => {
+    const lead = 'A person must merge. Give the user this command to run in their own terminal: '
+    const unknownRepo = `${lead}gh pr merge 12 --repo <owner>/<repo>`
+    const url = 'https://api.github.com/repos'
+    for (const path of [
+      '${OWNER}/${REPO}', '$(echo o)/$(echo r)', '`echo o`/`echo r`', '$OWNER/$REPO', 'o/${REPO}', '${OWNER}/r', '${SLUG}',
+    ]) {
+      // A single variable holding owner/repo is one path segment.
+      if (path !== '${SLUG}') {
+        assert.equal(inspect(`gh api -X PUT "repos/${path}/pulls/12/merge"`).message, unknownRepo, path)
+        assert.equal(inspect(`curl -X PUT "${url}/${path}/pulls/12/merge"`).message, unknownRepo, path)
+      }
+    }
+    for (const number of ['${PR}', '$(cat n)', '`cat n`', '$PR']) {
+      assert.equal(inspect(`gh api -X PUT "repos/o/r/pulls/${number}/merge"`).message, `${lead}gh pr merge <number> --repo o/r`, number)
+    }
+    assert.equal(inspect('gh pr merge "https://github.com/o/r/pull/1$N"').message, `${lead}gh pr merge <number> --repo <owner>/<repo>`)
   })
 }
 

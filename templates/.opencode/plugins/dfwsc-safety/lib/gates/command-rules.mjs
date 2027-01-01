@@ -102,8 +102,10 @@ function bodyMutates(body) {
   }
 }
 
+// Substitutions become `$x`: one path segment that repoName and the number check reject, so a denial message
+// only ever holds literal values.
 const apiPath = (url) => url
-  .replace(/\$\([^)]*\)|\$\{[^}]*\}|`[^`]*`/g, 'x')
+  .replace(/\$\([^)]*\)|\$\{[^}]*\}|`[^`]*`/g, () => '$x')
   .replace(/^(?:https?:\/\/[^/]*|(?:[^/]*@)?api\.github\.com[^/]*)/i, '')
   .replace(/[?#].*$/, '')
   .replace(/\/{2,}/g, '/')
@@ -146,9 +148,9 @@ const wgetValues = words('--method --post-data --post-file --body-data --body-fi
 function ghMerge(seg, argv) {
   if (ghPrArgs(argv, 'merge')) {
     const { rest, all, has } = scanOptions(argv.slice(1), ghMergeValues)
-    if (has('--help') || all('--disable-auto').some((v) => v === '' || v === 'true')) return false
+    if (has('--help', '-h') || all('--disable-auto').some((v) => v === '' || v === 'true')) return false
     const selector = rest[2] ?? ''
-    const url = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(selector)
+    const url = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)(?=$|[/?#])/.exec(selector)
     return mergeDenial(url?.[2] ?? selector, url?.[1] ?? all('-R', '--repo').at(-1) ?? '')
   }
   const { rest, all, has } = scanOptions(argv.slice(1), ghApiValues)
@@ -199,6 +201,8 @@ function wgetMerge(seg, argv) {
 const mergeClients = new Map([['gh', ghMerge], ['curl', curlMerge], ['wget', wgetMerge]])
 // Programs that run their arguments as a command the parser does not model.
 const argRunners = words('xargs ssh stdbuf find setsid ionice flock watch parallel')
+// These also take the whole command as one quoted word.
+const oneWordRunners = words('ssh watch parallel flock')
 
 function prMerge(seg) {
   if (seg.git) return false
@@ -210,8 +214,7 @@ function prMerge(seg) {
   // Wrapped: judge from the client's own word, so a quoted message that names the command is not a hit.
   const at = seg.argv.findIndex((a, i) => i > 0 && mergeClients.has(basename(a)))
   if (at > 0) return mergeClients.get(basename(seg.argv[at]))(seg, seg.argv.slice(at))
-  // ssh takes the whole remote command as one quoted word.
-  return seg.prog === 'ssh' && seg.argv.slice(1).some((a) => /\s/.test(a) && mergeText(a))
+  return oneWordRunners.has(seg.prog) && seg.argv.slice(1).some((a) => /\s/.test(a) && mergeText(a))
 }
 
 const segmentChecks = {
