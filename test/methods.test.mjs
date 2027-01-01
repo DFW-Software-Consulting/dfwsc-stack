@@ -48,3 +48,32 @@ test('dfwsc challenges high-risk plans between design and make', () => {
     assert.ok(step.includes(phrase), `dfwsc challenge step must say: ${phrase}`);
   }
 });
+
+test('dfwsc turns a correction into a named acceptance criterion', () => {
+  const skill = readFileSync(new URL('../templates/.opencode/skills/dfwsc/SKILL.md', import.meta.url), 'utf8');
+  const workflow = skill.indexOf('## Workflow');
+  const corrections = skill.indexOf('## Corrections');
+  const rules = skill.indexOf('## Rules');
+  assert.ok(workflow >= 0 && corrections > workflow && rules > corrections, 'Corrections must sit after Workflow and before Rules');
+  const section = skill.slice(corrections, rules);
+  const quote = section.indexOf('Quote what they said was wrong');
+  const name = section.indexOf('Name the acceptance criterion that was missing or misread');
+  const fix = section.indexOf('Fix it, then recheck the new and earlier criteria');
+  assert.ok(quote >= 0 && name > quote && fix > name, 'Corrections steps must run: quote, name the criterion, then fix and recheck');
+  for (const phrase of [
+    'before editing again',
+    'Quote what they said was wrong',
+    'Name the acceptance criterion that was missing or misread',
+    'as something you can observe',
+    'add it to the list',
+    'Keep the earlier criteria unless the user drops them',
+    'Fix it, then recheck the new and earlier criteria',
+    'next handoff shows the result for each',
+    'After two misses on the same point',
+    'ask one focused question',
+    'A correction does not widen the scope beyond what the user asked for, or grant new permission.',
+    'If the fix changes a challenged high-risk plan, challenge the changed part first.',
+  ]) {
+    assert.ok(section.includes(phrase), `dfwsc corrections must say: ${phrase}`);
+  }
+});

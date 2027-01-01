@@ -11,7 +11,8 @@ Use project-local `dfwsc-diagnose` for reported failures, `dfwsc-preflight` for
 standalone pre-publication review, and `dfwsc-review-fixes` for external findings.
 `dfwsc-local-ci` is optional, only for explicitly requested isolated CI execution.
 Use optional `dfwsc-frontend` for new pages/redesigns and `dfwsc-resume` for
-checkpoints, handoffs and interrupted work.
+checkpoints, handoffs and interrupted work, and `dfwsc-greenlight` only when the
+user asks to greenlight a settled plan.
 
 ## Workflow
 
@@ -26,6 +27,18 @@ checkpoints, handoffs and interrupted work.
 9. **Review.** For high-risk or cross-boundary changes, load `dfwsc-review` and use `dfwsc-reviewer` when available. If the reviewer is installed but cannot be launched from where you are, hand the review to your coordinator rather than skipping it. Resolve findings with evidence.
 10. **Hand off.** Lead with the result. Name files changed, checks run and their status, and remaining uncertainty or manual follow-up.
 11. **Ship, only when the user asks.** Load `dfwsc-ship` (`/dfwsc/ship` where command routing supports it, or "ship this").
+
+## Corrections
+
+When the user says the result is wrong ("that's not it"), before editing again:
+
+1. Quote what they said was wrong.
+2. Name the acceptance criterion that was missing or misread, as something you can observe, and add it to the list. Keep the earlier criteria unless the user drops them.
+3. Fix it, then recheck the new and earlier criteria. The next handoff shows the result for each.
+
+After two misses on the same point, stop and ask one focused question instead of guessing again.
+A correction does not widen the scope beyond what the user asked for, or grant new permission.
+If the fix changes a challenged high-risk plan, challenge the changed part first.
 
 ## Rules
 

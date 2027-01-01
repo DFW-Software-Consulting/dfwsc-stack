@@ -94,6 +94,12 @@ Results:
 - Linked worktree root: exit 0, local response; its independent marker recorded `linked:loaded`, not `primary:loaded`.
 - Disposable home remained separate; no real home/global files were changed. The temporary fixtures were not preserved, and their Git revisions were not recorded.
 
+### Recheck, 2027-01-01 (`omp/19.9.1`)
+
+In print mode, a project extension loaded only from the exact launch root, in the primary checkout and in linked worktrees; nested directories loaded none. The results matched `omp/19.8.14`.
+
+A project installed with `init --omp-mode project` was also launched in print mode with `omp/19.9.1`, in a clean home with no global bridge. `dfwsc-safety.js` loaded, and an unverified `git push` was denied by the verification gate from the repository root and from a linked worktree root. The same push was allowed with `--no-extensions` and from a nested directory. The model was a local stub, and the interactive UI was not tested.
+
 ## Pre-display response interception gate
 
 The decisive test used the production host with the Claude bridge explicitly loaded, a disposable home, and the loopback Ollama model. The requested sentinel was not emitted; output instead contained continuation-style text. A no-bridge local run could emit a deterministic short sentinel, but that only proves model/output plumbing. This is an **inconclusive host run**, not proof that interception is unavailable: the model/provider fixture did not yield the requested deterministic sentinel, so no display-order assertion can be made from that run.

@@ -22,7 +22,7 @@ Usage:
   dfwsc-stack setup-launchers
   dfwsc-stack update
   dfwsc-stack launch <opencode|claude|codex|omp> -- [HOST ARGS...]
-  dfwsc-stack init [--target PATH] [--dry-run]
+  dfwsc-stack init [--target PATH] [--dry-run] [--omp-mode project]
   dfwsc-stack doctor [--target PATH]
   dfwsc-stack verify [--target PATH]
   dfwsc-stack verify-worktree [--target PATH]
@@ -108,6 +108,11 @@ function parse(argv) {
   for (let index = 0; index < rest.length; index += 1) {
     const argument = rest[index];
     if (argument === '--dry-run') options.dryRun = true;
+    else if (argument === '--omp-mode') {
+      if (command !== 'init') throw new Error('--omp-mode is only valid with init.');
+      if (rest[index + 1] !== 'project') throw new Error('--omp-mode accepts only the value "project".');
+      options.ompMode = rest[++index];
+    }
     else if (argument === '--json' && (command === 'status' || command === 'review-status')) continue;
     else if (argument === '--verdict') {
       if (!rest[index + 1]) throw new Error('--verdict requires a value.');

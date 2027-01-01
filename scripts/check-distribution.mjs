@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agentPermissions, reviewerFrontmatterProblems, reviewerPolicyProblems } from './opencode-permissions.mjs';
 import { HOST_REVIEWER_PINS } from '../templates/.dfwsc/hooks/lib/delegation.mjs';
-import { isManagedTemplatePath, PACKAGE_FILES, RELEASE_DOCUMENTS, RELEASE_REQUIRED_FILES, TEMPLATE_FILES } from './distribution-contract.mjs';
+import { inventory, isManagedTemplatePath, PACKAGE_FILES, RELEASE_DOCUMENTS, RELEASE_REQUIRED_FILES, TEMPLATE_FILES } from './distribution-contract.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const sha = path => createHash('sha256').update(readFileSync(path)).digest('hex');
@@ -23,6 +23,18 @@ function libDrift(source, mirror) {
   if (JSON.stringify(sourceFiles) !== JSON.stringify(files(mirror).sort())) return 'Mirrored plugin lib file list differs from templates/.dfwsc/hooks/lib.';
   const name = sourceFiles.find(file => sha(join(source, file)) !== sha(join(mirror, file)));
   return name ? `Mirrored plugin lib differs from source: ${name}` : null;
+}
+export function checkInventory(entries, sources) {
+  const owners = new Map();
+  for (const { path, source, owner } of entries) {
+    if (!sources.includes(source)) throw new Error(`Missing template source: ${source}`);
+    owners.set(path, [...(owners.get(path) ?? []), owner]);
+  }
+  for (const [path, claimed] of owners) {
+    if (claimed.length < 2) continue;
+    const distinct = [...new Set(claimed)];
+    throw new Error(`Duplicate destination ${path}${distinct.length > 1 ? `: more than one owner (${distinct.join(', ')})` : ''}.`);
+  }
 }
 function packageFiles(pkg) {
   return Array.isArray(pkg.files) ? [...pkg.files].sort() : [];
@@ -42,7 +54,13 @@ export function checkDistribution(distributionRoot = root) {
     }
   }
   const templateRoot = join(distributionRoot, 'templates');
-  const actualTemplates = files(templateRoot).map(name => `templates/${name}`).sort();
+  if (lstatSync(templateRoot).isSymbolicLink()) throw new Error('Distribution contains a symlink: templates');
+  const templateNames = files(templateRoot).sort();
+  const entries = inventory(templateNames);
+  const orphan = templateNames.find(name => !entries.some(entry => entry.source === name));
+  if (orphan) throw new Error(`Orphaned template: ${orphan}`);
+  checkInventory(entries, templateNames);
+  const actualTemplates = templateNames.map(name => `templates/${name}`).sort();
   if (JSON.stringify(actualTemplates) !== JSON.stringify(TEMPLATE_FILES.slice().sort())) throw new Error('Template file list differs from the required distribution contract.');
   for (const name of actualTemplates) {
     const managed = name.slice('templates/'.length);

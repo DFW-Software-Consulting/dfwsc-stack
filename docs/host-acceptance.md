@@ -90,7 +90,7 @@ Run the packaged CLI by its absolute path; do not reinstall this source checkout
 - Enable `safety.subagents.requireDelegatedEdits` and try a local edit from the
   primary session (denied) and from a child session (allowed).
 - Completion is off for OMP unless `safety.completion.hosts` includes `omp` (or
-  omits `hosts`). To test it in this fixture, add `omp`, start a new session,
+  omits `hosts`). A new `--omp-mode project` install already lists `omp`. To test it in another fixture, add `omp`, start a new session,
   edit a file and end the turn; expect `session_stop` to block until
   `verify-worktree` covers the change. Edit again to confirm invalidation.
 - To observe global-bridge deferral, run with a global extension that sets the

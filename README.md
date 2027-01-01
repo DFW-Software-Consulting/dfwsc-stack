@@ -95,13 +95,31 @@ From a clone of this repository, run the installer against a specific repository
 
 `install.sh` writes only inside the target repository (nothing under `~/.omp`, `~/.claude`, or `~/.local`), runs `init` followed by `doctor`, and prints where the gates are active. Launch `omp` from the repository root so it discovers `.omp/extensions/dfwsc-safety.js`.
 
+### OMP-only install
+
+For a project that only wants OMP, opt in explicitly:
+
+```sh
+dfwsc-stack init --target /path/to/project --omp-mode project --dry-run
+dfwsc-stack init --target /path/to/project --omp-mode project
+```
+
+It installs `.omp/` (safety extension, command, reviewer, skills), `.dfwsc/hooks/lib/`, `.dfwsc/THIRD-PARTY-NOTICES.md`, the manifest and, if absent, `.dfwsc/config.json` with `completion.hosts: ["omp"]`. It installs nothing for Claude Code, Codex, OpenCode or `.agents`, and does not touch their files. An existing config is kept: if completion is enabled and its `hosts` list omits `omp`, `init` warns and `doctor` fails until you add it.
+
+- The target must be the repository or linked worktree root (a non-Git directory is used as is). Commit the installed files.
+- Launch `omp` from that root. Launched anywhere else, it runs with no gates and shows no warning.
+- Later `init` runs, with or without the flag, stay OMP-only. To switch between this and a full install, `uninstall` first; the flag on a full install is refused with no project files changed. Before going back to a full install, add `claude` to `completion.hosts` in the kept config.
+- Older CLI versions refuse a project installed this way; update them before using it.
+
 ## Use
 
 Optional [frontend and handoff methods](docs/frontend-and-handoffs.md):
 use `dfwsc-frontend` for new pages/redesigns and `dfwsc-resume` for checkpoints
 and interrupted work. Neither requires permanent project documentation.
-On request, `dfwsc-resume` also saves a plan or paused work to the gitignored
+On request, `dfwsc-resume` also saves paused work to the gitignored
 `.dfwsc/handoffs/` in the primary checkout, [kept until you delete it](docs/frontend-and-handoffs.md#saved-handoffs).
+Ask to "greenlight" a plan settled in chat and `dfwsc-greenlight` saves it there as
+one full prompt for a fresh agent; it builds and publishes nothing.
 
 - **Claude Code:** run `/dfwsc <request>` or let Claude load the skill when the request matches.
 - **Codex:** mention `$dfwsc` in the request or select it through `/skills`.
@@ -228,7 +246,7 @@ there is no newer version for launchers to download.
 dfwsc-stack setup-launchers
 dfwsc-stack update
 dfwsc-stack launch <opencode|claude|codex> -- [HOST ARGS...]
-dfwsc-stack init [--target PATH] [--dry-run]
+dfwsc-stack init [--target PATH] [--dry-run] [--omp-mode project]
 dfwsc-stack doctor [--target PATH]
 dfwsc-stack verify [--target PATH]
 dfwsc-stack verify-worktree [--target PATH]
@@ -433,8 +451,8 @@ the completion gate as active and allowed once, so the handoff advice can end
 the turn; the flag resets on an allowed stop, a new user prompt, or a new
 session. Completion is opt-in per host: it runs only when
 `safety.completion.enabled` is true and `safety.completion.hosts` includes `omp`
-(or omits `hosts`, which means every host). New installs list `claude` only,
-matching Codex's default-off behavior. OMP does not inject the context index
+(or omits `hosts`, which means every host). New full installs list `claude` only,
+matching Codex's default-off behavior; new [OMP-only installs](#omp-only-install) list `omp`. OMP does not inject the context index
 into model context and has no blocking hook for subagent sessions; response
 handback guidance remains skill instruction.
 
