@@ -12,13 +12,14 @@ replace it. Consult the project's existing error ledger (for example
 1. Reproduce the actual reported symptom with the smallest command/test possible.
    Record the executed baseline; for flaky behavior record attempts and rate.
 2. Before proposing any fix, write the error signature and search for it:
-   `<error type> | <message> | <file> <function>`. In the message, replace IDs,
-   dates, counts, paths, hosts and quoted values with `<x>`; keep error and status
-   codes. Leave out line numbers. With no thrown error, name the symptom. Search
-   the error ledger; with no ledger, search project docs and git history. Search
-   the parts separately too. On a match, read it and tell the user which fixes
-   already failed; do not retry one unless you can say what is different now.
-   With no match, say where you searched.
+   `<error type> | <message> | <file> <function>`. In the message, replace names,
+   emails, tokens, keys, IDs, dates, counts, paths, hosts and quoted values with
+   `<x>`; keep error and status codes. Leave out line numbers. With no thrown
+   error, name the symptom, normalised the same way. Search the error ledger;
+   with no ledger, search project docs and git history. Search the parts
+   separately too. On a match, read it and tell the user which fixes already
+   failed; do not retry one unless you can say what is different now. With no
+   match, say where you searched.
 3. State up to three falsifiable hypotheses and their predicted observations.
 4. Test one variable at a time. Record failed attempts, observations and changes
    in direction. After two disproved hypotheses recheck the symptom and boundary;
