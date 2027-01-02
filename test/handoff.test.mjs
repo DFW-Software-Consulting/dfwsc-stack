@@ -372,13 +372,18 @@ test('pause stops only work this session started and records the rest', () => {
     'Stop those, using the host\'s own stop for that handle.',
     'Never stop anything by name or pattern.',
     'Never touch processes, servers, containers or sessions this session did not start, and leave alone a user-started one or one you cannot prove this session started.',
-    'Before stopping something that is mid-write to shared data (a migration, deploy or push), ask the user;',
+    'Follow it after step 1 above confirms the command and before writing the draft.',
+    'Before stopping something that is mid-write to shared data (a migration, deploy or push), ask the user; until they answer, leave it running.',
+    'When you cannot tell whether something is mid-write to shared data, treat it as mid-write and ask.',
     'Record each one under `## Evidence`: what it was doing, and whether it is stopped, finished or still running (and why).',
     'For any in-flight command, add its last known output and how to check it.',
+    'Keep that output short, without credentials or client data, and indented so that none of it reads as a heading.',
     'A stop that fails is recorded as still running.',
+    'Stopping a worker may leave commands it started running; record each such command as still running, or as unknown, unless you have seen it end.',
     'If the host cannot list or stop this work, say so and record what is known.',
   ]) assert.ok(rule.includes(sentence), sentence);
   const handoff = section('Hand off a plan, or pause this work');
   assert.ok(handoff.includes('Nothing is stopped for a plan handoff.'));
   assert.ok(handoff.includes('Before saving a pause, follow "Stop this session\'s work before pausing".'));
+  assert.ok(section('Resume').includes('Before starting new work, check every item the handoff lists as still running or unknown.'));
 });

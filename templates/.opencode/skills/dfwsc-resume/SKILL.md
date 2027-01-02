@@ -80,21 +80,25 @@ own stop for that handle. Never stop anything by name or pattern. Never touch
 processes, servers, containers or sessions this session did not start, and leave
 alone a user-started one or one you cannot prove this session started. Before
 stopping something that is mid-write to shared data (a migration, deploy or
-push), ask the user; until they answer, leave it running.
+push), ask the user; until they answer, leave it running. When you cannot tell
+whether something is mid-write to shared data, treat it as mid-write and ask.
 
 Record each one under `## Evidence`: what it was doing, and whether it is
 stopped, finished or still running (and why). For any in-flight command, add its
 last known output and how to check it. Keep that output short, without
 credentials or client data, and indented so that none of it reads as a heading.
-A stop that fails is recorded as still running. If the host cannot list or stop
-this work, say so and record what is known.
+A stop that fails is recorded as still running. Stopping a worker may leave
+commands it started running; record each such command as still running, or as
+unknown, unless you have seen it end. If the host cannot list or stop this work,
+say so and record what is known.
 
 ## Resume
 
 1. Read the capsule and linked applicable project context.
 2. Compare repository, HEAD, branch, working tree and relevant files with the
    record before editing. Resolve ambiguous task association rather than choosing
-   another session's latest record.
+   another session's latest record. Before starting new work, check every item the
+   handoff lists as still running or unknown.
 3. Treat old passing tests as history. Rerun affected checks before relying on
    them; stale stamps and receipts do not transfer between worktrees.
 4. Preserve later user changes. Revalidate only the claims affected by drift,
