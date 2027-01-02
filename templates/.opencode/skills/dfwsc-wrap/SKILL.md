@@ -22,11 +22,11 @@ what you checked now apart from what is unchecked or only remembered. Report:
   hides merged PRs), `gh pr list --state open --limit 200` for open PRs with no
   local branch, and `gh pr view`.
 - Uncommitted, untracked, stashed and unpushed work:
-  `git --no-optional-locks -C <worktree> status --ignored --untracked-files=all`,
-  `git reflog show refs/stash`, only when `git for-each-ref refs/stash` prints it
-  (stashes are shared by all worktrees) and
-  `git log <branch> --not --remotes`. That does not cover detached worktrees:
-  check their HEAD the same way, or report it unknown.
+  `git --no-optional-locks -C <worktree> status --ignored --untracked-files=all`.
+  Unpushed commits show in `git log <branch> --not --remotes`. That does not
+  cover detached worktrees: check their HEAD the same way, or report it unknown.
+  Stashes are shared by all worktrees: run `git reflog show refs/stash`, only
+  when `git for-each-ref refs/stash` prints it.
 - Worktrees and local branches: `git worktree list` (`--porcelain` shows locked
   and detached ones) and `git for-each-ref refs/heads`.
 - Follow-ups from this conversation with no open issue
@@ -75,14 +75,24 @@ command above with `--untracked-files=all`: under a config that hides untracked
 files, a plain removal deletes them. `git -C <worktree> ls-files -v` must show
 no lowercase or `S` entries, because edits to those are hidden from status.
 
+A commit made while detached and then left is lost with the worktree's HEAD
+reflog, so also read `git -C <worktree> reflog show HEAD` and check each commit
+in it with `git -C <worktree> for-each-ref --contains <id>`. If no ref contains a
+commit, removal is not offered and its ID is listed, unless an amend or rebase
+replaced it: list those in the approval instead. Replaced means the line above
+the commit (the next move) says `commit (amend)` or `(start): checkout`, or the
+commit is an ancestor (`git merge-base --is-ancestor`) of one under a
+`(start): checkout` line; anything else is not replaced. A reflog that is
+missing, empty or unreadable is "unknown", so removal is not offered.
+
 Also run `find <worktree> -mindepth 2 \( -name .git -o -name HEAD \)`. A clone
 or worktree inside an ignored folder shows only as `!! folder/`, and removal
 deletes its unsaved work. Any `.git` hit, or a `HEAD` file in a folder that also
 holds `objects` and `refs` (a bare repository), means removal is not offered. A
 plain removal also deletes ignored files without any warning. List what
-`status --ignored` shows in the request before the user approves it: a dependency or build folder may be one entry with its
-file count, but only after checking it for env and key files, which are always
-listed by name; list every other ignored file individually.
+`status --ignored` shows in the request before the user approves it: a
+dependency or build folder may be one entry with its file count, but only after
+checking it for env and key files, which are always listed by name; list every other ignored file individually.
 
 Run `git worktree remove <path>`. Never use `--force`, and never delete the
 folder by hand. Removing the worktree you are working in also works, but later
@@ -104,8 +114,9 @@ delete yourself.
 
 ### Create a GitHub issue
 
-Show the title, body and repository, and follow the approval and read-back rules
-in `dfwsc-issues`.
+Show the title, body and repository, scan the draft for credentials, private
+hosts and personal data, and follow the approval and read-back rules in
+`dfwsc-issues`.
 
 ### Delete a merged branch on GitHub
 
