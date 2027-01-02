@@ -64,10 +64,20 @@ request still blocks. `auto` and `required` are for a project that wants the bot
 with `auto`, base-commit configuration or observed bot activity requires its
 current-head approval; `required` requires it even before any signal. Both need
 CodeRabbit set up to submit APPROVED reviews; comment-only operation cannot
-satisfy them. No paid review is requested and no organization-specific setting is
+satisfy them. For the stack to promote a draft under either policy, the
+repository also has to set `reviews.auto_review.drafts: true` in its CodeRabbit
+configuration: the default is false, so CodeRabbit skips drafts, and the stack
+never promotes before a required approval exists. No paid review is requested and no organization-specific setting is
 assumed. The skills take `auto` or `required` only from an explicit user decision
 or approved base-commit project instructions, record the source, and pass the
 flag. A PR cannot set its own weaker policy.
+
+Upgrading: the default used to be `auto`, which required the current-head
+approval of the bot when bot configuration or activity was seen. With the default
+`off` that approval is not required, and a pending or failed bot check blocks only
+if branch protection or a ruleset requires it; unresolved threads still block. To
+keep `auto` or `required`, make it an explicit user decision or put it in approved
+base-commit project instructions.
 
 Shipping keeps its two-fix-round budget. A pending/failed external check or missing
 approval is reported honestly, not retried until green. No automatic converge
@@ -103,7 +113,9 @@ recorded as the stack's.
 
 Both skills return a stack-owned ready pull request to draft whenever it is
 assessed as not ready, after first waiting for checks still pending right after
-promotion. A run that stops not ready before that assessment does the same.
+promotion. A run that stops not ready before that assessment does the same, except that when
+only dirty work or a missing push permission stops `dfwsc-converge`, it reads
+`pr-ready` first and leaves a pull request that still passes as it is.
 
 Required approvals: GitHub does not request code owners on a draft, so a draft
 that needs a human or code-owner approval may read `blocked` and never become

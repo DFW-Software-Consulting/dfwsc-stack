@@ -147,6 +147,18 @@ test('ready passes the review bot policy to the readiness check', (t) => {
   assert.deepEqual(go('ready', { coderabbit: 'required' }).missing, ['draft', 'coderabbit']);
 });
 
+test('a draft without the required bot approval is not promoted and nothing changes', (t) => {
+  const { root, gh, go } = setup(t);
+  go('record');
+  const before = saved(root);
+  const result = go('ready', { coderabbit: 'required' });
+  assert.deepEqual([result.ok, result.refused, result.changed], [false, 'not-promotable', false]);
+  assert.deepEqual(result.missing, ['draft', 'coderabbit']);
+  assert.equal(gh.mutations().length, 0);
+  assert.equal(gh.state.draft, true);
+  assert.equal(saved(root), before);
+});
+
 test('record only claims a new open draft that nobody toggled', (t) => {
   for (const initial of [{ draft: false }, { open: false }, { events: [{ id: 5, event: 'convert_to_draft' }] }]) {
     const { root, go } = setup(t, initial);

@@ -76,8 +76,9 @@ capability and stop.
   say so, skip every draft step and continue.
 - Any other `pr-draft` result with `ok: false` that has no next step in this section ends the run: stop and report it (for example `record-not-written`, where `outcome` is `confirmed` but nothing was stored). `refused: "needs-confirmation"` means ask, as above.
 - A no from the user about a draft-state change holds for the rest of the run: do not ask again.
-- Before every not-ready stop, including a "Before acting" handoff (dirty unrelated work, a conflict needing a product decision, missing push permission) and a stop in any round (for example a valid finding whose fix is not authorized or a head another person moved), run `pr-draft status` first if it has not been read, and if the pull request is not a draft, apply step 5's undo rule; unknown ownership still asks first, and give no merge command. Both commands work without checking out or touching the dirty tree.
-  Nothing is undone for a closed pull request (merged included), a missing `pr-draft` capability, a `pr-draft` outcome of `failed` or `unknown` or another result that ends the run above, drafts unsupported, or a user who already said no. Checks that are only still pending and a verify stamp that is only not created yet are not a reason to undo.
+- Before every not-ready stop, including a "Before acting" handoff (dirty unrelated work, a conflict needing a product decision, missing push permission) and a stop in any round (for example a valid finding whose fix is not authorized or a head another person moved), run `pr-draft status` first if it has not been read, and if the pull request is not a draft, apply step 5's undo rule, except in the local-obstacle case below; unknown ownership still asks first, and give no merge command. These commands work without checking out or touching the dirty tree.
+  The local-obstacle case is a handoff caused only by dirty unrelated work or missing push permission: first run the read-only `pr-ready` with the run's `--coderabbit` flag and apply step 5's rule to its result. `ready: true` with no MUST-FIX finding open leaves the pull request as it is; a result that is not passing, or that cannot be assessed, returns it to draft (unknown ownership still asks first); give no merge command either way.
+  Nothing is undone for a closed pull request (merged included), a missing `pr-draft` capability, a `pr-draft` outcome of `failed` or `unknown` or another result that ends the run above, drafts unsupported, or a user who already said no. Checks that are only still pending right after marking it ready are waited for first, as step 5 says, and a verify stamp that is only not created yet is not a reason to undo.
 - Pushes made outside the stack leave the pull request ready until the next ship
   or converge run.
 
@@ -99,13 +100,16 @@ capability and stop.
    head observed or pushed by this session. If another person moved it, stop.
    Before pushing to a pull request that is not a draft, run `dfwsc-stack pr-draft undo --repo <owner>/<repo> --pr <n>`.
    Push normally, never amend/force-push, and refresh the single PR review comment.
-5. **Assess.** Run `dfwsc-stack pr-ready --repo <owner>/<repo> --pr <n>` at the latest head and inspect the canonical attribution record. Missing Deck/Craft metadata is explicitly unknown; conflicting, malformed, unavailable or stale attribution cannot authorize readiness.
+5. **Assess.** Before running `pr-ready`, if the review comment for the current head is missing or stale and publication is authorized, run `dfwsc-review` in PR mode and post or amend the single comment; otherwise report it as the missing item.
+   Nothing needs pushing for this, it uses no fix round unless it leads to fixes, and a comment already refreshed for this head after a push is not posted again. Its findings go through steps 2 and 3.
+   Then run `dfwsc-stack pr-ready --repo <owner>/<repo> --pr <n>` at the latest head and inspect the canonical attribution record. Missing Deck/Craft metadata is explicitly unknown; conflicting, malformed, unavailable or stale attribution cannot authorize readiness.
    `--coderabbit off` is the default: the review bot never holds a pull request
    back, but fix the findings it leaves and resolve their threads (only if
    authorized; otherwise report them open). An override (`auto` or `required`) must
    come from an explicit user decision or approved base-commit project instructions,
    not the PR's edited policy. Report that source, and pass the same flag to
    `pr-draft ready`.
+   `--coderabbit auto` and `required` need the repository to set `reviews.auto_review.drafts: true` (CodeRabbit's default is false) for the stack to promote a draft: it never promotes before a required approval exists, and CodeRabbit skips drafts without that setting.
    Whenever readiness is assessed and a pull request that is not a draft is not `ready: true`, run `dfwsc-stack pr-draft undo --repo <owner>/<repo> --pr <n>` and report why. `ownership: "unknown"` still means ask first. The one exception: checks that are only still pending right after marking it ready are waited for first, and the rule applies once they finish. The same goes for a `mergeable` value GitHub has not computed yet: wait and reread a few times before applying the rule (not computed shows as `null` in `gh api repos/<owner>/<repo>/pulls/<n> --jq .mergeable`). The same undo applies when a MUST-FIX finding is open, even if `pr-ready` returns `ready: true`: run `pr-draft undo` on a pull request that is not a draft (unknown ownership still asks first) and do not give the merge command. A verify stamp that is only not created yet is not a reason to undo here: step 7 runs verify and judges it.
 6. **Rounds.** Count every batch of fixes plus re-review as one round, including fixes
    already made during this task's shipping/preflight. Stop after **two fix
@@ -130,7 +134,7 @@ capability and stop.
 Publish replies or thread resolutions only if explicitly authorized. Recheck
 after any additional push. Report PR URL, exact head, readiness JSON, check
 results, open/out-of-scope findings, consumed rounds, and whether the pull request
-is a draft or ready, and why. `ready: true` is a
+is a draft or ready, and why. When `coderabbit` is missing on a draft, name an unset `reviews.auto_review.drafts: true` as the likely cause. `ready: true` is a
 snapshot, not a guarantee every hosting policy is satisfied. Only when `pr-ready` returned `ready: true`,
 end with `gh pr merge <number> --repo <owner>/<repo>`, filled in, for the user to
 run in their own terminal; the safety gates deny merges by an agent.

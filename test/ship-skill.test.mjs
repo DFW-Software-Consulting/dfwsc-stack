@@ -404,6 +404,42 @@ test('dfwsc-converge undoes a ready pull request before any early not-ready stop
   assert.doesNotMatch(step('dfwsc-converge', 1), /not-ready stop/);
 });
 
+const says = (text, sentence, label) => assert.ok(text.includes(sentence), `${label} must say: ${sentence}`);
+const prDocs = () => readFileSync(join(repo, 'docs/pr-readiness.md'), 'utf8').replace(/\s+/g, ' ');
+
+test('both skills and the docs say what the bot policies need to promote a draft', () => {
+  const rule = "`--coderabbit auto` and `required` need the repository to set `reviews.auto_review.drafts: true` (CodeRabbit's default is false) for the stack to promote a draft: it never promotes before a required approval exists, and CodeRabbit skips drafts without that setting.";
+  const report = 'When `coderabbit` is missing on a draft, name an unset `reviews.auto_review.drafts: true` as the likely cause.';
+  says(step('dfwsc-ship', 8), rule, 'dfwsc-ship step 8');
+  says(step('dfwsc-converge', 5), rule, 'dfwsc-converge step 5');
+  says(step('dfwsc-ship', 9), report, 'dfwsc-ship report');
+  says(convergeReport(), report, 'dfwsc-converge report');
+  says(prDocs(), 'For the stack to promote a draft under either policy, the repository also has to set `reviews.auto_review.drafts: true` in its CodeRabbit configuration: the default is false, so CodeRabbit skips drafts, and the stack never promotes before a required approval exists.', 'docs');
+});
+
+test('the docs tell a project that relied on the bot what the off default changes', () => {
+  const docs = prDocs();
+  says(docs, 'Upgrading: the default used to be `auto`, which required the current-head approval of the bot when bot configuration or activity was seen.', 'docs');
+  says(docs, 'With the default `off` that approval is not required, and a pending or failed bot check blocks only if branch protection or a ruleset requires it; unresolved threads still block.', 'docs');
+  says(docs, 'To keep `auto` or `required`, make it an explicit user decision or put it in approved base-commit project instructions.', 'docs');
+});
+
+test('dfwsc-converge refreshes a missing or stale review comment before assessing', () => {
+  const assess = step('dfwsc-converge', 5);
+  const rule = 'Before running `pr-ready`, if the review comment for the current head is missing or stale and publication is authorized, run `dfwsc-review` in PR mode and post or amend the single comment; otherwise report it as the missing item.';
+  says(assess, rule, 'dfwsc-converge step 5');
+  says(assess, 'Nothing needs pushing for this, it uses no fix round unless it leads to fixes, and a comment already refreshed for this head after a push is not posted again.', 'dfwsc-converge step 5');
+  assert.ok(assess.indexOf(rule) < assess.indexOf('`dfwsc-stack pr-ready --repo'), 'review comes before the assessment');
+});
+
+test('dfwsc-converge checks readiness before undoing for a local or permission obstacle', () => {
+  const rule = section('dfwsc-converge', 'Draft state');
+  says(rule, 'apply step 5\'s undo rule, except in the local-obstacle case below; unknown ownership still asks first, and give no merge command.', 'stop rule');
+  says(rule, "The local-obstacle case is a handoff caused only by dirty unrelated work or missing push permission: first run the read-only `pr-ready` with the run's `--coderabbit` flag and apply step 5's rule to its result.", 'stop rule');
+  says(rule, '`ready: true` with no MUST-FIX finding open leaves the pull request as it is; a result that is not passing, or that cannot be assessed, returns it to draft (unknown ownership still asks first); give no merge command either way.', 'stop rule');
+  says(rule, 'Checks that are only still pending right after marking it ready are waited for first, as step 5 says, and a verify stamp that is only not created yet is not a reason to undo.', 'stop rule');
+});
+
 test('both skills block re-promotion only for a head this run promoted', () => {
   for (const name of ['dfwsc-ship', 'dfwsc-converge']) {
     assert.match(step(name, 8), /a head this run promoted and then returned to draft stays a draft/, name);
