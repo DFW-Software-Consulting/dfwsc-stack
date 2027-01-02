@@ -246,7 +246,9 @@ function switchedBranch(seg, segments, git) {
   }
   return branch
 }
-const branchAt = (seg, dir, segments, git) => (dir == null ? null : switchedBranch(seg, segments, git) ?? git?.currentBranch?.(dir) ?? null)
+// That switch may fail, so the branch checked out now is judged as well as the one it names.
+const branchesAt = (seg, dir, segments, git) => (dir == null ? []
+  : [git?.currentBranch?.(dir), switchedBranch(seg, segments, git)].filter((branch) => branch != null))
 
 function prototypePush(seg, git, segments) {
   const args = seg.git.args
@@ -254,7 +256,12 @@ function prototypePush(seg, git, segments) {
   if (flags.includes('--delete') || flags.some((f) => /^-[a-np-zA-Z]*d[a-zA-Z]*$/.test(f))) return false
   const [remoteArg, ...refspecs] = positionals(args, pushValueOpts)
   const dir = redirectsRepo(seg.argv) ? null : seg.dir
-  const branch = branchAt(seg, dir, segments, git)
+  const branches = branchesAt(seg, dir, segments, git)
+  return (branches.length ? branches : [null]).some((branch) => pushesPrototype(git, dir, branch, flags, remoteArg, refspecs))
+}
+
+// Would this push publish a prototype with `branch` checked out (null: unknown)?
+function pushesPrototype(git, dir, branch, flags, remoteArg, refspecs) {
   const config = branch == null ? null : git.pushConfig?.(dir, branch)
   const tracked = ['upstream', 'tracking'].includes(config?.mode)
   // `matching` updates only branches the remote already has.
@@ -292,8 +299,7 @@ function prototypePr(seg, git, segments) {
     // A substituted head is most likely the current branch.
     if (!/[$`]/.test(head)) return false
   }
-  const branch = branchAt(seg, seg.dir, segments, git)
-  return branch != null && isPrototype(branch)
+  return branchesAt(seg, seg.dir, segments, git).some(isPrototype)
 }
 
 function prototypeShare(seg, ctx, segments) {

@@ -210,16 +210,19 @@ test('a switch to a prototype earlier in the same command is followed', withRepo
   ]);
 }));
 
-test('a switch away from a prototype earlier in the same command is followed', withRepos((make) => {
+test('a switch away from a prototype is not trusted to have succeeded', withRepos((make) => {
   const root = make('prototype/x');
   sh(root, 'branch', 'feat/y');
-  allowed(root, [
+  denied(root, [
+    // the switch can fail and leave the prototype checked out, so the real branch is judged too
+    'git switch feat/y; git push',
+    'git switch feat/y\ngit push',
+    'git switch feat/y || git push',
+    'git switch -c feat/y; git push',
     'git switch feat/y && git push',
     'git checkout feat/y && git push -u origin HEAD',
     'git switch -c feat/new && git push -u origin HEAD',
     'git checkout -b feat/new && gh pr create',
-  ]);
-  denied(root, [
     'git checkout -- file && git push',
     'git checkout src/file.js && git push',
     'git checkout feat/y -- file && git push',
