@@ -19,7 +19,8 @@ what you checked now apart from what is unchecked or only remembered. Report:
   pass is history, not a current check.
 - PRs with state, draft or ready (`isDraft`) and checks:
   `gh pr list --state all --head <branch>` for each branch (plain `gh pr list`
-  hides merged PRs) and `gh pr view`.
+  hides merged PRs), `gh pr list --state open --limit 200` for open PRs with no
+  local branch, and `gh pr view`.
 - Uncommitted, untracked, stashed and unpushed work:
   `git --no-optional-locks -C <worktree> status --ignored --untracked-files=all`,
   `git reflog show refs/stash`, only when `git for-each-ref refs/stash` prints it
@@ -77,8 +78,8 @@ Also run `find <worktree> -mindepth 2 \( -name .git -o -name HEAD \)`. A clone
 or worktree inside an ignored folder shows only as `!! folder/`, and removal
 deletes its unsaved work. Any `.git` hit, or a `HEAD` file in a folder that also
 holds `objects` and `refs` (a bare repository), means removal is not offered. A
-plain removal also deletes ignored files without any warning. List what `status --ignored` shows in the request before
-the user approves it: a dependency or build folder may be one entry with its
+plain removal also deletes ignored files without any warning. List what
+`status --ignored` shows in the request before the user approves it: a dependency or build folder may be one entry with its
 file count, but only after checking it for env and key files, which are always
 listed by name; list every other ignored file individually.
 
