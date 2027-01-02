@@ -64,7 +64,8 @@ With `safety.requireLinkedWorktree` on, removal, branch deletion and push are
 denied from the primary checkout; run them from a linked worktree that will
 remain, and if none is allowed give the user the command. If a gate denies an
 action, report it, give the user the command to run and never work around it.
-Never offer pushing commits, merging, dropping stashes or discarding changes.
+Never offer pushing commits, merging, marking a pull request ready or draft,
+dropping stashes or discarding changes.
 
 ### Remove a worktree
 

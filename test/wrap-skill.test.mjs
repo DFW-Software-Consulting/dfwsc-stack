@@ -15,10 +15,11 @@ function section(name) {
   const parts = readFileSync(source, 'utf8').split(/^#{2,3} /m);
   const found = parts.find(part => part.startsWith(name));
   assert.ok(found, `missing section: ${name}`);
-  return found.replace(/\s+/g, ' ');
+  // Headings are left out, so the first sentence of a section starts the text.
+  return found.replace(/^(?!---).*\n/, '').replace(/^# .*$/gm, '').replace(/\s+/g, ' ').trim();
 }
 
-// Every safety rule as its complete sentence, so removing, weakening or reversing one fails.
+// Every rule as its complete sentence from where it starts, so removing, weakening or reversing one fails.
 // Keys are the start of the section; "---" is the frontmatter and introduction.
 const rules = {
   '---': [
@@ -30,7 +31,8 @@ const rules = {
   '1. Report': [
     'The report changes nothing: no `git fetch`, no `verify`, no file or remote writes.',
     'Anything you cannot read is "unknown", never "none" or "clean".',
-    'Keep what you checked now apart from what is unchecked or only remembered.',
+    'Keep what you checked now apart from what is unchecked or only remembered. Report:',
+    'Finished work and how it was checked (command, result and revision).',
     'An old pass is history, not a current check.',
     'PRs with state, draft or ready (`isDraft`) and checks: `gh pr list --state all --head <branch>` for each branch (plain `gh pr list` hides merged PRs), `gh pr list --state open --limit 200` for open PRs with no local branch, and `gh pr view`.',
     'Uncommitted, untracked, stashed and unpushed work: `git --no-optional-locks -C <worktree> status --ignored --untracked-files=all`, `git reflog show refs/stash`, only when `git for-each-ref refs/stash` prints it (stashes are shared by all worktrees) and `git log <branch> --not --remotes`.',
@@ -58,7 +60,7 @@ const rules = {
     'If you do not have that commit locally, it is unknown.',
     'With `safety.requireLinkedWorktree` on, removal, branch deletion and push are denied from the primary checkout; run them from a linked worktree that will remain, and if none is allowed give the user the command.',
     'If a gate denies an action, report it, give the user the command to run and never work around it.',
-    'Never offer pushing commits, merging, dropping stashes or discarding changes.',
+    'Never offer pushing commits, merging, marking a pull request ready or draft, dropping stashes or discarding changes.',
   ],
   'Remove a worktree': [
     'Only when it has no tracked or untracked changes and every commit is on the remote or the tip is the head of a merged PR (`headRefOid`).',
@@ -118,7 +120,8 @@ test('wrap is a named skill that dfwsc routes to only on an explicit request', (
 for (const [name, sentences] of Object.entries(rules)) {
   test(`wrap states its rules in full: ${name}`, () => {
     const text = section(name);
-    assert.deepEqual(sentences.filter(sentence => !text.includes(sentence)), []);
+    const startsSentence = sentence => new RegExp(`(^|[.?:;] |- )${sentence.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(text);
+    assert.deepEqual(sentences.filter(sentence => !startsSentence(sentence)), []);
   });
 }
 
