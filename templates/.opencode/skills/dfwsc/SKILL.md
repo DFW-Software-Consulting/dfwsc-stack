@@ -14,6 +14,7 @@ Use optional `dfwsc-frontend` for new pages/redesigns and `dfwsc-resume` for
 checkpoints, handoffs and interrupted work, and `dfwsc-greenlight` only when the
 user asks to greenlight a settled plan. Use `dfwsc-recap` when the user is lost
 or asks for a recap of this session.
+Use `dfwsc-wrap` only when the user explicitly asks to wrap up.
 
 ## Workflow
 

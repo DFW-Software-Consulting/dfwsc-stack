@@ -7,6 +7,7 @@
 | `dfwsc-issues` | Plan-to-issues or existing issue brief | Draft approval scoped to exact content and repository, read-back, partial-failure reconciliation |
 | `dfwsc-converge` | Explicit PR readiness request | Two fix rounds shared with shipping; trusted verify and current-head pr-ready; never merge |
 | `dfwsc-recap` | The user says they are lost or asks for a recap | One card about the current session; read-only, saves nothing, starts no work, then waits |
+| `dfwsc-wrap` | Explicit request to wrap up | Read-only report first; each cleanup named and approved; no forced removal, push of commits or merge |
 
 These portable methods use existing project tooling. They add no command guard,
 runtime controller, task ID requirement or automatic external service write.

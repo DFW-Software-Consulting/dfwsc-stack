@@ -122,6 +122,8 @@ Ask to "greenlight" a plan settled in chat and `dfwsc-greenlight` saves it there
 one full prompt for a fresh agent; it builds and publishes nothing.
 Say "I'm lost" or ask for a recap and `dfwsc-recap` gives one short card about the
 current session, changes nothing and waits for you.
+Ask to "wrap up" and `dfwsc-wrap` reports what is left without changing anything,
+then runs only the cleanup actions you approve one by one.
 
 - **Claude Code:** run `/dfwsc <request>` or let Claude load the skill when the request matches.
 - **Codex:** mention `$dfwsc` in the request or select it through `/skills`.
