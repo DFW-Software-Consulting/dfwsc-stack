@@ -5,6 +5,7 @@ import { doctorProject, installProject, uninstallProject, verifyProject } from '
 import { preflightProject } from '../scripts/preflight.mjs';
 import { rollbackProject } from '../scripts/recovery.mjs';
 import { prReady } from '../scripts/pr-ready.mjs';
+import { prDraft } from '../scripts/pr-draft.mjs';
 import { unknownAttribution } from '../scripts/attribution.mjs';
 import { statusProject } from '../scripts/status.mjs';
 import { launchHost, prelaunch, refreshUpdates, setupUpdates, defaultHome } from '../scripts/updates.mjs';
@@ -28,6 +29,7 @@ Usage:
   dfwsc-stack status [--target PATH] [--json]
   dfwsc-stack preflight [--target PATH] [--base REF]
   dfwsc-stack pr-ready --repo OWNER/REPO --pr NUMBER [--deck-id ID] [--coderabbit auto|required|off]
+  dfwsc-stack pr-draft <status|record|ready|undo> --repo OWNER/REPO --pr NUMBER [--target PATH] [--confirmed (ready, undo)]
   dfwsc-stack rollback --operation UUID [--target PATH]
   dfwsc-stack uninstall [--target PATH] [--dry-run]
   dfwsc-stack upstream status [--target PATH] [--markdown]
@@ -64,6 +66,24 @@ function parse(argv) {
       if (!rest[index + 1] || rest[index + 1].startsWith('--')) throw new Error(`${argument} requires a value.`);
       options[argument.slice(2)] = rest[index + 1];
     }
+    return { command, options };
+  }
+  if (command === 'pr-draft') {
+    options.action = rest.shift();
+    const values = { '--repo': 'repo', '--pr': 'pr', '--target': 'target' };
+    const allowed = { status: {}, record: {}, ready: { '--coderabbit': 'coderabbit', '--deck-id': 'deckId' }, undo: {} };
+    if (!Object.hasOwn(allowed, options.action ?? '')) throw new Error('pr-draft requires status, record, ready, or undo.');
+    Object.assign(values, allowed[options.action]);
+    for (let index = 0; index < rest.length; index += 1) {
+      const argument = rest[index];
+      if (argument === '--confirmed' && ['ready', 'undo'].includes(options.action)) options.confirmed = true;
+      else if (Object.hasOwn(values, argument)) {
+        if (!rest[index + 1] || rest[index + 1].startsWith('--')) throw new Error(`${argument} requires a value.`);
+        options[values[argument]] = rest[++index];
+      } else throw new Error(`Unknown argument: ${argument}`);
+    }
+    if (!options.repo || options.pr == null) throw new Error('pr-draft requires --repo and --pr.');
+    if (options.coderabbit && !['auto', 'required', 'off'].includes(options.coderabbit)) throw new Error('--coderabbit must be auto, required or off.');
     return { command, options };
   }
   if (command === 'upstream') {
@@ -166,6 +186,7 @@ try {
     else if (command === 'status') print(statusProject(options.target));
     else if (command === 'preflight') print(preflightProject(options.target, options));
     else if (command === 'pr-ready') print(prReady({ ...options, cwd: options.target }));
+    else if (command === 'pr-draft') print(prDraft(options));
     else if (command === 'review-record') print(recordReview(options.target, options));
     else if (command === 'review-status') {
       const result = readReview(options.target, { mode: options.mode });
@@ -180,7 +201,7 @@ try {
       print(handlers[options.action](options.target, options));
     } else if (command === 'capabilities') {
       const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-      print({ ok: true, command: 'capabilities', schemaVersion: 1, version, capabilities: ['review-record', 'review-status', 'pr-watch', 'handoff'] });
+      print({ ok: true, command: 'capabilities', schemaVersion: 1, version, capabilities: ['review-record', 'review-status', 'pr-watch', 'handoff', 'pr-draft'] });
     }
     else if (command === 'rollback') print(rollbackProject(options.target, options.operation));
     else if (command === 'uninstall') print(uninstallProject(options.target, options));
@@ -202,7 +223,7 @@ try {
     console.log(JSON.stringify({ ok: false, command: 'status', error: error.message }, null, 2));
   } else if (process.argv[2] === 'pr-ready') {
     console.log(JSON.stringify({ ok: false, ready: false, missing: ['lookup-or-input-error'], attribution: unknownAttribution('GitHub lookup or attribution input was unavailable.'), error: error.message }, null, 2));
-  } else if (['review-record', 'review-status', 'pr-watch', 'handoff', 'capabilities'].includes(process.argv[2])) {
+  } else if (['review-record', 'review-status', 'pr-watch', 'handoff', 'pr-draft', 'capabilities'].includes(process.argv[2])) {
     console.log(JSON.stringify({ ok: false, command: process.argv[2], error: error.message }, null, 2));
   } else if (process.argv[2] === 'upstream') {
     console.error(error.message);

@@ -23,7 +23,7 @@ test('version and capability probes identify the installed CLI', () => {
   assert.match(version.stdout.trim(), /^0\.5\.0$/);
   const capabilities = run('capabilities');
   assert.equal(capabilities.status, 0);
-  assert.deepEqual(capabilities.json.capabilities, ['review-record', 'review-status', 'pr-watch', 'handoff']);
+  assert.deepEqual(capabilities.json.capabilities, ['review-record', 'review-status', 'pr-watch', 'handoff', 'pr-draft']);
 });
 
 test('review and watcher bad arguments fail with machine-readable errors', () => {
@@ -49,6 +49,26 @@ test('handoff usage and argument errors are machine-readable', () => {
   assert.equal(missing.json.ok, false);
   assert.equal(missing.json.command, 'handoff');
   assert.match(missing.json.error, /save, list, or load/);
+});
+
+test('pr-draft usage and argument errors are machine-readable', () => {
+  assert.match(run('help').stdout, /dfwsc-stack pr-draft <status\|record\|ready\|undo> --repo OWNER\/REPO --pr NUMBER/);
+  for (const [args, expected] of [
+    [[], /status, record, ready, or undo/],
+    [['merge', '--repo', 'owner/repo', '--pr', '1'], /status, record, ready, or undo/],
+    [['status', '--repo', 'owner/repo'], /requires --repo and --pr/],
+    [['status', '--repo', 'owner/repo', '--pr', '1', '--confirmed'], /Unknown argument: --confirmed/],
+    [['record', '--repo', 'owner/repo', '--pr', '1', '--confirmed'], /Unknown argument: --confirmed/],
+    [['undo', '--repo', 'owner/repo', '--pr', '1', '--coderabbit', 'off'], /Unknown argument: --coderabbit/],
+    [['ready', '--repo', 'owner/repo', '--pr', '1', '--coderabbit', 'yes'], /--coderabbit must be/],
+    [['ready', '--repo', 'not-a-repo', '--pr', '1', '--confirmed'], /--repo must be/],
+  ]) {
+    const result = run('pr-draft', ...args);
+    assert.equal(result.status, 1, args.join(' '));
+    assert.equal(result.json?.ok, false, result.stdout);
+    assert.equal(result.json.command, 'pr-draft');
+    assert.match(result.json.error, expected);
+  }
 });
 
 test('handoff save does not accept the draft on stdin', () => {

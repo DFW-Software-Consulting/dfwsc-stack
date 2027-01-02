@@ -77,3 +77,57 @@ test('dfwsc turns a correction into a named acceptance criterion', () => {
     assert.ok(section.includes(phrase), `dfwsc corrections must say: ${phrase}`);
   }
 });
+
+test('dfwsc-diagnose searches a failure signature and keeps tried fixes before proposing a fix', () => {
+  const read = path => readFileSync(new URL(`../templates/${path}`, import.meta.url), 'utf8').replace(/\s+/g, ' ');
+  const skill = read('.opencode/skills/dfwsc-diagnose/SKILL.md');
+  const between = (from, to) => {
+    const start = skill.indexOf(from);
+    const end = skill.indexOf(to);
+    assert.ok(start >= 0 && end > start, `"${from}" must come before "${to}"`);
+    return skill.slice(start, end);
+  };
+  between('1. Reproduce the actual reported symptom', '2. Before proposing any fix');
+  const sections = [
+    [between('2. Before proposing any fix', '3. State up to three falsifiable hypotheses'), [
+      'Before proposing any fix, write the error signature and search for it:',
+      '`<error type> | <message> | <file> <function>`',
+      'In the message, replace personal, client and company names, emails, tokens, keys, IDs, dates, counts, paths, hosts and quoted values with `<x>`;',
+      'keep error and status codes.',
+      'Leave out line numbers.',
+      'With no thrown error, name the symptom, normalised the same way.',
+      'Search the error ledger;',
+      'with no ledger, search project docs and git history.',
+      'Search the parts separately too.',
+      'On a match, read it and tell the user which fixes already failed;',
+      'do not retry one unless you can say what is different now.',
+      'With no match, say where you searched.',
+    ]],
+    [between('4. Test one variable at a time', '5. Fix only a confirmed cause'), [
+      'After two disproved hypotheses recheck the symptom and boundary; after four, report why the approach needs reconsideration before more changes.',
+      'A fix has failed when the symptom remains or its regression check still fails.',
+      'Record each as "Tried and failed": what was tried, what happened, and the assumption behind it.',
+      'It also counts as a disproved hypothesis.',
+      'After two failed fixes, including any in a matching entry, stop:',
+      'name the assumption they shared and a new theory before trying again.',
+    ]],
+    [between('6. If reproduction requires', '## Handoff / optional error-history entry'), [
+      'Write history only when authorized. Redact logs; never retain client data, credentials, infrastructure details, or transcripts.',
+    ]],
+    [between('## Handoff / optional error-history entry', 'Adaptation credit:'), [
+      '- Signature:',
+      '- Hypotheses / experiments:',
+      '- Tried and failed (per fix): tried / happened / assumed',
+      "Keep the project ledger's own format and fit these facts into it; use this list when there is none.",
+      'Without authorization to write, give the entry in the handoff.',
+    ]],
+    [read('.dfwsc/THIRD-PARTY-NOTICES.md'), [
+      "Diagnosis's error-signature and failed-fix rules also adapt ideas directly from CYC Stack 0.11.0 (`cyc-error-ledger`, `cyc-challenge`).",
+    ]],
+  ];
+  for (const [section, phrases] of sections) {
+    for (const phrase of phrases) {
+      assert.ok(section.includes(phrase), `dfwsc-diagnose must say: ${phrase}`);
+    }
+  }
+});

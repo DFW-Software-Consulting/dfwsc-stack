@@ -111,7 +111,7 @@ test('wrap is a named skill that dfwsc routes to only on an explicit request', (
   const text = flat(source);
   assert.match(text, /^--- name: dfwsc-wrap description: Use when /);
   assert.match(flat(new URL('../templates/.opencode/skills/dfwsc/SKILL.md', import.meta.url)),
-    /`dfwsc-wrap` only when the user explicitly asks to wrap up/);
+    /Use `dfwsc-wrap` only when the user explicitly asks to wrap up\./);
   assert.doesNotMatch(text, /pr-draft|dfwsc-recap/);
 });
 

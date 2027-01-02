@@ -120,6 +120,8 @@ On request, `dfwsc-resume` also saves paused work to the gitignored
 `.dfwsc/handoffs/` in the primary checkout, [kept until you delete it](docs/frontend-and-handoffs.md#saved-handoffs).
 Ask to "greenlight" a plan settled in chat and `dfwsc-greenlight` saves it there as
 one full prompt for a fresh agent; it builds and publishes nothing.
+Say "I'm lost" or ask for a recap and `dfwsc-recap` gives one short card about the
+current session, changes nothing and waits for you.
 Ask to "wrap up" and `dfwsc-wrap` reports what is left without changing anything,
 then runs only the cleanup actions you approve one by one.
 
@@ -255,6 +257,7 @@ dfwsc-stack verify-worktree [--target PATH]
 dfwsc-stack status [--target PATH] [--json]
 dfwsc-stack preflight [--target PATH] [--base REF]
 dfwsc-stack pr-ready --repo OWNER/REPO --pr NUMBER [--deck-id ID] [--coderabbit auto|required|off]
+dfwsc-stack pr-draft <status|record|ready|undo> --repo OWNER/REPO --pr NUMBER [--target PATH] [--confirmed]
 dfwsc-stack rollback --operation UUID [--target PATH]
 dfwsc-stack uninstall [--target PATH] [--dry-run]
 dfwsc-stack upstream status [--target PATH] [--markdown]
@@ -270,8 +273,14 @@ dfwsc-stack capabilities
 ```
 
 `dfwsc-stack --version` reports the installed CLI version. `capabilities`
-returns a machine-readable probe for the review, watcher and handoff commands so older
-installed launchers can be rejected before invocation.
+returns a machine-readable probe for the review, watcher, handoff and draft
+commands so older installed launchers can be rejected before invocation.
+
+Pull requests opened by `dfwsc-ship` stay drafts until `pr-ready` passes for the
+current head. `pr-ready` reports that as `promotable`, and `pr-draft` changes the
+draft state, asking (`--confirmed`) before it touches one you set. The review bot
+policy now defaults to `off`. A push made outside the stack is only caught on the
+next ship or converge run. See [readiness and draft state](docs/pr-readiness.md#draft-state).
 
 `review-status` exits nonzero for missing, stale, non-approved, or unavailable
 approval evidence. Recording `rejected` or `blocked` succeeds when the record is

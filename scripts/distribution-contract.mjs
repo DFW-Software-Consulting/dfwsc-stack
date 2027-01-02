@@ -39,7 +39,8 @@ export const TEMPLATE_FILES = [
   'templates/.opencode/skills/dfwsc-greenlight/SKILL.md',
   'templates/.opencode/skills/dfwsc-impact/SKILL.md', 'templates/.opencode/skills/dfwsc-issues/SKILL.md',
   'templates/.opencode/skills/dfwsc-local-ci/SKILL.md', 'templates/.opencode/skills/dfwsc-preflight/SKILL.md',
-  'templates/.opencode/skills/dfwsc-prototype/SKILL.md', 'templates/.opencode/skills/dfwsc-resolve-conflicts/SKILL.md',
+  'templates/.opencode/skills/dfwsc-prototype/SKILL.md', 'templates/.opencode/skills/dfwsc-recap/SKILL.md',
+  'templates/.opencode/skills/dfwsc-resolve-conflicts/SKILL.md',
   'templates/.opencode/skills/dfwsc-resume/SKILL.md', 'templates/.opencode/skills/dfwsc-review-fixes/SKILL.md',
   'templates/.opencode/skills/dfwsc-review/SKILL.md', 'templates/.opencode/skills/dfwsc-ship/SKILL.md',
   'templates/.opencode/skills/dfwsc-verify/SKILL.md', 'templates/.opencode/skills/dfwsc-wrap/SKILL.md',
@@ -51,7 +52,7 @@ export const RELEASE_REQUIRED_FILES = [
   ...RELEASE_ROOT_FILES, 'bin/dfwsc-stack.mjs', ...RELEASE_DOCUMENTS,
   'scripts/activation.mjs', 'scripts/attribution.mjs', 'scripts/build-release.mjs', 'scripts/check-distribution.mjs',
   'scripts/check-runner.mjs', 'scripts/distribution-contract.mjs', 'scripts/handoff.mjs', 'scripts/host-config.mjs', 'scripts/install.mjs',
-  'scripts/launcher.mjs', 'scripts/opencode-permissions.mjs', 'scripts/preflight.mjs', 'scripts/pr-ready.mjs',
+  'scripts/launcher.mjs', 'scripts/opencode-permissions.mjs', 'scripts/preflight.mjs', 'scripts/pr-draft.mjs', 'scripts/pr-ready.mjs',
   'scripts/recovery.mjs', 'scripts/release-bundle.mjs', 'scripts/status.mjs', 'scripts/updates.mjs', 'scripts/upstream-watch.mjs',
   'scripts/review-record.mjs', 'scripts/pr-watcher.mjs', ...TEMPLATE_FILES,
 ];
