@@ -77,12 +77,14 @@ no lowercase or `S` entries, because edits to those are hidden from status.
 
 A commit made while detached and then left is lost with the worktree's HEAD
 reflog, so also read `git -C <worktree> reflog show HEAD` and check each commit
-in it with `git -C <worktree> for-each-ref --contains <id>`. If no ref contains a
-commit, removal is not offered and its ID is listed, unless an amend or rebase
-replaced it: list those in the approval instead. Replaced means the line above
-the commit (the next move) says `commit (amend)` or `(start): checkout`, or the
+in it with `git -C <worktree> for-each-ref --contains <id>`. If no ref contains
+a commit, list its ID and subject (`git -C <worktree> log -1 --oneline <id>`).
+Removal is not offered, unless an amend or rebase moved HEAD off it: then the
+approval names each such commit and says that removing the worktree loses it for
+good. An amend or rebase moved HEAD off a commit when, for any of its lines, the
+line above (the next move) says `commit (amend)` or `(start): checkout`, or the
 commit is an ancestor (`git merge-base --is-ancestor`) of one under a
-`(start): checkout` line; anything else is not replaced. A reflog that is
+`(start): checkout` line; anything else does not count. A reflog that is
 missing, empty or unreadable is "unknown", so removal is not offered.
 
 Also run `find <worktree> -mindepth 2 \( -name .git -o -name HEAD \)`. A clone
@@ -92,7 +94,8 @@ holds `objects` and `refs` (a bare repository), means removal is not offered. A
 plain removal also deletes ignored files without any warning. List what
 `status --ignored` shows in the request before the user approves it: a
 dependency or build folder may be one entry with its file count, but only after
-checking it for env and key files, which are always listed by name; list every other ignored file individually.
+checking it for env and key files, which are always listed by name; list every
+other ignored file individually.
 
 Run `git worktree remove <path>`. Never use `--force`, and never delete the
 folder by hand. Removing the worktree you are working in also works, but later
