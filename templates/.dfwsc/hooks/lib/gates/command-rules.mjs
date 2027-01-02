@@ -228,13 +228,33 @@ const ghCreateValues = words('-H --head -B --base -t --title -b --body -F --body
 // Text of a script the parser cannot read, or of a command handed to a program that runs its arguments.
 const prototypeText = new RegExp(String.raw`(?:\bgit\b[^;&|\n]*\bpush\b|${ghPrPattern('create|new').source}[^;&|\n]*(?:--head|\s-H))[^;&|\n]*(?:[\s:'"+=]|heads\/)prototype\/`)
 
-function prototypePush(seg, git) {
+// The branch the latest earlier `git switch`/`checkout` in this command and directory names; null when there
+// is none to trust (path restore, substituted name), so the caller asks git for the current branch.
+const switchValues = words('-b -B -c -C --create --force-create --orphan --conflict')
+function switchedBranch(seg, segments, git) {
+  let branch = null
+  for (const earlier of segments.slice(0, segments.indexOf(seg))) {
+    const { sub, args } = earlier.git ?? {}
+    if ((sub !== 'switch' && sub !== 'checkout') || earlier.dir !== seg.dir || args.includes('--')) continue
+    const { rest, all, has } = scanOptions(args, switchValues)
+    const created = all('-b', '-B', '-c', '-C', '--create', '--force-create', '--orphan').at(-1)
+    if (created === undefined && rest.length !== 1) continue
+    let name = created ?? rest[0]
+    if (created === undefined && has('-t', '--track')) name = name.slice(name.indexOf('/') + 1)
+    if (name === '-' || /[$`]|@\{/.test(name)) branch = null
+    else if (created !== undefined || sub === 'switch' || isPrototype(name) || git?.branchExists?.(seg.dir, name)) branch = name
+  }
+  return branch
+}
+const branchAt = (seg, dir, segments, git) => (dir == null ? null : switchedBranch(seg, segments, git) ?? git?.currentBranch?.(dir) ?? null)
+
+function prototypePush(seg, git, segments) {
   const args = seg.git.args
   const flags = flagsOf(args, pushValueOpts)
-  if (flags.includes('--delete') || flags.some((f) => /^-[a-zA-Z]*d[a-zA-Z]*$/.test(f))) return false
+  if (flags.includes('--delete') || flags.some((f) => /^-[a-np-zA-Z]*d[a-zA-Z]*$/.test(f))) return false
   const [remoteArg, ...refspecs] = positionals(args, pushValueOpts)
   const dir = redirectsRepo(seg.argv) ? null : seg.dir
-  const branch = dir == null ? null : git?.currentBranch?.(dir) ?? null
+  const branch = branchAt(seg, dir, segments, git)
   const config = branch == null ? null : git.pushConfig?.(dir, branch)
   const tracked = ['upstream', 'tracking'].includes(config?.mode)
   // `matching` updates only branches the remote already has.
@@ -261,7 +281,7 @@ function prototypePush(seg, git) {
   })
 }
 
-function prototypePr(seg, git) {
+function prototypePr(seg, git, segments) {
   if (!ghPrCreateArgs(seg.argv) && !ghPrArgs(seg.argv, 'new')) return false
   const { all, has } = scanOptions(seg.argv.slice(1), ghCreateValues)
   if (has('--help')) return false
@@ -272,14 +292,14 @@ function prototypePr(seg, git) {
     // A substituted head is most likely the current branch.
     if (!/[$`]/.test(head)) return false
   }
-  const branch = seg.dir == null ? null : git?.currentBranch?.(seg.dir)
+  const branch = branchAt(seg, seg.dir, segments, git)
   return branch != null && isPrototype(branch)
 }
 
-function prototypeShare(seg, ctx) {
-  if (seg.git) return seg.git.sub === 'push' && prototypePush(seg, ctx.git)
+function prototypeShare(seg, ctx, segments) {
+  if (seg.git) return seg.git.sub === 'push' && prototypePush(seg, ctx.git, segments)
   if (seg.opaque) return prototypeText.test(seg.text)
-  if (seg.prog === 'gh') return prototypePr(seg, ctx.git)
+  if (seg.prog === 'gh') return prototypePr(seg, ctx.git, segments)
   return argRunners.has(seg.prog) && prototypeText.test(seg.argv.slice(1).join(' '))
 }
 
@@ -477,7 +497,7 @@ export function inspectCommand(command, ctx = {}) {
     const check = segmentChecks[rule.id]
     if (!check) continue
     for (const seg of segments) {
-      const hit = check(seg, ctx ?? {})
+      const hit = check(seg, ctx ?? {}, segments)
       if (hit) return { id: rule.id, message: hit.message ?? rule.message }
     }
   }

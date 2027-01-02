@@ -188,6 +188,50 @@ test('an undeterminable current branch keeps the existing rules', withRepos((mak
   } finally { rmSync(plain, { recursive: true, force: true }); }
 }));
 
+test('a switch to a prototype earlier in the same command is followed', withRepos((make) => {
+  const root = make('feat/x');
+  denied(root, [
+    'git checkout -b prototype/new && git push -u origin HEAD',
+    'git checkout -B prototype/new && git push',
+    'git switch -c prototype/new && git push',
+    'git switch -C prototype/new; git push origin HEAD',
+    'git switch prototype/x && git push',
+    'git checkout prototype/x && git push origin @',
+    'git switch -c prototype/x; gh pr create',
+    'git switch --track origin/prototype/x && git push',
+    `cd ${root} && git switch prototype/x && git push`,
+    'git switch feat/y && git switch prototype/x && git push',
+    'git switch prototype/x && git checkout -- file && git push',
+  ]);
+  allowed(root, [
+    'git switch prototype/x && git switch feat/x && git push',
+    `git -C ${make('feat/x')} switch prototype/x && git push`,
+    'git switch "$B" && git push',
+  ]);
+}));
+
+test('a switch away from a prototype earlier in the same command is followed', withRepos((make) => {
+  const root = make('prototype/x');
+  sh(root, 'branch', 'feat/y');
+  allowed(root, [
+    'git switch feat/y && git push',
+    'git checkout feat/y && git push -u origin HEAD',
+    'git switch -c feat/new && git push -u origin HEAD',
+    'git checkout -b feat/new && gh pr create',
+  ]);
+  denied(root, [
+    'git checkout -- file && git push',
+    'git checkout src/file.js && git push',
+    'git checkout feat/y -- file && git push',
+    'git checkout "$B" && git push',
+    'git switch - && git push',
+  ]);
+}));
+
+test('an attached push option value is not a delete flag', withRepos((make) => {
+  denied(make('feat/x'), ['git push -odeploy origin prototype/x']);
+}));
+
 test('forced pushes of a prototype branch stay with the force-push rule', () => {
   for (const command of ['git push origin +prototype/x', 'git push --force-with-lease origin prototype/x']) {
     assert.equal(inspectCommand(command)?.id, 'force-push', command);

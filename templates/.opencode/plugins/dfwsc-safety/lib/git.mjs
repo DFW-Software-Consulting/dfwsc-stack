@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { hash } from './config.mjs'
-import { pushState } from './git-state.mjs'
+import { branchExists, pushState } from './git-state.mjs'
 import { receiptStatus } from './evidence.mjs'
 
 function git(directory, args) {
@@ -125,4 +125,4 @@ export function pushConfig(directory, branch) {
 }
 
 // Injectable git probes used by the core.
-export const defaultGit = { isPrimaryCheckout, worktreeIdentity, isInsideRepo, verificationStatus, currentBranch, defaultBranch, pushRemote, prototypeBranches, pushConfig }
+export const defaultGit = { isPrimaryCheckout, worktreeIdentity, isInsideRepo, verificationStatus, currentBranch, defaultBranch, pushRemote, prototypeBranches, pushConfig, branchExists }
