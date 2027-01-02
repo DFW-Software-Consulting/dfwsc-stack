@@ -22,6 +22,9 @@ test('optional workflows install portably without publishing or overwriting loca
   assert.match(converge, /`gh pr merge <number> --repo <owner>\/<repo>`[^.]*the user/);
   assert.match(converge, /even when no fixes were needed/);
   assert.match(converge, /posting\/amending the single review comment/);
+  const outcome = converge.split('Publish replies or thread resolutions')[1].replace(/\s+/g, ' ');
+  assert.match(outcome, /whether the pull request is a draft or ready, and why/);
+  assert.match(outcome, /Only when `pr-ready` returned `ready: true`, end with `gh pr merge/);
   const issue = readFileSync(join(root, '.opencode/skills/dfwsc-issues/SKILL.md'), 'utf8');
   assert.match(issue, /Only an explicit approval of the shown drafts and target/);
   assert.match(issue, /Scan drafts and briefs/);

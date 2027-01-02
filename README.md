@@ -253,6 +253,7 @@ dfwsc-stack verify-worktree [--target PATH]
 dfwsc-stack status [--target PATH] [--json]
 dfwsc-stack preflight [--target PATH] [--base REF]
 dfwsc-stack pr-ready --repo OWNER/REPO --pr NUMBER [--deck-id ID] [--coderabbit auto|required|off]
+dfwsc-stack pr-draft <status|record|ready|undo> --repo OWNER/REPO --pr NUMBER [--target PATH] [--confirmed]
 dfwsc-stack rollback --operation UUID [--target PATH]
 dfwsc-stack uninstall [--target PATH] [--dry-run]
 dfwsc-stack upstream status [--target PATH] [--markdown]
@@ -268,8 +269,14 @@ dfwsc-stack capabilities
 ```
 
 `dfwsc-stack --version` reports the installed CLI version. `capabilities`
-returns a machine-readable probe for the review, watcher and handoff commands so older
-installed launchers can be rejected before invocation.
+returns a machine-readable probe for the review, watcher, handoff and draft
+commands so older installed launchers can be rejected before invocation.
+
+Pull requests opened by `dfwsc-ship` stay drafts until `pr-ready` passes for the
+current head. `pr-ready` reports that as `promotable`, and `pr-draft` changes the
+draft state, asking (`--confirmed`) before it touches one you set. The review bot
+policy now defaults to `off`. A push made outside the stack is only caught on the
+next ship or converge run. See [readiness and draft state](docs/pr-readiness.md#draft-state).
 
 `review-status` exits nonzero for missing, stale, non-approved, or unavailable
 approval evidence. Recording `rejected` or `blocked` succeeds when the record is

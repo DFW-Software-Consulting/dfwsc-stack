@@ -231,3 +231,103 @@ test('only the exact unsupported-plan response may omit unavailable rulesets', (
     return fixture().run(args);
   } }));
 });
+
+// GitHub may report mergeable_state "draft" for a draft; both shapes must be promotable.
+const draftPull = (changes = {}) => {
+  const value = { ...fixture().values.pull, draft: true, ...changes };
+  return { pull: value, final: value };
+};
+const byDefault = changes => prReady({ repo, pr: 1, run: fixture(changes).run });
+
+test('a clean draft is promotable and not ready', () => {
+  for (const mergeable_state of ['clean', 'draft']) {
+    const result = byDefault(draftPull({ mergeable_state }));
+    assert.equal(result.draft, true);
+    assert.equal(result.promotable, true);
+    assert.equal(result.ready, false);
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.missing, ['draft']);
+  }
+  const ready = byDefault({});
+  assert.equal(ready.draft, false);
+  assert.equal(ready.promotable, false);
+});
+
+test('a draft with failed CI, a stale review, conflicts or a moved head is not promotable', () => {
+  const failing = [{ id: 1, name: 'unit', status: 'completed', conclusion: 'failure', app: { id: 10 } }];
+  const stale = [{ id: 1, user: { login: 'owner' }, body: review.replace(head, baseSha) }];
+  for (const [changes, missing] of [
+    [{ ...draftPull(), checks: failing }, 'ci'],
+    [{ ...draftPull(), comments: stale }, 'review'],
+    [draftPull({ mergeable: false, mergeable_state: 'dirty' }), 'mergeability'],
+    [draftPull({ mergeable: null, mergeable_state: 'draft' }), 'mergeability'],
+    [draftPull({ mergeable: false, mergeable_state: 'draft' }), 'mergeability'],
+    [{ ...draftPull(), final: { ...draftPull().pull, head: { sha: baseSha } } }, 'pull-request-moved'],
+  ]) {
+    const result = byDefault(changes);
+    assert.equal(result.promotable, false);
+    assert.ok(result.missing.includes(missing), `${missing}: ${result.missing}`);
+  }
+  // Only a draft may report mergeable_state "draft".
+  const value = { ...fixture().values.pull, mergeable_state: 'draft' };
+  assert.ok(byDefault({ pull: value, final: value }).missing.includes('mergeability'));
+});
+
+const bot = { login: 'coderabbitai[bot]' };
+const botPending = { id: 9, context: 'CodeRabbit', state: 'pending', creator: bot };
+const botCheck = { id: 9, name: 'CodeRabbit', status: 'in_progress', app: { id: 347564, slug: 'coderabbitai' } };
+const botChanges = { id: 1, user: bot, state: 'CHANGES_REQUESTED', commit_id: baseSha };
+const unit = fixture().values.checks[0];
+
+test('by default the review bot never holds a pull request back', () => {
+  for (const changes of [
+    { contents: [{ name: '.coderabbit.yaml' }] },
+    { statuses: [botPending] },
+    { statuses: [{ ...botPending, state: 'failure' }] },
+    { checks: [unit, botCheck] },
+    { reviews: [botChanges], threads: [{ isResolved: true }] },
+  ]) {
+    const result = byDefault({ ...draftPull(), ...changes });
+    assert.equal(result.promotable, true, JSON.stringify([changes, result.missing]));
+    assert.equal(result.coderabbit.policy, 'off');
+    assert.equal(result.coderabbit.active, false);
+  }
+  assert.deepEqual(byDefault({ statuses: [botPending] }).ci.pending, ['CodeRabbit'], 'still reported');
+});
+
+test('by default unresolved threads, a person and branch protection still block', () => {
+  const blocks = (changes, missing) => {
+    const result = byDefault({ ...draftPull(), ...changes });
+    assert.equal(result.promotable, false, JSON.stringify(changes));
+    assert.ok(result.missing.includes(missing), `${missing}: ${result.missing}`);
+  };
+  blocks({ reviews: [botChanges], threads: [{ isResolved: false }] }, 'review-threads');
+  blocks({ reviews: [botChanges, { ...botChanges, id: 2, user: { login: 'person' } }] }, 'changes-requested');
+  blocks({ statuses: [botPending], branch: { protected: true, protection: { enabled: true,
+    required_status_checks: { contexts: ['CodeRabbit'], checks: [] } } } }, 'ci');
+  blocks({ checks: [unit, botCheck], rules: [{ type: 'required_status_checks',
+    parameters: { required_status_checks: [{ context: 'CodeRabbit', integration_id: 347564 }] } }] }, 'ci');
+  // The bot's own check is not evidence that CI ran.
+  blocks({ checks: [], statuses: [{ ...botPending, state: 'success' }] }, 'ci');
+  // Another check with a similar name is not the bot's.
+  blocks({ statuses: [{ id: 9, context: 'coderabbit-config-lint', state: 'failure' }] }, 'ci');
+});
+
+test('required and auto keep waiting for the review bot', () => {
+  for (const policy of ['required', 'auto']) {
+    const result = check({ ...draftPull(), statuses: [botPending] }, policy);
+    assert.equal(result.promotable, false);
+    assert.deepEqual(result.missing, ['draft', 'ci', 'coderabbit']);
+  }
+  assert.ok(check({ reviews: [botChanges] }, 'auto').missing.includes('changes-requested'));
+});
+
+test('only a status the bot created is exempt', () => {
+  for (const creator of [undefined, null, {}, { login: 'person' }, { login: 'coderabbitai' }]) {
+    for (const state of ['pending', 'failure']) {
+      const result = byDefault({ ...draftPull(), statuses: [{ ...botPending, state, creator }] });
+      assert.equal(result.promotable, false, JSON.stringify([state, creator]));
+      assert.ok(result.missing.includes('ci'));
+    }
+  }
+});

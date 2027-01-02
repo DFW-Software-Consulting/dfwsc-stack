@@ -240,3 +240,208 @@ test('portable skills and reviewer name no personal model, provider, agent, or m
     assert.doesNotMatch(text, /^\s*(?:model|provider|variant):/m);
   }
 });
+
+// One numbered step, or one "## " section, so a rule cannot pass from somewhere else in the file.
+const step = (name, number) => {
+  const found = read(name).match(new RegExp(`^${number}\\. \\*\\*[\\s\\S]*?(?=^\\d+\\. \\*\\*|^## |(?![\\s\\S]))`, 'm'));
+  assert.ok(found, `${name} step ${number}`);
+  return found[0].replace(/\s+/g, ' ');
+};
+const section = (name, title) => {
+  const found = read(name).split(/^## /m).find((part) => part.startsWith(`${title}\n`));
+  assert.ok(found, `${name} section ${title}`);
+  return found.replace(/\s+/g, ' ');
+};
+
+test('dfwsc-ship opens every pull request as a draft and records it, or says drafts are unsupported', () => {
+  const open = step('dfwsc-ship', 5);
+  assert.match(open, /`gh pr create --draft`/);
+  assert.match(open, /`dfwsc-stack pr-draft record --repo <owner>\/<repo> --pr <n>`/);
+  assert.match(open, /only for a pull request this run just created/);
+  assert.match(open, /If GitHub says drafts are not supported, say so, check with `gh pr list --head <branch> --state all[^`]*` that nothing was created, then run `gh pr create` without `--draft` and skip every draft step/);
+  assert.match(open, /Any other error stops/);
+});
+
+test('dfwsc-ship returns its ready pull request to draft at the start of a run and before every push', () => {
+  assert.match(step('dfwsc-ship', 0), /`pr-draft` in `capabilities`/);
+  assert.match(step('dfwsc-ship', 0), /`dfwsc-stack pr-draft status[^`]*`[^.]*\. If `headMoved` is true[^.]*`pr-draft undo`/);
+  assert.match(step('dfwsc-ship', 4), /Before pushing to an open pull request that is not a draft, run `dfwsc-stack pr-draft undo[^`]*`/);
+  assert.match(step('dfwsc-ship', 7), /step 4's draft rule applies to every push/);
+});
+
+test('dfwsc-ship asks before changing a draft state the stack did not set', () => {
+  const rules = section('dfwsc-ship', 'Draft state');
+  assert.match(rules, /`ownership: "unknown"`[^.]*ask the user before changing it/);
+  assert.match(rules, /Add `--confirmed` only after the user says yes/);
+  assert.match(rules, /If the user says no, leave it as it is, carry on, and report it/);
+  assert.match(rules, /`outcome` is `failed` or `unknown`[^.]*stop/);
+});
+
+test('dfwsc-ship marks ready only when promotable, rechecks, and reports the state', () => {
+  const readiness = step('dfwsc-ship', 8);
+  assert.match(readiness, /Only if it returns `promotable: true`[^.]*`dfwsc-stack pr-draft ready/);
+  assert.match(readiness, /wait for the checks again[^.]*rerun `pr-ready`/);
+  assert.match(readiness, /If it is then not `ready: true`, run `dfwsc-stack pr-draft undo/);
+  assert.match(readiness, /`--coderabbit off` is the default/);
+  assert.match(readiness, /resolve their threads/);
+  assert.doesNotMatch(readiness, /`--coderabbit auto` by default/);
+  const report = step('dfwsc-ship', 9);
+  assert.match(report, /whether the pull request is a draft or ready, and why/);
+  assert.match(report, /Only when `pr-ready` returned `ready: true`, end with `gh pr merge/);
+  assert.match(report, /deny merges by an agent/);
+});
+
+test('dfwsc-converge treats a draft as expected and drives its state the same way', () => {
+  assert.doesNotMatch(section('dfwsc-converge', 'Before acting'), /A fork, draft/);
+  assert.match(section('dfwsc-converge', 'Before acting'), /A draft is expected, not a blocker/);
+  const rules = section('dfwsc-converge', 'Draft state');
+  assert.match(rules, /`pr-draft` in `capabilities`/);
+  assert.match(rules, /`ownership: "unknown"`[^.]*ask the user before changing it/);
+  assert.match(rules, /Add `--confirmed` only after the user says yes/);
+  assert.match(rules, /If the user says no, leave it as it is, carry on, and report it/);
+  assert.match(rules, /`outcome` is `failed` or `unknown`[^.]*stop/);
+  assert.match(rules, /drafts are not supported[^.]*say so[^.]*skip every draft step/);
+  assert.match(step('dfwsc-converge', 1), /`dfwsc-stack pr-draft status[^`]*`[^.]*\. If `headMoved` is true[^.]*`pr-draft undo`/);
+  assert.match(step('dfwsc-converge', 4), /Before pushing to a pull request that is not a draft, run `dfwsc-stack pr-draft undo/);
+  assert.match(step('dfwsc-converge', 5), /`--coderabbit off` is the default/);
+  assert.match(step('dfwsc-converge', 5), /resolve their threads/);
+  const promote = step('dfwsc-converge', 8);
+  assert.match(promote, /Only if `pr-ready` returned `promotable: true`[^.]*`dfwsc-stack pr-draft ready/);
+  assert.match(promote, /wait for the checks again[^.]*rerun `pr-ready`/);
+  assert.match(promote, /If it is then not `ready: true`, run `dfwsc-stack pr-draft undo/);
+  assert.match(section('dfwsc-converge', 'Optional persistent observation'), /`head-changed`[^.]*`pr-draft status`/);
+});
+
+test('both skills return their ready pull request to draft whenever it is assessed as not ready', () => {
+  for (const [name, number] of [['dfwsc-ship', 8], ['dfwsc-converge', 5]]) {
+    const text = step(name, number);
+    assert.match(text, /Whenever readiness is assessed and a pull request that is not a draft is not `ready: true`, run `dfwsc-stack pr-draft undo[^`]*` and report why/, name);
+    assert.match(text, /`ownership: "unknown"` still means ask first/, name);
+    assert.match(text, /checks that are only still pending right after marking it ready are waited for first/, name);
+  }
+  assert.match(step('dfwsc-converge', 8), /step 5's not-ready rule/);
+});
+
+test('both skills say the user must mark ready when only a required approval is left', () => {
+  for (const name of ['dfwsc-ship', 'dfwsc-converge']) {
+    const text = step(name, 8);
+    assert.match(text, /required human or code-owner approval is the only thing left/, name);
+    assert.match(text, /the user must mark the pull request ready themselves to request it/, name);
+    assert.match(text, /treats that state as the user's/, name);
+  }
+});
+
+test('both skills stop on any pr-draft failure without a documented next step', () => {
+  for (const name of ['dfwsc-ship', 'dfwsc-converge']) {
+    const rules = section(name, 'Draft state');
+    assert.match(rules, /`ok: false` that has no next step in this section[^.]*stop and report it/, name);
+    assert.match(rules, /`record-not-written`/, name);
+    assert.match(rules, /`refused: "needs-confirmation"` means ask/, name);
+  }
+});
+
+const convergeReport = () => read('dfwsc-converge').split('Publish replies or thread resolutions')[1].split('Never merge')[0].replace(/\s+/g, ' ');
+
+test('both skills undo on a bad stamp or open MUST-FIX and withhold the merge command', () => {
+  assert.match(step('dfwsc-ship', 8), /verify stamp is failed or missing for HEAD, or a MUST-FIX finding is open, even if `pr-ready` returns `ready: true`[^.]*`pr-draft undo`[^.]*unknown ownership still asks first[^.]*do not give the merge command/);
+  assert.match(step('dfwsc-converge', 5), /a MUST-FIX finding is open, even if `pr-ready` returns `ready: true`[^.]*`pr-draft undo`[^.]*unknown ownership still asks first[^.]*do not give the merge command/);
+  assert.match(step('dfwsc-converge', 7), /verify failed or could not produce a stamp[^.]*apply step 5's undo rule even if `pr-ready` returned `ready: true`[^.]*do not give the merge command/);
+  assert.match(step('dfwsc-ship', 2), /apply step 8's undo rule before stopping/);
+  assert.match(step('dfwsc-converge', 7), /apply step 5's undo rule/);
+  for (const report of [step('dfwsc-ship', 9), convergeReport()]) {
+    assert.match(report, /merge command also requires the verify stamp matching HEAD and no MUST-FIX finding open/);
+  }
+});
+
+test('both skills promote a head at most once and say how to see that approval is left', () => {
+  for (const name of ['dfwsc-ship', 'dfwsc-converge']) {
+    const text = step(name, 8);
+    assert.match(text, /Promote at most once per head per run/, name);
+    assert.match(text, /`gh pr view <n> --repo <owner>\/<repo> --json reviewDecision` returning `REVIEW_REQUIRED`/, name);
+  }
+});
+
+test('both skills keep a no for the rest of the run', () => {
+  for (const name of ['dfwsc-ship', 'dfwsc-converge']) {
+    assert.match(section(name, 'Draft state'), /A no from the user about a draft-state change holds for the rest of the run[^.]*do not ask again/, name);
+  }
+});
+
+test('both skills wait for an uncomputed mergeable value right after marking ready', () => {
+  for (const [name, number] of [['dfwsc-ship', 8], ['dfwsc-converge', 5]]) {
+    assert.match(step(name, number), /`mergeable` value GitHub has not computed yet[^.]*wait and reread/, name);
+  }
+});
+
+test('dfwsc-converge judges the stamp only after verify and reassesses before promoting', () => {
+  const assess = step('dfwsc-converge', 5);
+  assert.doesNotMatch(assess, /stamp is failed or missing/);
+  assert.match(assess, /A verify stamp that is only not created yet is not a reason to undo here[^.]*step 7/);
+  const promote = step('dfwsc-converge', 8);
+  const rerun = promote.indexOf('Rerun `pr-ready` now, after step 7');
+  assert.ok(rerun >= 0 && rerun < promote.indexOf('pr-draft ready'), 'rerun comes after verify and before promotion');
+  assert.match(promote, /never promote on step 5's result/);
+});
+
+test('dfwsc-ship counts a stamp as missing only after its verify was tried', () => {
+  assert.match(step('dfwsc-ship', 8), /run `dfwsc-stack verify` first[^.]*only after that was tried/);
+});
+
+test('dfwsc-ship undoes a ready pull request before any early not-ready stop', () => {
+  const rule = step('dfwsc-ship', 0);
+  assert.match(rule, /Before any not-ready stop before step 8[^.]*`review-status` that is not passing[^.]*not a draft[^.]*apply step 8's undo rule[^.]*unknown ownership still asks first/);
+});
+
+test('dfwsc-converge undoes a ready pull request before any early not-ready stop', () => {
+  const rule = section('dfwsc-converge', 'Draft state');
+  assert.match(rule, /Before every not-ready stop, including a "Before acting" handoff \(dirty unrelated work, a conflict needing a product decision, missing push permission\)/);
+  assert.match(rule, /valid finding whose fix is not authorized/);
+  assert.match(rule, /run `pr-draft status` first if it has not been read[^.]*not a draft[^.]*apply step 5's undo rule[^.]*unknown ownership still asks first[^.]*give no merge command/);
+  assert.match(rule, /without checking out or touching the dirty tree/);
+  assert.match(rule, /closed pull request[^.]*missing `pr-draft` capability[^.]*`failed` or `unknown`[^.]*drafts unsupported[^.]*already said no/);
+  assert.match(rule, /still pending[^.]*not created yet[^.]*not a reason to undo/);
+  assert.match(section('dfwsc-converge', 'Before acting'), /"Draft state"/);
+  assert.doesNotMatch(step('dfwsc-converge', 1), /not-ready stop/);
+});
+
+const says = (text, sentence, label) => assert.ok(text.includes(sentence), `${label} must say: ${sentence}`);
+const prDocs = () => readFileSync(join(repo, 'docs/pr-readiness.md'), 'utf8').replace(/\s+/g, ' ');
+
+test('both skills and the docs say what the bot policies need to promote a draft', () => {
+  const rule = "`--coderabbit auto` and `required` need the repository to set `reviews.auto_review.drafts: true` (CodeRabbit's default is false) for the stack to promote a draft: it never promotes before a required approval exists, and CodeRabbit skips drafts without that setting.";
+  const report = 'When `coderabbit` is missing on a draft, name an unset `reviews.auto_review.drafts: true` as the likely cause.';
+  says(step('dfwsc-ship', 8), rule, 'dfwsc-ship step 8');
+  says(step('dfwsc-converge', 5), rule, 'dfwsc-converge step 5');
+  says(step('dfwsc-ship', 9), report, 'dfwsc-ship report');
+  says(convergeReport(), report, 'dfwsc-converge report');
+  says(prDocs(), 'For the stack to promote a draft under either policy, the repository also has to set `reviews.auto_review.drafts: true` in its CodeRabbit configuration: the default is false, so CodeRabbit skips drafts, and the stack never promotes before a required approval exists.', 'docs');
+});
+
+test('the docs tell a project that relied on the bot what the off default changes', () => {
+  const docs = prDocs();
+  says(docs, 'Upgrading: the default used to be `auto`, which required the current-head approval of the bot when bot configuration or activity was seen.', 'docs');
+  says(docs, 'With the default `off` that approval is not required, and a pending or failed bot check blocks only if branch protection or a ruleset requires it; unresolved threads still block.', 'docs');
+  says(docs, 'To keep `auto` or `required`, make it an explicit user decision or put it in approved base-commit project instructions.', 'docs');
+});
+
+test('dfwsc-converge refreshes a missing or stale review comment before assessing', () => {
+  const assess = step('dfwsc-converge', 5);
+  const rule = 'Before running `pr-ready`, if the review comment for the current head is missing or stale and publication is authorized, run `dfwsc-review` in PR mode and post or amend the single comment; otherwise report it as the missing item.';
+  says(assess, rule, 'dfwsc-converge step 5');
+  says(assess, 'Nothing needs pushing for this, it uses no fix round unless it leads to fixes, and a comment already refreshed for this head after a push is not posted again.', 'dfwsc-converge step 5');
+  assert.ok(assess.indexOf(rule) < assess.indexOf('`dfwsc-stack pr-ready --repo'), 'review comes before the assessment');
+});
+
+test('dfwsc-converge checks readiness before undoing for a local or permission obstacle', () => {
+  const rule = section('dfwsc-converge', 'Draft state');
+  says(rule, 'apply step 5\'s undo rule, except in the local-obstacle case below; unknown ownership still asks first, and give no merge command.', 'stop rule');
+  says(rule, "The local-obstacle case is a handoff caused only by dirty unrelated work or missing push permission: first run the read-only `pr-ready` with the run's `--coderabbit` flag and apply step 5's rule to its result.", 'stop rule');
+  says(rule, '`ready: true` with no MUST-FIX finding open leaves the pull request as it is; a result that is not passing, or that cannot be assessed, returns it to draft (unknown ownership still asks first); give no merge command either way.', 'stop rule');
+  says(rule, 'Checks that are only still pending right after marking it ready are waited for first, as step 5 says, and a verify stamp that is only not created yet is not a reason to undo.', 'stop rule');
+});
+
+test('both skills block re-promotion only for a head this run promoted', () => {
+  for (const name of ['dfwsc-ship', 'dfwsc-converge']) {
+    assert.match(step(name, 8), /a head this run promoted and then returned to draft stays a draft/, name);
+  }
+});
