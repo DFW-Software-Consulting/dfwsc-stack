@@ -17,16 +17,19 @@ what you checked now apart from what is unchecked or only remembered. Report:
 
 - Finished work and how it was checked (command, result and revision). An old
   pass is history, not a current check.
-- PRs with state, draft or ready (`isDraft`) and checks: `gh pr list` and
-  `gh pr view`.
+- PRs with state, draft or ready (`isDraft`) and checks:
+  `gh pr list --state all --head <branch>` for each branch (plain `gh pr list`
+  hides merged PRs) and `gh pr view`.
 - Uncommitted, untracked, stashed and unpushed work:
   `git --no-optional-locks -C <worktree> status --ignored --untracked-files=all`,
-  `git stash list` (stashes are shared by all worktrees) and
+  `git reflog show refs/stash`, only when `git for-each-ref refs/stash` prints it
+  (stashes are shared by all worktrees) and
   `git log <branch> --not --remotes`. That does not cover detached worktrees:
   check their HEAD the same way, or report it unknown.
 - Worktrees and local branches: `git worktree list` (`--porcelain` shows locked
-  and detached ones) and `git branch`.
-- Follow-ups from this conversation with no open issue (`gh issue list`).
+  and detached ones) and `git for-each-ref refs/heads`.
+- Follow-ups from this conversation with no open issue
+  (`gh issue list --search <terms>` for each).
 
 `git log <branch> --not --remotes` reads local remote-tracking refs, which can be
 stale without a fetch. Read the live remote tip with `git ls-remote <remote>`,
@@ -70,10 +73,11 @@ command above with `--untracked-files=all`: under a config that hides untracked
 files, a plain removal deletes them. `git -C <worktree> ls-files -v` must show
 no lowercase or `S` entries, because edits to those are hidden from status.
 
-Also run `find <worktree> -mindepth 2 -name .git`. A clone or worktree inside an
-ignored folder shows only as `!! folder/`, and removal deletes its unsaved work:
-any hit means removal is not offered. A plain removal also deletes ignored files
-without any warning. List what `status --ignored` shows in the request before
+Also run `find <worktree> -mindepth 2 \( -name .git -o -name HEAD \)`. A clone
+or worktree inside an ignored folder shows only as `!! folder/`, and removal
+deletes its unsaved work. Any `.git` hit, or a `HEAD` file in a folder that also
+holds `objects` and `refs` (a bare repository), means removal is not offered. A
+plain removal also deletes ignored files without any warning. List what `status --ignored` shows in the request before
 the user approves it: a dependency or build folder may be one entry with its
 file count, but only after checking it for env and key files, which are always
 listed by name; list every other ignored file individually.
@@ -110,6 +114,8 @@ head repository and on the base repository
 (`gh pr list -R <owner>/<repo> --state open --head <branch>`, then
 `--base <branch>`). Never the default or a protected branch; if you cannot tell
 whether it is protected, do not offer it. Name the branch in the approval, then
-run `git push <remote> --delete <branch>`. A push that lands between the recheck
-and the delete would be lost, so delete right after the recheck, and report the
-deleted commit ID. If GitHub already deleted it, say so.
+recheck with `git ls-remote <remote> refs/heads/<branch>` and run
+`git push <remote> --delete refs/heads/<branch>`, so a tag with the same name is
+not touched. A push that lands between the recheck and the delete would be lost,
+so delete right after the recheck, and report the deleted commit ID. If GitHub
+already deleted it, say so.
