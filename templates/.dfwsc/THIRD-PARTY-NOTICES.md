@@ -12,6 +12,7 @@ DFWSC implementations and portable wording are independently scoped adaptations.
 Frontend journey, resume/handoff and greenlight guidance uses the same adaptation credit.
 The delivery skill's plan challenge also adapts ideas directly from CYC Stack 0.11.0 (`cyc-challenge`).
 The delivery skill's correction steps also adapt ideas directly from CYC Stack 0.11.0 (`cyc-correct`).
+Diagnosis's error-signature and failed-fix rules also adapt ideas directly from CYC Stack 0.11.0 (`cyc-error-ledger`, `cyc-challenge`).
 
 ## MIT License
 
