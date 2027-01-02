@@ -131,3 +131,36 @@ test('dfwsc-diagnose searches a failure signature and keeps tried fixes before p
     }
   }
 });
+
+function dfwscStep(from, to) {
+  const skill = readFileSync(new URL('../templates/.opencode/skills/dfwsc/SKILL.md', import.meta.url), 'utf8');
+  const start = skill.indexOf(from);
+  const end = skill.indexOf(to);
+  assert.ok(start >= 0 && end > start, `"${from}" must come before "${to}"`);
+  return skill.slice(start, end);
+}
+
+test('dfwsc frames preserved behaviour, exclusions and one question round', () => {
+  const step = dfwscStep('**Frame the outcome.**', '**Understand the project.**');
+  for (const phrase of [
+    'observable acceptance criteria, including at least one criterion for what must stay the same.',
+    'List what is out of scope.',
+    'Look facts up instead of asking about them.',
+    'Put every open consequential question in one numbered round, each with a recommended answer.',
+    'Skip the round when there is no such question.',
+  ]) {
+    assert.ok(step.includes(phrase), `dfwsc frame step must say: ${phrase}`);
+  }
+});
+
+test('dfwsc requires a failing run first or a stated exception', () => {
+  const step = dfwscStep('**Prove behavior.**', '**Verify.**');
+  for (const phrase of [
+    'A bug fix or new behavior needs a test or check that is seen failing before the change and passing after it.',
+    'When that truly cannot be done, such as for a docs-only or config text change with no meaningful failing test, say which change it is and why, and what was checked instead.',
+    'A refactor needs characterization tests that pass before and after the change.',
+  ]) {
+    assert.ok(step.includes(phrase), `dfwsc prove step must say: ${phrase}`);
+  }
+  assert.ok(!step.includes('when practical'), 'dfwsc prove step must not excuse a missing failing run as impractical');
+});
