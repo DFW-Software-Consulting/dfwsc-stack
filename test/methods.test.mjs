@@ -92,7 +92,7 @@ test('dfwsc-diagnose searches a failure signature and keeps tried fixes before p
     [between('2. Before proposing any fix', '3. State up to three falsifiable hypotheses'), [
       'Before proposing any fix, write the error signature and search for it:',
       '`<error type> | <message> | <file> <function>`',
-      'In the message, replace names, emails, tokens, keys, IDs, dates, counts, paths, hosts and quoted values with `<x>`;',
+      'In the message, replace personal, client and company names, emails, tokens, keys, IDs, dates, counts, paths, hosts and quoted values with `<x>`;',
       'keep error and status codes.',
       'Leave out line numbers.',
       'With no thrown error, name the symptom, normalised the same way.',
@@ -105,7 +105,7 @@ test('dfwsc-diagnose searches a failure signature and keeps tried fixes before p
     ]],
     [between('4. Test one variable at a time', '5. Fix only a confirmed cause'), [
       'After two disproved hypotheses recheck the symptom and boundary; after four, report why the approach needs reconsideration before more changes.',
-      'A fix has failed when the symptom or its regression check remains.',
+      'A fix has failed when the symptom remains or its regression check still fails.',
       'Record each as "Tried and failed": what was tried, what happened, and the assumption behind it.',
       'It also counts as a disproved hypothesis.',
       'After two failed fixes, including any in a matching entry, stop:',
