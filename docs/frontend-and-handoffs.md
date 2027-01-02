@@ -19,6 +19,15 @@ session. A greenlight plan adds Steps, Repo rules, Open questions and Stop point
 to the required headings; the command does not enforce those four. Saving a plan
 does not approve building or publishing it.
 
+Before saving paused work, `dfwsc-resume` stops the subagents and background
+tasks this session started and still holds a handle for, using the host's own
+stop, never a name or pattern. Anything it did not start, or cannot prove it
+started, is left alone, and it asks before stopping a migration, deploy, push or
+other write to shared data. Each one is listed under `## Evidence` as stopped,
+finished or still running; a failed stop counts as still running, and a host that
+cannot list or stop says so. This is guidance to the session, not something the
+`handoff` command does or checks. A plan handoff stops nothing.
+
 ```sh
 dfwsc-stack handoff save --kind plan|pause --name SLUG --from FILE [--target PATH]
 dfwsc-stack handoff list [--target PATH]
