@@ -35,33 +35,52 @@ test('recap installs under .omp only in the OMP project mode', t => {
   for (const host of ['.opencode', '.claude', '.agents']) assert.equal(existsSync(join(project, host, skillPath)), false, host);
 });
 
+// Every sentence of the skill, in order, on whitespace-normalised text, so rewrapping passes.
+// Matching at a position means a ban that is reversed, prefixed, extended or dropped fails.
+const rules = [
+  '--- name: dfwsc-recap',
+  "description: Use when the user says I'm lost, asks where are we, or asks for a recap of the current session.",
+  '---',
+  '# DFWSC Recap',
+  'Give one short card about the current session, then stop.',
+  'A recap changes nothing.',
+  '## The card',
+  'About 15 lines that fit on one screen, in plain words with no jargon:',
+  '- **Trying to**: the goal.',
+  '- **Done**: mark each item "checked: how, on what revision" or "not checked".',
+  '- **In progress or blocked**: what is running or stuck, and why.',
+  '- **Need from you**: exactly one decision or next step.',
+  'If nothing is needed, say so instead of making something up.',
+  'Write "unknown" for anything you do not know. Never fill it in or guess.',
+  'An old passing result is history, not a current check.',
+  'Give the revision it ran on, and say so if files changed since.',
+  '## Limits',
+  '- You may read this conversation and run read-only commands: `git status`, `git log`, `git diff --stat`, `dfwsc-stack status` if present, and `gh pr view` only when the task has a PR.',
+  '- Do not run tests, `dfwsc-stack verify` or `verify-worktree` (they write receipts), or `git fetch`.',
+  '- Do not edit or save anything, launch agents, or start the next step, even when it is obvious.',
+  'A recap starts no new work.',
+  '- Report work already running in the background as in progress.',
+  'Do not stop or restart it.',
+  'After the card, stop and wait for the user.',
+  '`dfwsc-resume` is for a new or interrupted session: it rebuilds context and rechecks the repository.',
+  'A recap is for the current session and never saves.',
+  'If the user wants to stop or move to another session, the Need line may say "ask me to pause this work", and no more.',
+];
+
 test('recap gives one short card, changes nothing and waits', () => {
-  const text = flat(source);
-  assert.match(text, /^---\s*name: dfwsc-recap description: Use when /);
-  const [, frontmatter, body] = text.split('---');
-  for (const phrase of ["I'm lost", 'where are we', 'recap', 'current session']) assert.ok(frontmatter.includes(phrase), phrase);
-  assert.doesNotMatch(frontmatter.split('description: ')[1], /: |^["']/);
-  for (const part of ['**Trying to**', '**Done**', '**In progress or blocked**', '**Need from you**']) assert.ok(body.includes(part), part);
-  for (const pattern of [
-    /about 15 lines/i, /one screen/, /plain words/i,
-    /checked: [^.]*revision/, /not checked/, /"unknown"/, /never fill it in or guess/i,
-    /files (have )?changed since/i,
-    /exactly one decision or next step/, /nothing is needed/i,
-    /changes nothing/i, /starts? no new work/i,
-    /stop and wait/i, /background[^.]*in progress/i,
-    /`dfwsc-resume`/, /never saves/i, /ask me to pause this work/,
-  ]) assert.match(text, pattern);
-  // Whole clauses, so that a flipped ban or an extra allowed command fails.
-  for (const clause of [
-    '- You may read this conversation and run read-only commands: `git status`, `git log`, `git diff --stat`, `dfwsc-stack status` if present, and `gh pr view` only when the task has a PR.',
-    '- Do not run tests, `dfwsc-stack verify` or `verify-worktree` (they write receipts), or `git fetch`.',
-    '- Do not edit or save anything, launch agents, or start the next step, even when it is obvious.',
-    'Do not stop or restart it.',
-  ]) assert.ok(text.includes(clause), clause);
+  const text = flat(source).trim();
+  let at = 0;
+  for (const rule of rules) {
+    assert.ok(text.startsWith(rule, at), rule);
+    at += rule.length + 1;
+  }
+  assert.equal(text.slice(at), '', 'no text after the last rule');
 });
 
 test('the delivery skill routes to recap', () => {
-  assert.match(flat(new URL('../templates/.opencode/skills/dfwsc/SKILL.md', import.meta.url)), /`dfwsc-recap`/);
+  const text = flat(new URL('../templates/.opencode/skills/dfwsc/SKILL.md', import.meta.url));
+  // The preceding sentence is included so that a word put in front of "Use" fails.
+  assert.ok(text.includes('greenlight a settled plan. Use `dfwsc-recap` when the user is lost or asks for a recap of this session.'));
 });
 
 test('the distribution check rejects a recap entry without its file and a file without its entry', async t => {
