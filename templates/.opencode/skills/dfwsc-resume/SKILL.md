@@ -37,7 +37,9 @@ Do either only when the user asks; never save a handoff on your own.
 - **Hand off a plan** (`--kind plan`): turn the plan agreed in chat into one
   complete prompt for a new session that has none of this conversation. Follow
   `dfwsc-greenlight`: its plan format replaces the six-heading draft below.
-- **Pause this work** (`--kind pause`): record the checkpoint above.
+  Nothing is stopped for a plan handoff.
+- **Pause this work** (`--kind pause`): record the checkpoint above. Before
+  saving a pause, follow "Stop this session's work before pausing".
 
 A pause uses these six headings, which a plan also contains, each with text
 ("None" when there is nothing):
@@ -65,6 +67,27 @@ checkout. Do not write there with an edit tool or shell redirection.
 
 To load one, run `dfwsc-stack handoff load --name ID` and then follow Resume.
 `dfwsc-stack handoff list` shows the IDs; do not pick one by recency alone.
+
+## Stop this session's work before pausing
+
+This section applies to `--kind pause` only; a plan handoff (`--kind plan`)
+stops nothing and skips it. Follow it after step 1 above confirms the command
+and before writing the draft.
+
+First list the subagents and background tasks this session started and still
+holds a handle for (task or agent id, process id). Stop those, using the host's
+own stop for that handle. Never stop anything by name or pattern. Never touch
+processes, servers, containers or sessions this session did not start, and leave
+alone a user-started one or one you cannot prove this session started. Before
+stopping something that is mid-write to shared data (a migration, deploy or
+push), ask the user; until they answer, leave it running.
+
+Record each one under `## Evidence`: what it was doing, and whether it is
+stopped, finished or still running (and why). For any in-flight command, add its
+last known output and how to check it. Keep that output short, without
+credentials or client data, and indented so that none of it reads as a heading.
+A stop that fails is recorded as still running. If the host cannot list or stop
+this work, say so and record what is known.
 
 ## Resume
 

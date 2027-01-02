@@ -358,3 +358,27 @@ test('resume skill saves only on request, names the draft headings and rechecks 
   assert.match(text, /readable only by you/);
   assert.match(text, /remove the draft, also when the save is refused/);
 });
+
+test('pause stops only work this session started and records the rest', () => {
+  const raw = readFileSync(new URL('../templates/.opencode/skills/dfwsc-resume/SKILL.md', import.meta.url), 'utf8');
+  const section = (title) => {
+    const found = raw.split(/^## /m).find((part) => part.startsWith(`${title}\n`)) ?? '';
+    return found.replace(/\s+/g, ' ');
+  };
+  const rule = section('Stop this session\'s work before pausing');
+  for (const sentence of [
+    'This section applies to `--kind pause` only; a plan handoff (`--kind plan`) stops nothing and skips it.',
+    'list the subagents and background tasks this session started and still holds a handle for (task or agent id, process id).',
+    'Stop those, using the host\'s own stop for that handle.',
+    'Never stop anything by name or pattern.',
+    'Never touch processes, servers, containers or sessions this session did not start, and leave alone a user-started one or one you cannot prove this session started.',
+    'Before stopping something that is mid-write to shared data (a migration, deploy or push), ask the user;',
+    'Record each one under `## Evidence`: what it was doing, and whether it is stopped, finished or still running (and why).',
+    'For any in-flight command, add its last known output and how to check it.',
+    'A stop that fails is recorded as still running.',
+    'If the host cannot list or stop this work, say so and record what is known.',
+  ]) assert.ok(rule.includes(sentence), sentence);
+  const handoff = section('Hand off a plan, or pause this work');
+  assert.ok(handoff.includes('Nothing is stopped for a plan handoff.'));
+  assert.ok(handoff.includes('Before saving a pause, follow "Stop this session\'s work before pausing".'));
+});
