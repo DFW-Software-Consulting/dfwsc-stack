@@ -23,14 +23,14 @@ No commit, push, issue, PR, deploy or merge is authorized by this method.
    changes) and the acceptance criteria. Never give it your explanation or
    defence of the change. The reviewer cannot run commands, so the coordinator
    supplies the diffs. Ask it to label each finding MUST-FIX, SHOULD-FIX or
-   CONSIDER, the `dfwsc-review` terms. If the diff is too large for one pass,
-   send it in bounded passes and disclose every file no pass saw. A range with
-   unseen files has not had a reviewer pass. If `dfwsc-reviewer` is installed but
-   cannot be launched from where you are (for example, you are a delegated
-   worker), hand the review to your coordinator and do not skip it. If no
-   reviewer is available at all, do the same pass yourself and say it was not
-   independent. For high-risk changes, then get the user's go-ahead before
-   calling the change ready.
+   CONSIDER, the `dfwsc-review` terms. Ask it for a verdict too: approved,
+   rejected or blocked. If the diff is too large for one pass, send it in bounded
+   passes and disclose every file no pass saw. A range with unseen files has not
+   had a reviewer pass. If `dfwsc-reviewer` is installed but cannot be launched
+   from where you are (for example, you are a delegated worker), hand the review
+   to your coordinator and do not skip it. If no reviewer is available at all, do
+   the same pass yourself and say it was not independent. For high-risk changes,
+   then get the user's go-ahead before calling the change ready.
 4. Check project rules, leftover debug/test scaffolding, negative paths,
    authorization and indirect consumers using `dfwsc-impact`.
 5. Validate your findings and the reviewer's against current code. Fix valid
@@ -44,13 +44,17 @@ No commit, push, issue, PR, deploy or merge is authorized by this method.
 7. If fixes were made, send the changed diff back to a fresh reviewer once, under
    the rules of step 3. Report the remaining findings; do not loop. New CONSIDER
    findings go to the user as in step 6. Report any edit made after this pass as
-   not independently reviewed.
+   not independently reviewed. A second pass over only the changed diff counts
+   only when the first pass covered everything else.
 8. Report fixed, remaining, failed, skipped and unverified items, the exact range,
    files reviewed and check evidence. Failed checks never become a silent pass.
    Report whether the reviewer pass was independent, the commit SHA that was
    `HEAD` at the last independent pass, its base commit, whether the tree was
    clean then and is still unchanged, and every open MUST-FIX and SHOULD-FIX. A
-   self-review never lets `dfwsc-ship` skip its local review.
+   self-review never lets `dfwsc-ship` skip its local review. Report whether the
+   independent passes together covered the whole `<base>..HEAD` range with no
+   unseen file. Report the reviewer's verdict, and each reviewer MUST-FIX or
+   SHOULD-FIX you judged invalid, with the reason.
 
 Ship may reuse this review but retains its explicit authorization and clean-HEAD
 publication stamp sequence. A preflight inventory is not verification evidence.

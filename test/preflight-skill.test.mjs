@@ -22,7 +22,8 @@ test('preflight gives a fresh reviewer the diff and criteria on every run, witho
     'On every run, after collecting the range, give a fresh `dfwsc-reviewer` the diff (committed, staged, unstaged and relevant untracked changes) and the acceptance criteria.',
     'Never give it your explanation or defence of the change.',
     'The reviewer cannot run commands, so the coordinator supplies the diffs.',
-    'Ask it to label each finding MUST-FIX, SHOULD-FIX or CONSIDER, the `dfwsc-review` terms.');
+    'Ask it to label each finding MUST-FIX, SHOULD-FIX or CONSIDER, the `dfwsc-review` terms.',
+    'Ask it for a verdict too: approved, rejected or blocked.');
 });
 
 test('preflight stops on an empty diff and discloses what an oversized diff left unseen', () => {
@@ -58,17 +59,20 @@ test('preflight re-reviews fixes once with a fresh reviewer and does not loop', 
     'If fixes were made, send the changed diff back to a fresh reviewer once, under the rules of step 3.',
     'Report the remaining findings; do not loop.',
     'New CONSIDER findings go to the user as in step 6.',
-    'Report any edit made after this pass as not independently reviewed.');
+    'Report any edit made after this pass as not independently reviewed.',
+    'A second pass over only the changed diff counts only when the first pass covered everything else.');
 });
 
 test('preflight reports what ship needs to decide whether to review again', () => {
   says(8,
     'Report whether the reviewer pass was independent, the commit SHA that was `HEAD` at the last independent pass, its base commit, whether the tree was clean then and is still unchanged, and every open MUST-FIX and SHOULD-FIX.',
-    'A self-review never lets `dfwsc-ship` skip its local review.');
+    'A self-review never lets `dfwsc-ship` skip its local review.',
+    'Report whether the independent passes together covered the whole `<base>..HEAD` range with no unseen file.',
+    "Report the reviewer's verdict, and each reviewer MUST-FIX or SHOULD-FIX you judged invalid, with the reason.");
 });
 
 test('ship skips its local review only on an exact independent preflight pass, and reviews on any doubt', () => {
-  const sentence = "Skip this local review only when a `dfwsc-preflight` in this session had an independent reviewer pass on exactly the current `HEAD`, with a clean tree, the same `<base>`, and no open MUST-FIX or SHOULD-FIX; the coordinator still records that reviewer's verdict in the publication review record, and any doubt means review again.";
+  const sentence = "Skip this local review only when a `dfwsc-preflight` in this session had an independent reviewer pass on exactly the current `HEAD`, with a clean tree, the same `<base>`, passes that together covered the whole `<base>..HEAD` range with no unseen file, no open MUST-FIX or SHOULD-FIX, and no reviewer MUST-FIX or SHOULD-FIX rejected as invalid; the coordinator still records that reviewer's verdict in the publication review record, and any doubt means review again.";
   assert.ok(step('dfwsc-ship', 1).endsWith(`they count as fix round 1. ${sentence}`), step('dfwsc-ship', 1));
 });
 
