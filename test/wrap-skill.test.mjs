@@ -58,13 +58,15 @@ const rules = {
     'Another session\'s work is not a loose end: it stays under "Other (not touched)".',
     'If nothing is open, say "None found".',
     'If part of the conversation is no longer readable, for example because it was compacted, say that the sweep is partial.',
+    'Then ask the user whether anything else is open.',
     'Ask about all items in one numbered list, with a recommended choice for each:',
     '**Do now** works on only that item, under the normal `dfwsc` workflow and permissions.',
     '**Do now** is not offered for an item that needs something "2. Clean up" says never to offer.',
-    '**Hand off** uses `dfwsc-resume`, and choosing it is the user\'s request to save.',
+    '**Hand off** saves a pause handoff with `dfwsc-resume` (`--kind pause`), and choosing it is the user\'s request to save.',
     '**File an issue** follows the "Create a GitHub issue" rules below.',
     'With no working `gh`, issue filing is unavailable: say so.',
     '**Drop** leaves the item undone and deletes no work.',
+    'An item that is one of the clean-up actions (removing a worktree, deleting a local or remote branch, creating an issue) runs only through "2. Clean up", with its checks and approval, never through **Do now**.',
     'Silence is not a choice.',
   ],
   '2. Clean up': [
@@ -120,8 +122,9 @@ const rules = {
   'Verdict': [
     'End each wrap reply with the verdict, after everything else in it, also when the user wants no cleanup.',
     'Judge it on the state after the last action.',
-    'It is not safe to close when any item is undecided, a chosen action is unfinished or failed, task work is uncommitted or unpushed, background work is still running, or any task state is unknown.',
+    'It is not safe to close when any item is undecided, a chosen action is unfinished or failed, task work is uncommitted (untracked files and stashes that belong to the task included) or unpushed, background work is still running, or any task state is unknown.',
     'A chosen action that fails keeps the verdict at "Not safe to close" until it succeeds or the user chooses again.',
+    'A partial sweep also keeps the verdict at "Not safe to close" until the user explicitly answers that nothing else is open.',
     'Cleanup the user declines is not by itself a reason.',
     'The verdict is exactly one line, either `Safe to close.` or `Not safe to close, because <reasons>.`',
   ],
@@ -154,6 +157,11 @@ for (const [name, sentences] of Object.entries(rules)) {
     assert.deepEqual(sentences.filter(sentence => !startsSentence(sentence)), []);
   });
 }
+
+test('wrap sections come in order: report, loose ends, clean up, verdict', () => {
+  const headings = [...readFileSync(source, 'utf8').matchAll(/^## (.+)$/gm)].map(match => match[1]);
+  assert.deepEqual(headings, ['1. Report', 'This task', 'Loose ends', '2. Clean up', 'Verdict']);
+});
 
 test('characterisation: the existing gates support the commands wrap relies on', () => {
   for (const ref of ['feat/sample', 'refs/heads/feat/sample']) {

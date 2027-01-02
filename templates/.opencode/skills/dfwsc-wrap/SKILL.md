@@ -54,17 +54,23 @@ something could not be done. Quote or name the source of each entry. Leave out
 questions already answered and offers already declined. Another session's work is
 not a loose end: it stays under "Other (not touched)". If nothing is open, say
 "None found". If part of the conversation is no longer readable, for example
-because it was compacted, say that the sweep is partial.
+because it was compacted, say that the sweep is partial. Then ask the user
+whether anything else is open.
 
 Ask about all items in one numbered list, with a recommended choice for each:
 
 - **Do now** works on only that item, under the normal `dfwsc` workflow and
   permissions. **Do now** is not offered for an item that needs something
   "2. Clean up" says never to offer.
-- **Hand off** uses `dfwsc-resume`, and choosing it is the user's request to save.
+- **Hand off** saves a pause handoff with `dfwsc-resume` (`--kind pause`), and
+  choosing it is the user's request to save.
 - **File an issue** follows the "Create a GitHub issue" rules below. With no
   working `gh`, issue filing is unavailable: say so.
 - **Drop** leaves the item undone and deletes no work.
+
+An item that is one of the clean-up actions (removing a worktree, deleting a local
+or remote branch, creating an issue) runs only through "2. Clean up", with its
+checks and approval, never through **Do now**.
 
 Silence is not a choice.
 
@@ -164,8 +170,11 @@ already deleted it, say so.
 End each wrap reply with the verdict, after everything else in it, also when the
 user wants no cleanup. Judge it on the state after the last action. It is not
 safe to close when any item is undecided, a chosen action is unfinished or
-failed, task work is uncommitted or unpushed, background work is still running,
-or any task state is unknown. A chosen action that fails keeps the verdict at
-"Not safe to close" until it succeeds or the user chooses again. Cleanup the user
-declines is not by itself a reason. The verdict is exactly one line, either
-`Safe to close.` or `Not safe to close, because <reasons>.`
+failed, task work is uncommitted (untracked files and stashes that belong to the
+task included) or unpushed, background work is still running, or any task state
+is unknown. A chosen action that fails keeps the verdict at "Not safe to close"
+until it succeeds or the user chooses again. A partial sweep also keeps the
+verdict at "Not safe to close" until the user explicitly answers that nothing else
+is open. Cleanup the user declines is not by itself a reason. The verdict is
+exactly one line, either `Safe to close.` or
+`Not safe to close, because <reasons>.`
