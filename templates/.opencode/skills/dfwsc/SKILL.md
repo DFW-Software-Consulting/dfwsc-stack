@@ -12,7 +12,8 @@ standalone pre-publication review, and `dfwsc-review-fixes` for external finding
 `dfwsc-local-ci` is optional, only for explicitly requested isolated CI execution.
 Use optional `dfwsc-frontend` for new pages/redesigns and `dfwsc-resume` for
 checkpoints, handoffs and interrupted work, and `dfwsc-greenlight` only when the
-user asks to greenlight a settled plan.
+user asks to greenlight a settled plan. Use `dfwsc-recap` when the user is lost
+or asks for a recap of this session.
 
 ## Workflow
 
