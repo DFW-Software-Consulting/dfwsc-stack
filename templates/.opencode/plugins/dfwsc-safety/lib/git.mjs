@@ -103,5 +103,26 @@ export function pushRemote(directory, branch) {
   return pushState(directory, branch ?? '', { fallbackOrigin: true }).remote ?? 'origin'
 }
 
+/** Local `prototype/*` branches; with `remote`, only those that have a remote-tracking ref there. */
+export function prototypeBranches(directory, remote) {
+  const names = (prefix) => {
+    const r = git(directory, ['for-each-ref', '--format=%(refname)', `${prefix}prototype/`])
+    return r.status === 0 ? r.stdout.split('\n').filter(Boolean).map((ref) => ref.slice(prefix.length)) : []
+  }
+  const local = names('refs/heads/')
+  if (remote === undefined) return local
+  const published = new Set(names(`refs/remotes/${remote}/`))
+  return local.filter((name) => published.has(name))
+}
+
+/** `push.default` and the branch `branch` tracks; each null when unset. */
+export function pushConfig(directory, branch) {
+  const value = (key) => {
+    const r = git(directory, ['config', '--get', key])
+    return r.status === 0 ? r.stdout.trim() || null : null
+  }
+  return { mode: value('push.default'), merge: value(`branch.${branch}.merge`) }
+}
+
 // Injectable git probes used by the core.
-export const defaultGit = { isPrimaryCheckout, worktreeIdentity, isInsideRepo, verificationStatus, currentBranch, defaultBranch, pushRemote }
+export const defaultGit = { isPrimaryCheckout, worktreeIdentity, isInsideRepo, verificationStatus, currentBranch, defaultBranch, pushRemote, prototypeBranches, pushConfig }
