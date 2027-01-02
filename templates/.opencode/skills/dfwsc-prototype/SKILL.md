@@ -29,8 +29,9 @@ normal feature work does not silently enter this workflow.
    Reuse the learning, not the prototype branch: no automatic merge, cherry-pick
    or rebase of experimental code. On rejection retain the reason where authorized.
 
-Commit or push a prototype only when explicitly requested; never open a production
-PR for it automatically. Do not delete the worktree without approval. Report
+Commit a prototype only when explicitly requested. Agents are blocked from pushing
+a `prototype/*` branch and from opening a pull request from one; if the owner wants
+it published, they push it from their own terminal. Do not delete the worktree without approval. Report
 unverified behavior honestly; the owner's verdict is not a test result.
 
 Adapted from Craft Stack / CYC Stack; `.dfwsc/THIRD-PARTY-NOTICES.md`.

@@ -164,5 +164,8 @@ every host/surface until a person runs them in a real client session:
 - Worktree gate: in the primary checkout mutating Git (including `git worktree remove` and
   `git remote rm`) and edits are denied; in `<primary>/worktrees/<slug>` they are allowed;
   a symlink edit escaping into the primary checkout is denied.
+- Prototype share guard: on a `prototype/<slug>` branch, `git push`, `git push origin HEAD` and
+  `gh pr create` are denied; `git push origin --delete prototype/<slug>` and pushing another named
+  branch are not denied by this rule.
 - `status.recovery` handoff: `dfwsc-stack status --target <fixture>` returns the read-only
   `recovery` object; terminal legacy/foreign records are informational, pending ones need attention.

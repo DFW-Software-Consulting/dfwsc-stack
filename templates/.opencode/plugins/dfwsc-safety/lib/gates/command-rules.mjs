@@ -1,7 +1,7 @@
 import { basename } from 'node:path'
 import { isHarmlessCommand } from '../harmless-command.mjs'
 import { commandLines } from '../text.mjs'
-import { ghPrArgs, ghPrPattern, parseShell } from '../shell.mjs'
+import { ghPrArgs, ghPrCreateArgs, ghPrPattern, parseShell } from '../shell.mjs'
 
 // Segment-level checks run on the parsed command (wrappers, env prefixes, -C,
 // multi-line text). The line regexes stay as a backstop: deny if either hits. They read the raw text, so they
@@ -34,6 +34,9 @@ function flagsOf(args, extra = new Set()) {
   }
   return flags
 }
+// --work-tree/--git-dir (before the sub-command) redirect git away from the directory it runs in, so a probe
+// there would not see the repo git pushes from.
+const redirectsRepo = (argv) => argv.slice(0, Math.max(0, argv.indexOf('push'))).some((a) => /^--(?:work-tree|git-dir)(?:=|$)/.test(a))
 const positionals = (args, extra = new Set()) => {
   const out = []
   for (let i = 0; i < args.length; i += 1) {
@@ -217,8 +220,98 @@ function prMerge(seg) {
   return oneWordRunners.has(seg.prog) && seg.argv.slice(1).some((a) => /\s/.test(a) && mergeText(a))
 }
 
+// Publishing a prototype is the owner's job. Like pr-merge, only parsed commands are judged (no line patterns),
+// so a quoted mention never matches. A branch that cannot be determined is not provably a prototype: this rule
+// stays quiet and the earlier rules decide.
+const isPrototype = (ref) => ref.replace(/^(?:refs\/)?heads\//, '').startsWith('prototype/')
+const ghCreateValues = words('-H --head -B --base -t --title -b --body -F --body-file -a --assignee -l --label -m --milestone -p --project -r --reviewer -T --template --recover -R --repo --hostname')
+// Text of a script the parser cannot read, or of a command handed to a program that runs its arguments.
+const prototypeText = new RegExp(String.raw`(?:\bgit\b[^;&|\n]*\bpush\b|${ghPrPattern('create|new').source}[^;&|\n]*(?:--head|\s-H))[^;&|\n]*(?:[\s:'"+=]|heads\/)prototype\/`)
+
+// The branch the latest earlier `git switch`/`checkout` in this command and directory names; null when there
+// is none to trust (path restore, substituted name), so the caller asks git for the current branch.
+const switchValues = words('-b -B -c -C --create --force-create --orphan --conflict')
+function switchedBranch(seg, segments, git) {
+  let branch = null
+  for (const earlier of segments.slice(0, segments.indexOf(seg))) {
+    const { sub, args } = earlier.git ?? {}
+    if ((sub !== 'switch' && sub !== 'checkout') || earlier.dir !== seg.dir || args.includes('--')) continue
+    const { rest, all, has } = scanOptions(args, switchValues)
+    const created = all('-b', '-B', '-c', '-C', '--create', '--force-create', '--orphan').at(-1)
+    if (created === undefined && rest.length !== 1) continue
+    let name = created ?? rest[0]
+    if (created === undefined && has('-t', '--track')) name = name.slice(name.indexOf('/') + 1)
+    if (name === '-' || /[$`]|@\{/.test(name)) branch = null
+    else if (created !== undefined || sub === 'switch' || isPrototype(name) || git?.branchExists?.(seg.dir, name)) branch = name
+  }
+  return branch
+}
+// That switch may fail, so the branch checked out now is judged as well as the one it names.
+const branchesAt = (seg, dir, segments, git) => (dir == null ? []
+  : [git?.currentBranch?.(dir), switchedBranch(seg, segments, git)].filter((branch) => branch != null))
+
+function prototypePush(seg, git, segments) {
+  const args = seg.git.args
+  const flags = flagsOf(args, pushValueOpts)
+  if (flags.includes('--delete') || flags.some((f) => /^-[a-np-zA-Z]*d[a-zA-Z]*$/.test(f))) return false
+  const [remoteArg, ...refspecs] = positionals(args, pushValueOpts)
+  const dir = redirectsRepo(seg.argv) ? null : seg.dir
+  const branches = branchesAt(seg, dir, segments, git)
+  return (branches.length ? branches : [null]).some((branch) => pushesPrototype(git, dir, branch, flags, remoteArg, refspecs))
+}
+
+// Would this push publish a prototype with `branch` checked out (null: unknown)?
+function pushesPrototype(git, dir, branch, flags, remoteArg, refspecs) {
+  const config = branch == null ? null : git.pushConfig?.(dir, branch)
+  const tracked = ['upstream', 'tracking'].includes(config?.mode)
+  // `matching` updates only branches the remote already has.
+  const matching = () => dir != null
+    && git?.prototypeBranches?.(dir, remoteArg ?? git.pushRemote?.(dir, branch) ?? 'origin').length > 0
+  if (flags.some((f) => f === '--all' || f === '--branches' || f === '--mirror')) {
+    if (dir != null && git?.prototypeBranches?.(dir).length > 0) return true
+  }
+  // Would a push of `name` with no destination publish a prototype?
+  const publishes = (name) => isPrototype(name)
+    || (tracked && name === branch && isPrototype(config.merge ?? ''))
+  if (refspecs.length === 0) {
+    if (flags.includes('--tags') || branch == null) return false
+    return publishes(branch) || (config?.mode === 'matching' && matching())
+  }
+  return refspecs.some((spec) => {
+    const [source, ...rest] = spec.replace(/^\+/, '').split(':')
+    const destination = rest.length ? rest.join(':') : null
+    if (source === '' && destination !== null) return destination === '' && matching() // `:x` deletes; `:` is matching
+    const head = /^(?:HEAD|@)(?:$|[~^]|@\{)/.test(source)
+    if (destination !== null && isPrototype(destination)) return true
+    if (head) return branch != null && (destination === null ? publishes(branch) : isPrototype(branch))
+    return destination === null ? publishes(source) : isPrototype(source)
+  })
+}
+
+function prototypePr(seg, git, segments) {
+  if (!ghPrCreateArgs(seg.argv) && !ghPrArgs(seg.argv, 'new')) return false
+  const { all, has } = scanOptions(seg.argv.slice(1), ghCreateValues)
+  if (has('--help')) return false
+  const head = all('-H', '--head').at(-1)
+  if (head !== undefined) {
+    const name = head.slice(head.indexOf(':') + 1)
+    if (isPrototype(name)) return true
+    // A substituted head is most likely the current branch.
+    if (!/[$`]/.test(head)) return false
+  }
+  return branchesAt(seg, seg.dir, segments, git).some(isPrototype)
+}
+
+function prototypeShare(seg, ctx, segments) {
+  if (seg.git) return seg.git.sub === 'push' && prototypePush(seg, ctx.git, segments)
+  if (seg.opaque) return prototypeText.test(seg.text)
+  if (seg.prog === 'gh') return prototypePr(seg, ctx.git, segments)
+  return argRunners.has(seg.prog) && prototypeText.test(seg.argv.slice(1).join(' '))
+}
+
 const segmentChecks = {
   'pr-merge': prMerge,
+  'prototype-share': prototypeShare,
   'hook-bypass': (seg) => {
     if (Object.keys(seg.env).some((k) => bypassEnv.test(k)) && (seg.git || commitRunners.has(seg.prog))) return true
     if (!seg.git) return false
@@ -268,9 +361,7 @@ const segmentChecks = {
     const current = refspecs.length === 0 ? !args.some((a) => ['--tags', '--delete', '-d'].includes(a)) : refspecs.some((p) => p === 'HEAD' || p === '@')
     const needsBranch = current && typeof git?.currentBranch === 'function'
     const needsProbe = probing && !isRemoteUrl(remoteArg) && (current || dsts.length > 0)
-    // --work-tree/--git-dir (before the sub-command) redirect git away from the directory it runs in, so a
-    // probe there would not see the repo git pushes from.
-    const redirected = seg.argv.slice(0, Math.max(0, seg.argv.indexOf('push'))).some((a) => /^--(?:work-tree|git-dir)(?:=|$)/.test(a))
+    const redirected = redirectsRepo(seg.argv)
     if ((needsBranch || needsProbe) && (seg.dir == null || redirected)) return noDir
     let branch = null
     if (needsBranch) {
@@ -388,6 +479,11 @@ const rules = [
       prCredit,
     ],
   },
+  {
+    id: 'prototype-share',
+    message: 'Agents do not publish prototype branches: no push of a prototype/* branch and no pull request from one. Local commits are fine; to publish it, push it from your own terminal.',
+    patterns: [],
+  },
 ]
 
 /**
@@ -407,7 +503,7 @@ export function inspectCommand(command, ctx = {}) {
     const check = segmentChecks[rule.id]
     if (!check) continue
     for (const seg of segments) {
-      const hit = check(seg, ctx ?? {})
+      const hit = check(seg, ctx ?? {}, segments)
       if (hit) return { id: rule.id, message: hit.message ?? rule.message }
     }
   }

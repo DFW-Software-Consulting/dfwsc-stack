@@ -9,9 +9,12 @@
 | `dfwsc-recap` | The user says they are lost or asks for a recap | One card about the current session; read-only, saves nothing, starts no work, then waits |
 | `dfwsc-wrap` | Explicit request to wrap up | Read-only report first; each cleanup named and approved; no forced removal, push of commits or merge |
 
-These portable methods use existing project tooling. They add no command guard,
-runtime controller, task ID requirement or automatic external service write.
-Approval rules are instructions, not machine-enforced consent.
+These portable methods use existing project tooling. They add no runtime
+controller, task ID requirement or automatic external service write. The one
+command guard among them is `prototype-share`, which is always on: agents cannot
+push a `prototype/*` branch or open a pull request from one. The user publishes a
+prototype from their own terminal. Approval rules are instructions, not
+machine-enforced consent.
 
 Convergence requires the `pr-ready` CLI capability delivered by the PR-readiness
 change. Use a trusted release that includes hosted PR readiness before invoking
