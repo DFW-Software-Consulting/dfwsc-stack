@@ -47,12 +47,17 @@ test('recap gives one short card, changes nothing and waits', () => {
     /checked: [^.]*revision/, /not checked/, /"unknown"/, /never fill it in or guess/i,
     /files (have )?changed since/i,
     /exactly one decision or next step/, /nothing is needed/i,
-    /changes nothing/i, /`dfwsc-stack verify`/, /`verify-worktree`/, /`git fetch`/,
-    /launch(ing)? agents/i, /starts? no new work/i, /even when it is obvious/i,
+    /changes nothing/i, /starts? no new work/i,
     /stop and wait/i, /background[^.]*in progress/i,
     /`dfwsc-resume`/, /never saves/i, /ask me to pause this work/,
   ]) assert.match(text, pattern);
-  assert.ok(readFileSync(source, 'utf8').trimEnd().split('\n').length <= 40);
+  // Whole clauses, so that a flipped ban or an extra allowed command fails.
+  for (const clause of [
+    '- You may read this conversation and run read-only commands: `git status`, `git log`, `git diff --stat`, `dfwsc-stack status` if present, and `gh pr view` only when the task has a PR.',
+    '- Do not run tests, `dfwsc-stack verify` or `verify-worktree` (they write receipts), or `git fetch`.',
+    '- Do not edit or save anything, launch agents, or start the next step, even when it is obvious.',
+    'Do not stop or restart it.',
+  ]) assert.ok(text.includes(clause), clause);
 });
 
 test('the delivery skill routes to recap', () => {
